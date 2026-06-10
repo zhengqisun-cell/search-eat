@@ -1,0 +1,97 @@
+<mujoco model="ball_robot_2d">
+  <compiler autolimits="true"/>
+  <option timestep="0.004" gravity="0 0 0" integrator="implicitfast"/>
+
+  <visual>
+    <global offwidth="1280" offheight="720" azimuth="90" elevation="-90"/>
+    <map znear="0.01"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.15 0.18 0.22"
+             rgb2="0.20 0.24 0.28" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="32 32" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 8" dir="0 0 -1" diffuse="1 1 1"/>
+    <camera name="topdown" pos="0 0 34" xyaxes="1 0 0 0 1 0"/>
+
+    <geom name="floor" type="plane" size="16 16 0.1" material="grid"/>
+
+    <!-- solid outer boundary at +/-13 (group 2: blocks vision AND movement) -->
+    <geom name="bound_t" type="box" pos="0 13 0.3"  size="13 0.15 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_b" type="box" pos="0 -13 0.3" size="13 0.15 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_l" type="box" pos="-13 0 0.3" size="0.15 13 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_r" type="box" pos="13 0 0.3"  size="0.15 13 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+
+    <!-- Three solid-wall ROOMS (group 2), each with a doorway, each housing one
+         container. The solid walls block vision, so the robot only sees a
+         container once it has entered that room (-> container-level memory). -->
+
+    <!-- room A (top-right), doorway in bottom wall around x=6 -->
+    <geom name="rA_top" type="box" pos="6 10 0.3"   size="4 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rA_lft" type="box" pos="2 6 0.3"    size="0.15 4 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rA_rgt" type="box" pos="10 6 0.3"   size="0.15 4 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rA_bl"  type="box" pos="3.25 2 0.3" size="1.25 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rA_br"  type="box" pos="8.75 2 0.3" size="1.25 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+
+    <!-- room B (top-left), doorway in bottom wall around x=-6 -->
+    <geom name="rB_top" type="box" pos="-6 10 0.3"   size="4 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rB_lft" type="box" pos="-10 6 0.3"   size="0.15 4 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rB_rgt" type="box" pos="-2 6 0.3"    size="0.15 4 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rB_bl"  type="box" pos="-8.75 2 0.3" size="1.25 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rB_br"  type="box" pos="-3.25 2 0.3" size="1.25 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+
+    <!-- room C (bottom-right), doorway in left wall around y=-6 -->
+    <geom name="rC_top" type="box" pos="6 -2 0.3"    size="4 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rC_bot" type="box" pos="6 -10 0.3"   size="4 0.15 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rC_rgt" type="box" pos="10 -6 0.3"   size="0.15 4 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rC_lb"  type="box" pos="2 -8.75 0.3" size="0.15 1.25 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+    <geom name="rC_lt"  type="box" pos="2 -3.25 0.3" size="0.15 1.25 0.3" group="2" rgba="0.38 0.40 0.46 1"/>
+
+    <!-- Inside each solid room, the container is a PASSABLE, VISION-BLOCKING
+         curtain enclosure (group 4 + contype 0): the robot walks through it but
+         can't see the contents until inside. A group-3 marker carries the class. -->
+
+    <!-- fridge curtain, centred (6, 6) inside room A -->
+    <geom name="cur_f_b" type="box" pos="6 4 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_f_t" type="box" pos="6 8 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_f_l" type="box" pos="4 6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_f_r" type="box" pos="8 6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="obj_fridge" type="box" pos="6 6 0.4" size="0.5 0.5 0.4" group="3" contype="0" conaffinity="0" rgba="0.70 0.85 0.95 1"/>
+
+    <!-- tv_stand curtain, centred (-6, 6) inside room B -->
+    <geom name="cur_t_b" type="box" pos="-6 4 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_t_t" type="box" pos="-6 8 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_t_l" type="box" pos="-8 6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_t_r" type="box" pos="-4 6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="obj_tv_stand" type="box" pos="-6 6 0.4" size="0.6 0.4 0.35" group="3" contype="0" conaffinity="0" rgba="0.45 0.30 0.20 1"/>
+
+    <!-- cabinet curtain, centred (6, -6) inside room C -->
+    <geom name="cur_c_b" type="box" pos="6 -8 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_c_t" type="box" pos="6 -4 0.3" size="2 0.08 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_c_l" type="box" pos="4 -6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="cur_c_r" type="box" pos="8 -6 0.3" size="0.08 2 0.3" group="4" contype="0" conaffinity="0" rgba="0.55 0.30 0.70 0.40"/>
+    <geom name="obj_cabinet" type="box" pos="6 -6 0.4" size="0.5 0.5 0.45" group="3" contype="0" conaffinity="0" rgba="0.80 0.65 0.40 1"/>
+
+    <!-- spherical robot: starts in the open bottom-left, must explore to find rooms -->
+    <body name="robot" pos="-10 -10 0.3">
+      <joint name="x" type="slide" axis="1 0 0" damping="0"/>
+      <joint name="y" type="slide" axis="0 1 0" damping="0"/>
+      <geom name="ball" type="sphere" size="0.3" rgba="0.90 0.30 0.20 1" mass="1"/>
+      <site name="eye" pos="0 0 0" size="0.04" rgba="1 1 1 1"/>
+    </body>
+
+    <!-- the target: hidden inside one container (placed in code each episode) -->
+    <body name="food" mocap="true" pos="6 6 0.3">
+      <geom name="food" type="sphere" size="0.18" rgba="0.95 0.85 0.15 1"
+            contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <velocity name="vx" joint="x" kv="15"/>
+    <velocity name="vy" joint="y" kv="15"/>
+  </actuator>
+</mujoco>

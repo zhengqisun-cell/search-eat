@@ -1,0 +1,19 @@
+{
+  "_comment": "LLM-derived semantic priors: P(target is in/at container_class), 0..1. World-knowledge scores, regenerable for new objects via gen_priors.py. Not a physics value -- a belief used to rank where to search first.",
+  "ice cream": {
+    "cabinet": 0.1,
+    "fridge": 0.9,
+    "tv_stand": 0.0
+  },
+  "remote": {
+    "tv_stand": 0.85,
+    "cabinet": 0.2,
+    "fridge": 0.01
+  },
+  "plate": {
+    "cabinet": 0.8,
+    "fridge": 0.25,
+    "tv_stand": 0.05
+  },
+  "_default": 0.15
+}

@@ -1,0 +1,49 @@
+<mujoco model="scene">
+    <include file="so101_new_calib.xml" />
+
+    <visual>
+        <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
+        <rgba haze="0.15 0.25 0.35 1" />
+        <global azimuth="160" elevation="-20" />
+    </visual>
+
+    <asset>
+        <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512"
+            height="3072" />
+        <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4"
+            rgb2="0.1 0.2 0.3"
+            markrgb="0.8 0.8 0.8" width="300" height="300" />
+        <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5"
+            reflectance="0.2" />
+    </asset>
+
+    <worldbody>
+        <light pos="0 0 3.5" dir="0 0 -1" directional="true" />
+        <geom name="floor" size="0 0 0.05" pos="0 0 0" type="plane" material="groundplane" />
+
+        <!-- a tall wall in front of the arm, with a small target object hidden
+             directly behind it. From straight ahead the wall occludes the
+             target; the arm must swing its azimuth to a side angle to peek past
+             the wall's edge and see what is behind it. -->
+        <!-- The wall is a MOVABLE box on a sideways (y) slide joint: when the arm
+             can't see the whole target by viewpoint changes alone, it can PUSH
+             the wall aside to expose it (interactive perception). Light + low
+             damping so the small arm can shove it. -->
+        <!-- two rails the wall slides along, so it's visually clear the wall is
+             constrained to translate in y (not meant to topple) -->
+        <geom name="rail1" type="box" pos="0.228 -0.11 0.004" size="0.004 0.34 0.004"
+              rgba="0.18 0.18 0.2 1" contype="0" conaffinity="0"/>
+        <geom name="rail2" type="box" pos="0.252 -0.11 0.004" size="0.004 0.34 0.004"
+              rgba="0.18 0.18 0.2 1" contype="0" conaffinity="0"/>
+        <body name="wall_body" pos="0.24 0.0 0.066">
+            <joint name="wall_slide" type="slide" axis="0 1 0" damping="0.5"/>
+            <geom name="wall" type="box" size="0.012 0.13 0.065" rgba="0.55 0.55 0.58 1" mass="0.03"/>
+        </body>
+        <!-- target is a free body so it can actually be picked up -->
+        <body name="target_body" pos="0.29 0.0 0.023">
+            <freejoint name="target_free"/>
+            <geom name="target" type="box" size="0.015 0.015 0.022" rgba="0.95 0.15 0.85 1"
+                  mass="0.012" friction="1.5 0.02 0.001"/>
+        </body>
+    </worldbody>
+</mujoco>

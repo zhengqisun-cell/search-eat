@@ -1,0 +1,45 @@
+<mujoco model="rotating_scanner">
+  <compiler autolimits="true"/>
+  <option timestep="0.004" gravity="0 0 0" integrator="implicitfast"/>
+
+  <visual>
+    <global offwidth="1280" offheight="720" azimuth="90" elevation="-90"/>
+    <map znear="0.01"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.15 0.18 0.22"
+             rgb2="0.20 0.24 0.28" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="20 20" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 6" dir="0 0 -1" diffuse="1 1 1"/>
+    <camera name="topdown" pos="0 0 22" xyaxes="1 0 0 0 1 0"/>
+
+    <geom name="floor" type="plane" size="10 10 0.1" material="grid"/>
+
+    <!-- square boundary walls (group 2: detected by the scanner) -->
+    <geom name="bound_t" type="box" pos="0 8 0.3"  size="8 0.15 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_b" type="box" pos="0 -8 0.3" size="8 0.15 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_l" type="box" pos="-8 0 0.3" size="0.15 8 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+    <geom name="bound_r" type="box" pos="8 0 0.3"  size="0.15 8 0.3" group="2" rgba="0.35 0.35 0.40 1"/>
+
+    <!-- the one obstacle: casts a permanent blind spot behind it (the scanner
+         sits at a fixed point, so rotating never reveals what it occludes) -->
+    <geom name="obstacle" type="box" pos="3 2 0.3" size="1.0 0.3 0.3" group="2"
+          rgba="0.80 0.45 0.25 1"/>
+
+    <!-- scanner robot: fixed at the origin, only a hinge (yaw) -> it must rotate
+         to scan, it cannot translate -->
+    <body name="robot" pos="0 0 0.3">
+      <joint name="yaw" type="hinge" axis="0 0 1"/>
+      <geom name="ball" type="sphere" size="0.35" rgba="0.90 0.30 0.20 1" mass="1"/>
+      <geom name="nose" type="box" pos="0.45 0 0" size="0.25 0.08 0.08" rgba="1 1 0.4 1"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <velocity name="spin" joint="yaw" kv="5"/>
+  </actuator>
+</mujoco>
