@@ -117,10 +117,13 @@
                      fingers, but looking along the gripper's approach axis
                      (gripper -z) -- i.e. the same direction the gripper points.
                      Depth is obtained at render time (mujoco.Renderer + depth). -->
-                <camera name="wrist_cam" pos="0 0.05 0" fovy="29"/>
-                <!-- tiny visual marker so the camera is visible in the viewer
-                     (body = orange box, lens = black cylinder pointing along -z,
-                     the view direction). No collision, no mass. -->
+                <camera name="wrist_cam" pos="0 0.05 0" fovy="60"/>
+                <!-- Visual marker so the camera is visible to anyone watching the
+                     viewer in 3rd person (body = orange box, lens = black cylinder
+                     pointing along the gripper -z, i.e. the view direction).
+                     Group 2 + no collision + no mass: the perception path renders
+                     with geomgroup=[1,0,0,0,0,0], which hides these markers from
+                     the wrist cam's own view, so the cam never sees itself. -->
                 <geom name="cam_body" type="box" pos="0 0.05 0" size="0.012 0.012 0.008"
                       group="2" rgba="0.95 0.55 0.1 1" contype="0" conaffinity="0" mass="0"/>
                 <geom name="cam_lens" type="cylinder" pos="0 0.05 -0.013" size="0.006 0.006"
