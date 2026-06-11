@@ -50,20 +50,34 @@ def felt_force(data):
     return fmax
 
 
-def ik(pos, push_dir=None, seed=HOME, iters=400, lam=0.1, w_rot=0.5):
-    """Position IK; if push_dir is given, rotate the gripper so the jaw (open/close)
-    axis is PERPENDICULAR to the push direction -- then BOTH fingers contact the
-    object face side-by-side (a wide, stable pusher) instead of one finger leading.
-    The fingers separate along site-x, so we align site-y to the push direction
-    (which puts site-x's horizontal projection perpendicular to it)."""
-    aim = np.array([push_dir[0], push_dir[1], 0.0]) if push_dir is not None else None
+def ik(pos, push_dir=None, theta=0.0, seed=HOME, iters=500, lam=0.1, w_rot=0.6):
+    """Position IK with a continuous gripper-TILT constraint (only if push_dir given).
+
+    theta = forward tilt of the finger long axis: 0 = VERTICAL (fingers point down),
+    pi/2 = HORIZONTAL (fingers point forward along the push direction). At EVERY tilt
+    the jaw open/close axis is held HORIZONTAL and perpendicular to the push direction,
+    so the two fingers stay side-by-side (left-right) for good directional control.
+    Larger tilt unfolds the wrist and extends reach (~0.30 vertical -> ~0.42 flat);
+    run_cycle picks the SMALLEST tilt that reaches the target. The gripperframe sits
+    ~FINGER_OFFSET*sin(theta) ahead of the fingertips along the push direction."""
+    if push_dir is not None:
+        pd = np.array([push_dir[0], push_dir[1], 0.0])
+        perp = np.array([push_dir[1], -push_dir[0], 0.0])    # jaw axis is a LINE: +-perp both valid
+        tx = np.sin(theta) * pd + np.cos(theta) * np.array([0.0, 0.0, -1.0])  # finger long axis
     _d.qpos[:6] = seed
     for _ in range(iters):
         mujoco.mj_forward(M, _d)
         ep = pos - _d.site_xpos[SID]
-        er = np.cross(_d.site_xmat[SID].reshape(3, 3)[:, 1], aim) if aim is not None \
-            else np.zeros(3)
-        if np.linalg.norm(ep) < 8e-4 and np.linalg.norm(er) < 0.02:
+        if push_dir is not None:
+            R = _d.site_xmat[SID].reshape(3, 3)
+            # The two fingers are symmetric, so align the jaw axis to whichever of +-perp
+            # is NEARER -- never flip 180 deg (which would spin the wrist roll a half turn,
+            # e.g. +y vs -y differing by pi and the wrist whipping around between cycles).
+            tz = perp if np.dot(R[:, 2], perp) >= 0 else -perp
+            er = 0.5 * (np.cross(R[:, 0], tx) + np.cross(R[:, 2], tz))
+        else:
+            er = np.zeros(3)
+        if np.linalg.norm(ep) < 8e-4 and np.linalg.norm(er) < 0.03:
             break
         jp = np.zeros((3, M.nv)); jr = np.zeros((3, M.nv))
         mujoco.mj_jacSite(M, _d, jp, jr, SID)
@@ -73,6 +87,33 @@ def ik(pos, push_dir=None, seed=HOME, iters=400, lam=0.1, w_rot=0.5):
         _d.qpos[:6] = np.clip(_d.qpos[:6] + dq, JLO, JHI)
     q = _d.qpos[:6].copy(); q[5] = GRIP_CLOSED
     return q
+
+
+def gf_for_fingertip(ft, z, push_dir, theta):
+    """Gripperframe target so the fingertip lands at (ft_xy, z). At tilt theta the
+    gripperframe sits FINGER_OFFSET*sin(theta) ahead of the fingertip along the push
+    direction (0 when vertical, full when horizontal); height is unchanged."""
+    s = FINGER_OFFSET * np.sin(theta)
+    return np.array([ft[0] + push_dir[0] * s, ft[1] + push_dir[1] * s, z])
+
+
+def tilt_for(ft, push_dir, pz):
+    """Smallest forward tilt (rad) whose IK reaches fingertip target `ft` (xy) at
+    height `pz`, together with the residual position error. Tries vertical first; if
+    NO tilt reaches it (target out of the workspace) returns the LEAST-error tilt and
+    its (large) error, so the caller can tell this edge is unreachable instead of
+    blindly committing to a 90 deg push it can't complete."""
+    best = (np.deg2rad(90), 1e9)
+    for deg in (0, 15, 30, 45, 60, 75, 90):
+        th = np.deg2rad(deg)
+        gt = gf_for_fingertip(ft, pz, push_dir, th)
+        ik(gt, push_dir, th)
+        perr = float(np.linalg.norm(gt - _d.site_xpos[SID]))
+        if perr < 6e-3:
+            return th, perr
+        if perr < best[1]:
+            best = (th, perr)
+    return best
 
 
 def obj_info(gid):
@@ -332,23 +373,40 @@ def draw_overlays(viewer, data):
 
 
 def best_push_point(px, py, hh, rx, ry, exclude=()):
-    # Adaptive: push toward the nearest of the +x / +y / -y edges (not -x, which
-    # folds the arm toward the base into a singularity). The gripper is re-oriented
-    # per direction so its fingers face the object squarely.
-    # exclude: edges already tried this cycle -- pick the nearest of the remaining
-    # ones, so a failed direction triggers a different one on retry. The agent has
-    # NO knowledge of "this colour is y-only" -- it has to discover that by trying
-    # +x first, finding the object won't move (pinned), then retrying -> -+y.
-    d_edge = {"+x": PX1 - px, "+y": PY1 - py, "-y": py - PY0}
-    pool = {e: d for e, d in d_edge.items() if e not in exclude}
-    if not pool:
-        pool = d_edge
-    edge = min(pool, key=pool.get)
-    dirv = np.array({"+x": (1, 0), "+y": (0, 1), "-y": (0, -1)}[edge], float)
-    r = rx if abs(dirv[0]) > 0 else ry
-    contact = np.array([px, py]) - dirv * r
-    push_z = PLAT_TOP + min(hh, CONTACT_HEIGHT_CAP)
-    return contact, push_z, dirv, edge
+    # Push toward +x / +y / -y (not -x, which folds the arm into a base singularity).
+    # Pick the edge needing the LEAST gripper tilt -- a sideways push the VERTICAL
+    # gripper can do is preferred over a far +x push that needs tilting forward --
+    # breaking ties by distance. The gripper tilts only when an edge is out of the
+    # vertical reach. Returns the contact point, push height, direction, edge, the
+    # fingertip END target (past the edge, clamped to reach) and the chosen tilt theta.
+    # exclude: edges already tried this cycle -> a failed direction triggers another on
+    # retry (how the agent discovers a pinned "y-only" object: try +x, fail, retry +-y).
+    pz = PLAT_TOP + min(hh, CONTACT_HEIGHT_CAP)
+    cands = []
+    for edge, dv, edge_xy in (("+x", (1.0, 0.0), (PX1, py)),
+                              ("+y", (0.0, 1.0), (px, PY1)),
+                              ("-y", (0.0, -1.0), (px, PY0))):
+        if edge in exclude:
+            continue
+        dirv = np.array(dv)
+        r = rx if abs(dv[0]) > 0 else ry
+        contact = np.array([px, py]) - dirv * r
+        end = np.array(edge_xy) + dirv * END_OVERSHOOT - dirv * r
+        for _ in range(4):                               # clamp end within the max reach
+            ge = gf_for_fingertip(end, pz, dirv, np.pi / 2)
+            if np.linalg.norm([ge[0], ge[1], ge[2] - H_BASE]) <= HORIZ_REACH:
+                break
+            end = end - dirv * 0.02
+        theta, perr = tilt_for(end, dirv, pz)
+        dist = float(np.linalg.norm(np.array(edge_xy, float) - [px, py]))
+        cands.append((perr > 6e-3, round(theta, 2), dist, edge, dirv, contact, end, theta))
+    if not cands:                                        # all excluded -> allow any again
+        return best_push_point(px, py, hh, rx, ry)
+    # REACHABLE edges first (skip ones the arm can't actually complete -> no flailing
+    # at an out-of-reach +x corner), then the least tilt, then the nearest edge.
+    cands.sort(key=lambda c: (c[0], c[1], c[2]))
+    _, _, _, edge, dirv, contact, end, theta = cands[0]
+    return contact, pz, dirv, edge, end, theta
 
 
 def randomize_spawn(rng):
@@ -391,10 +449,10 @@ def randomize_spawn(rng):
         mesh_id = M.mesh(shape).id
         M.geom_type[SGID] = mujoco.mjtGeom.mjGEOM_MESH
         M.geom_dataid[SGID] = mesh_id
-        if shape == "tetra":                          # vertices at ±0.013 cube corners
-            hh = 0.013; r_eq = 0.013; rbound = float(np.linalg.norm([0.013]*3))
-        else:                                          # octa, vertices at ±0.016 on axes
-            hh = 0.016; r_eq = 0.012; rbound = 0.016
+        if shape == "tetra":                          # mesh vertices at ±0.025 cube corners
+            hh = 0.025; r_eq = 0.025; rbound = float(np.linalg.norm([0.025]*3))
+        else:                                          # octa, vertices at ±0.028 on axes
+            hh = 0.028; r_eq = 0.022; rbound = 0.028
         Ix = Iy = Iz = 0.4 * mass * r_eq * r_eq
     M.geom_rbound[SGID] = rbound                                # broadphase bound NOT auto-updated
     M.body_mass[SBID] = mass
@@ -407,15 +465,17 @@ def randomize_spawn(rng):
     return shape, mass, hh, kind
 
 
-def move(wps, hold, data, step, track=False):
+def move(wps, hold, data, step, track=False, step_size=0.005):
     """Smoothstep through joint waypoints (one fluid path); step() advances a frame.
-    Force-adaptive: when felt_force > 10N (heavy / high-friction object resisting),
-    cut trajectory advance per tick by half down to 0.1x; recover at 1.2x per tick
-    when load eases. Effect: same path, but the arm naturally lingers on hard pushes."""
+    `step_size` = max joint advance per tick; SMALLER = slower, so the position
+    actuators stay closer to qpos and build less force -> used to push objects gently.
+    Force-adaptive: when felt_force > FORCE_SLOW_THRESH (heavy / high-friction object
+    resisting), cut advance per tick down to MIN_ADV; recover when load eases. Effect:
+    same path, but the arm naturally lingers on hard pushes."""
     fmax = 0.0
     for wp in wps:
         cur = data.ctrl[:6].copy(); tgt = np.asarray(wp)
-        n = max(int(np.abs(tgt - cur).max() / 0.005), 1)
+        n = max(int(np.abs(tgt - cur).max() / step_size), 1)
         i = 0.0; adv = 1.0
         while i < n:
             i = min(i + adv, n)
@@ -438,7 +498,17 @@ def run_cycle(data, rng, step, max_attempts=MAX_ATTEMPTS):
     time, since the object may have moved/rotated. Returns True if it fell."""
     shape, mass, hh0, kind = randomize_spawn(rng)
     tag = "cyan " if kind == "yonly" else ""             # printed label only, NOT a signal to the agent
-    x = rng.uniform(SPAWN_X_LO, SPAWN_X_HI); y = rng.uniform(SPAWN_Y_LO, SPAWN_Y_HI)  # random spot
+    # Random spot, but REJECT spots outside the arm's push workspace. The platform's
+    # far +x corners are out of reach (the workspace is a cone -- narrow in y when far
+    # in x), so spawning there would make the arm flail at something it can't push.
+    # Re-sample until best_push_point finds a genuinely reachable edge.
+    x = rng.uniform(SPAWN_X_LO, SPAWN_X_HI); y = rng.uniform(SPAWN_Y_LO, SPAWN_Y_HI)
+    for _ in range(40):
+        _, _pz, _dv, _, _end, _th = best_push_point(x, y, hh0, 0.02, 0.02)
+        _gt = gf_for_fingertip(_end, _pz, _dv, _th); ik(_gt, _dv, _th)
+        if np.linalg.norm(_gt - _d.site_xpos[SID]) < 6e-3:
+            break
+        x = rng.uniform(SPAWN_X_LO, SPAWN_X_HI); y = rng.uniform(SPAWN_Y_LO, SPAWN_Y_HI)
     data.qpos[SQ:SQ + 3] = [x, y, PLAT_TOP + hh0 + 0.004]
     data.qpos[SQ + 3:SQ + 7] = [1, 0, 0, 0]
     data.qvel[SV:SV + 6] = 0.0
@@ -497,22 +567,23 @@ def run_cycle(data, rng, step, max_attempts=MAX_ATTEMPTS):
             print(f"detected {tag}{shape} {mass:.3f}kg via {src} at ({px:+.3f},{py:+.3f}) "
                   f"[hh={hh:.3f}, rx={rx:.3f}, ry={ry:.3f}]")
 
-        contact, pz, dirv, edge = best_push_point(px, py, hh, rx, ry, exclude=tried)
+        contact, pz, dirv, edge, end, theta = best_push_point(px, py, hh, rx, ry, exclude=tried)
         tried.add(edge)
-        edge_xy = {"+x": (PX1, py), "-x": (PX0, py), "+y": (px, PY1), "-y": (px, PY0)}[edge]
-        r = rx if abs(dirv[0]) > 0 else ry
-        end = np.array(edge_xy) + dirv * END_OVERSHOOT - dirv * r
-        rel = np.array([end[0], end[1], pz - H_BASE])    # keep within reach (relative to base)
-        if np.linalg.norm(rel) > REACH_LIMIT:
-            end = end * (REACH_LIMIT / np.linalg.norm(rel))
-        pre = contact - dirv * APPROACH_GAP
-        # always face the gripper squarely at the push direction: jaw open/close axis
-        # perpendicular to push -> both fingers contact side-by-side as a wide pusher.
-        # (sphere too: diameter ~24-36 mm is far wider than the closed jaw gap,
-        # so the ball can't slip through; the wide pusher is just as stable.)
-        pd = dirv
-        move([ik([*pre, pz + APPROACH_LIFT], pd), ik([*pre, pz], pd)], 40, data, pstep)
-        fmax = move([ik([*contact, pz], pd), ik([*end, pz], pd)], 200, data, pstep, track=True)
+        pd = dirv                                        # jaw axis perpendicular to push
+        # best_push_point chose the edge needing the LEAST tilt; theta is that tilt
+        # (0 = vertical, only as far forward as this edge needs). The jaw axis stays
+        # horizontal so both fingers push side-by-side; the gripperframe sits
+        # FINGER_OFFSET*sin(theta) ahead of the fingertips, and the approach comes in
+        # BEHIND the object (raise-behind -> descend-behind -> sweep) so it never
+        # sweeps across it.
+        offd = FINGER_OFFSET * np.sin(theta)             # horizontal part of the offset (clearance)
+
+        def gik(pt, z):                                  # gripperframe IK for a fingertip xy point
+            return ik(gf_for_fingertip(pt, z, dirv, theta), pd, theta)
+        back = contact - dirv * (offd + APPROACH_GAP)    # fingertip behind -> gripper clears the object
+        move([gik(back, pz + APPROACH_LIFT), gik(back, pz)], 45, data, pstep)   # raise-behind -> descend-behind
+        fmax = move([gik(contact, pz), gik(end, pz)], 210, data, pstep,
+                    track=True, step_size=PUSH_STEP)             # GENTLE sweep (soft push)
         move([HOME], 20, data, pstep)                    # retract
 
         fell = data.qpos[SQ + 2] < PLAT_TOP - 0.08

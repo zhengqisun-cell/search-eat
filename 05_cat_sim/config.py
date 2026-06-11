@@ -27,7 +27,7 @@ PLAT_TOP = 0.05
 # 注意 +x 边贴近机械臂 ~0.29m 可达半径上限，不建议再外扩。
 # Note: +x edge already sits at the arm's reach limit (~0.29 m); don't push it
 # further out without also moving the robot base back.
-PX0, PX1 = 0.13, 0.27
+PX0, PX1 = 0.13, 0.33      # +x edge extended; far objects reached with the horizontal gripper
 PY0, PY1 = -0.13, 0.13
 
 # 机器人 base 的 z（米）。仅用于 reach 半径计算。
@@ -94,19 +94,19 @@ SHAPE_WEIGHTS = {
 # 方块每轴半边长区间（米）；sx / sy / sz 各自独立采样 -> 扁块 / 高块 / 立方等不同形态。
 # Box half-extent range (m) per axis; sx / sy / sz sampled independently
 # -> flat / tall / cubic shapes etc.
-BOX_HALF_LO, BOX_HALF_HI = 0.010, 0.018
+BOX_HALF_LO, BOX_HALF_HI = 0.010, 0.030
 
 # 球体半径区间（米）。直径远大于闭合夹爪指缝，不会被夹爪兜不住。
 # Sphere radius range (m). Diameter is far wider than the closed jaw gap,
 # so the ball can't slip between the fingers.
-SPHERE_R_LO, SPHERE_R_HI = 0.012, 0.018
+SPHERE_R_LO, SPHERE_R_HI = 0.012, 0.030
 
 # 物体在平台顶面的随机落点 xy 范围（米），需在平台内并预留几厘米边距，
 # 避免下落后立即滚出。
 # Object spawn XY range on the platform top (m); kept inside the platform
 # footprint with a margin so the object doesn't immediately roll off.
-SPAWN_X_LO, SPAWN_X_HI = 0.195, 0.248
-SPAWN_Y_LO, SPAWN_Y_HI = -0.112, 0.112
+SPAWN_X_LO, SPAWN_X_HI = 0.170, 0.300
+SPAWN_Y_LO, SPAWN_Y_HI = -0.095, 0.095
 
 
 # =============================================================================
@@ -134,10 +134,17 @@ MAX_ATTEMPTS = 3
 # Contact-force threshold (N): once felt force exceeds this, the trajectory
 # advance rate is halved each tick (capped at MIN_ADV). When force drops,
 # rate recovers by RECOVER_FACTOR per tick toward 1.0.
-FORCE_SLOW_THRESH = 10.0
+FORCE_SLOW_THRESH = 6.0   # 更早察觉阻力就减速，避免力冲高 / slow earlier to avoid force spikes
 SLOW_FACTOR = 0.5     # 减速系数 / multiplier when above threshold
 MIN_ADV = 0.1         # 减速下限 / minimum advance rate
 RECOVER_FACTOR = 1.2  # 恢复系数 / multiplier when below threshold
+
+# 推动 sweep 的每帧步长（弧度）。比默认 0.005 小 -> sweep 更缓、位控误差小、推力温和，
+# 避免接触瞬间一次性给力过大。仅用于推动那一段，空中接近仍用默认步长（不拖慢）。
+# Per-tick joint advance (rad) for the push sweep. Smaller than the default 0.005 so
+# the push is gentler (less actuator force on contact). Only the sweep uses it; the
+# in-air approach keeps the default so it isn't slowed down.
+PUSH_STEP = 0.0025
 
 
 # =============================================================================
@@ -162,10 +169,19 @@ WAIT_AFTER_STUCK = 1.5
 # These are tightly coupled to the arm model; bad values cause IK failures or
 # unintended collisions.
 
-# 机械臂可达半径上限（米）。推动终点超过该距离时会被等比缩回半径内。
-# Max arm reach radius (m). Push end-points beyond this are scaled back so the
-# arm can actually reach them.
-REACH_LIMIT = 0.29
+# 可达半径上限（米）：完全水平姿态下手臂最远能够到的距离；推动终点超过则缩回。
+# run_cycle 总是选能够到的最小倾角，所以 0 倾角=竖直(~0.30)、满倾角=水平(~0.40)。
+# Max reach radius (m): the arm's farthest reach at full (horizontal) tilt; push ends
+# beyond this are pulled back. run_cycle picks the smallest tilt that reaches the end
+# (0 tilt = vertical ~0.30, full tilt = ~0.40).
+HORIZ_REACH = 0.40
+
+# gripperframe 站点沿推动方向位于指尖前方的距离（米，按 sin(倾角) 缩放：竖直时为 0，
+# 水平时为全值）。瞄准时把目标前移此值，让指尖（而非站点）落在物体表面。实测约 0.065。
+# Gripperframe sits this far ahead of the fingertips along the push direction (m,
+# scaled by sin(tilt): 0 when vertical, full when horizontal), so the fingertips land
+# on the object face. Measured ~0.065.
+FINGER_OFFSET = 0.065
 
 # 推动终点向平台边再外伸的距离（米）；让物体明确越过边而非停在边缘。
 # Overshoot distance past the platform edge (m), so the object clearly crosses
@@ -224,16 +240,22 @@ PERCEIVE_HW = (180, 240)
 # Inside each pair: one top-down (pitch≈75°) + one oblique (pitch≈48°), so
 # MIN_CONFIRMATIONS=2 always sees the same object from genuinely different
 # pitches.
+# 姿态已整体抬高（top-down lift -1.20、oblique 收 elbow 至 1.00 + lift 顶到 -1.75），
+# 让扫描时夹爪最低点远离大物体顶面：top-down 指尖 z≈0.188、oblique≈0.161，对最大
+# 物体（顶面 z≈0.106）留出 5~8 cm 余量，避免扫描阶段擦碰。lift 关节上限 -1.75。
+# Poses are RAISED (top-down lift -1.20; oblique tucks elbow to 1.00 + lift maxed at
+# -1.75) so the fingers clear big objects during scanning: fingertip z ≈ 0.188 / 0.161
+# vs a max object top of ≈0.106 → 5-8 cm clearance.
 SCAN_POSE_PAIRS = (
     # pair 0: centred (view centre ≈ y=0)
-    (( 0.30, -0.80, 0.60, 1.50, 0.0, GRIP_CLOSED),
-     ( 0.32, -1.60, 1.20, 1.25, 0.0, GRIP_CLOSED)),
-    # pair 1: shifted to +y (view centre ≈ y=+0.08)
-    ((-0.20, -0.80, 0.60, 1.50, 0.0, GRIP_CLOSED),
-     (-0.20, -1.60, 1.20, 1.25, 0.0, GRIP_CLOSED)),
-    # pair 2: shifted to -y (view centre ≈ y=-0.09)
-    (( 0.90, -0.80, 0.60, 1.50, 0.0, GRIP_CLOSED),
-     ( 0.90, -1.60, 1.20, 1.25, 0.0, GRIP_CLOSED)),
+    (( 0.30, -1.20, 0.60, 1.50, 0.0, GRIP_CLOSED),
+     ( 0.32, -1.75, 1.00, 1.35, 0.0, GRIP_CLOSED)),
+    # pair 1: shifted to +y (view centre ≈ y=+0.10)
+    ((-0.20, -1.20, 0.60, 1.50, 0.0, GRIP_CLOSED),
+     (-0.20, -1.75, 1.00, 1.35, 0.0, GRIP_CLOSED)),
+    # pair 2: shifted to -y (view centre ≈ y=-0.14)
+    (( 0.90, -1.20, 0.60, 1.50, 0.0, GRIP_CLOSED),
+     ( 0.90, -1.75, 1.00, 1.35, 0.0, GRIP_CLOSED)),
 )
 
 # 感知失败时是否退回到读 MuJoCo 的真值（geom_size / qpos）。
