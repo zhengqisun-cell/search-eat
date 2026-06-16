@@ -12,14 +12,17 @@ evolution, step by step, is in [开发日志.md](开发日志.md) (development l
 
 ## Environment
 
-The interpreter is miniconda base (`python` / `py` are **not** on PATH):
+Use any Python that has the project's dependencies (the commands below just call `python`):
 
 ```
-C:\Users\33657\miniconda3\python.exe   # Python 3.13, mujoco 3.6, openai 2.30
+mujoco 3.6, openai 2.30   # tested on Python 3.13
 ```
 
 Run each demo **from its own folder** (scene XMLs use relative paths). The GUI uses
 `mujoco.viewer`: left-drag to orbit, right-drag to pan, scroll to zoom.
+
+> The author's local setup is a miniconda base env where `python` / `py` aren't on PATH, so the
+> actual calls used `...\miniconda3\python.exe`; just substitute your own interpreter.
 
 ## The demos
 
@@ -31,7 +34,7 @@ upper layer uses **LLM-derived commonsense priors** (`priors.json`) to decide wh
 open first.
 ```powershell
 cd 01_maze_object_search
-& "C:\Users\33657\miniconda3\python.exe" main.py
+python main.py
 # regenerate priors (needs a valid OPENAI_API_KEY): python gen_priors.py --target "ice cream"
 ```
 See [01's README](01_maze_object_search/README.md).
@@ -44,7 +47,7 @@ which obstacle blocks a full view of the room (connected-component analysis, rec
 culprit).
 ```powershell
 cd 02_rotating_scanner
-& "C:\Users\33657\miniconda3\python.exe" scan.py
+python scan.py
 ```
 
 ### 03 — Differential drive + VLM/LLM semantic search [`03_mobile_vlm_llm_search/`](03_mobile_vlm_llm_search/)
@@ -55,9 +58,10 @@ one" / "find the remote") plus one memory cue, the robot **prioritizes the match
 blind spot** (no matter how close the other one is).
 ```powershell
 cd 03_mobile_vlm_llm_search
-& "C:\Users\33657\miniconda3\python.exe" search.py        # pure-geometry blind-spot search
-& "C:\Users\33657\miniconda3\python.exe" world_search.py  # semantic search (stub, no key)
-# real VLM perception + LLM reasoning (needs a valid OPENAI_API_KEY):
+python search.py        # pure-geometry blind-spot search
+python world_search.py  # semantic search (stub, no key)
+# real VLM perception + LLM reasoning (needs a valid OPENAI_API_KEY; PowerShell shown,
+# on bash use:  WS_USE_VLM=1 WS_USE_LLM=1 python world_search.py ):
 $env:WS_USE_VLM="1"; $env:WS_USE_LLM="1"; python world_search.py
 ```
 - `search.py` — the mobile differential-drive search base (lidar / occupancy grid / BFS /
@@ -91,8 +95,8 @@ penetrates the pinned wall ~8.6mm — static physics == kinematics == clear, yet
 penetrates. See the dev log (entry 35) and the project memory for the ruled-out hypotheses.
 ```powershell
 cd 04_so_arm101_viz
-& "C:\Users\33657\miniconda3\python.exe" reveal.py          # full perceive -> push -> grasp
-& "C:\Users\33657\miniconda3\python.exe" record_reveal.py   # record a gif (wall height is a CLI arg)
+python reveal.py          # full perceive -> push -> grasp
+python record_reveal.py   # record a gif (wall height is a CLI arg)
 ```
 See [04's intro](04_so_arm101_viz/项目介绍.md) (Chinese).
 
@@ -109,9 +113,9 @@ the arm identifies obstacles by color + depth, pushes the most-suspicious occlud
 until the camera catches the target.
 ```powershell
 cd 05_cat_sim
-& "C:\Users\33657\miniconda3\python.exe" cat_loop.py          # live window (boxes + FOV cone)
-& "C:\Users\33657\miniconda3\python.exe" record_cat_loop.py   # record results/cat_loop.gif
-& "C:\Users\33657\miniconda3\python.exe" search.py            # push-to-reveal search (WIP)
+python cat_loop.py          # live window (boxes + FOV cone)
+python record_cat_loop.py   # record results/cat_loop.gif
+python search.py            # push-to-reveal search (WIP)
 ```
 See [05's intro](05_cat_sim/项目介绍.md) (Chinese). A long-hunted MuJoCo pitfall — a runtime-resized
 geom keeps its **compile-time SAP broadphase bound**, so an enlarged object must sink several mm
