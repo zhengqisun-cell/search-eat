@@ -48,8 +48,13 @@
              actually pick it up. Force-control contact params (stiff, high friction). -->
         <body name="target_body" pos="0.29 0.0 0.026">
             <freejoint name="target_free"/>
+            <!-- priority=1: the finger<->target contact uses the TARGET's stiff solref/solimp
+                 (not the soft default finger params), so the fingers don't sink into the box. -->
+            <!-- mass 0.06 (not 0.02): a 20g block is so light the closing-contact impulse
+                 flings it out; 60g (a small real box) settles into the pinch instead. -->
             <geom name="target" type="box" size="0.013 0.013 0.025" rgba="0.95 0.15 0.85 1"
-                  mass="0.02" friction="3.0 0.1 0.003" solref="0.0025 1" solimp="0.995 0.999 0.0001"/>
+                  mass="0.06" friction="6.0 0.1 0.003" priority="1"
+                  solref="0.0025 1" solimp="0.995 0.999 0.0001"/>
         </body>
     </worldbody>
 </mujoco>

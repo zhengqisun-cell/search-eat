@@ -33,10 +33,10 @@ res = R.observe()
 
 cam = mujoco.MjvCamera()
 cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-cam.lookat[:] = [0.18, -0.06, 0.05]
-cam.distance = 0.85
-cam.azimuth = 135
-cam.elevation = -22
+cam.lookat[:] = [0.21, -0.07, 0.06]
+cam.distance = 0.80
+cam.azimuth = 60                                       # side-on so the wall's -y push is clearly visible
+cam.elevation = -28
 opt = mujoco.MjvOption()
 
 data = mujoco.MjData(MODEL)
@@ -44,18 +44,23 @@ R._settle(data, res["scan"][0][0])
 frames = []
 
 
+seen = {"wall": False, "target": False}            # perceived-box gates (same idea as the viewer)
+
+
 def shot(r, n=1):
     r.update_scene(data, camera=cam, scene_option=opt)
+    R.perception_boxes(r.scene, res["blind"]["wall_obb"] if seen["wall"] and res["blind"] else None,
+                       res.get("target_obb") if seen["target"] else None)
     frames.extend([r.render().copy()] * n)
 
 
-def run(r, target, wall_lock=None):
-    for j, _ in enumerate(R.interp_steps(data, target, wall_lock=wall_lock)):
+def run(r, target, wall_lock=None, speed=0.008):
+    for j, _ in enumerate(R.interp_steps(data, target, speed=speed, wall_lock=wall_lock)):
         if j % EVERY == 0:
             shot(r)
 
 
-def run_fc(r, arm5, force, wy, speed=0.01):          # move arm holding a grip force
+def run_fc(r, arm5, force, wy, speed=R.LIFT_SPEED):  # move arm holding a grip force (slow carry)
     cur = data.ctrl[:5].copy(); tgt = np.asarray(arm5[:5])
     n = max(int(np.abs(tgt - cur).max() / speed), 1)
     for i in range(1, n + 1):
@@ -70,39 +75,56 @@ def run_fc(r, arm5, force, wy, speed=0.01):          # move arm holding a grip f
 with mujoco.Renderer(MODEL, HH, WW) as r:
     for f in res["scan"]:                            # OBSERVE (wall pinned)
         run(r, f[0], wall_lock=0.0)
+    seen["wall"] = True                              # wall localized from the scan cloud
     shot(r, 10)
     for f in res["peek"]:                            # PEEK (wall pinned)
         run(r, f[0], wall_lock=0.0)
     shot(r, 10)
-    if res["pushed"]:                                # DECIDE -> push only if needed
-        run(r, res["push"][0], wall_lock=0.0)
-        for q in res["push"][1:]:                    # sweep (wall free)
-            run(r, q)
+    if res["pushed"]:                                # 05-style perceive-driven push
+        seen["wall"] = False                         # wall being shoved aside -> drop its box
+        approach, sweep_q = res["push_plan"]
+        for q in approach:                           # approach (Cartesian, NO wall contact)
+            run(r, q, wall_lock=0.0)
+        sn = [0]
+
+        def vstep(pinned):                           # one force-adaptive tick, captures frames
+            for _ in range(R.SCALE):
+                mujoco.mj_step(MODEL, data)
+                if pinned:
+                    data.qpos[R.WALL_SLIDE_Q] = 0.0; data.qvel[R.WALL_SLIDE_V] = 0.0
+            sn[0] += 1
+            if sn[0] % EVERY == 0:
+                shot(r)
+            return R.felt_force(data)
+        R.push_sweep(data, sweep_q, vstep, False, R.PUSH_STEP)   # force-adaptive shove (wall free)
         wy = float(data.qpos[R.WALL_SLIDE_Q])
         shot(r, 8)
         for f in res["rescan"]:                      # RESCAN (wall pinned aside)
             run(r, f[0], wall_lock=wy)
+        seen["target"] = True                        # target now perceived -> show its box
     else:
         wy = 0.0
+        seen["target"] = True
 
-    tp = res["target_pts"]                           # GRASP & carry away
-    if res["final_assess"]["complete"] and tp is not None and len(tp) > 4:
-        topf = tp[tp[:, 2] > tp[:, 2].max() - 0.01]
-        cx, cy = float(np.median(topf[:, 0])), float(np.median(topf[:, 1]))
-        cz = float(tp[:, 2].max() - 0.025)
-        fx = cx - R.BH - 0.008
-        run(r, [*R.ik_grasp([fx, cy, cz + 0.06], R.STRADDLE)[:5], R.STRADDLE], wall_lock=wy)
-        run(r, [*R.ik_grasp([fx, cy, cz], R.STRADDLE)[:5], R.STRADDLE], wall_lock=wy)
+    ob = res.get("target_obb")                       # GRASP & carry away (target OBB drives the engage)
+    if res["final_assess"]["complete"] and ob is not None:
+        oc, oh, oR = ob
+        th = np.abs(oR) @ oh                         # half-extents in world axes
+        engage = np.array([oc[0], oc[1] - th[1] - R.GRASP_GAP, oc[2] - 0.015])  # off -y face (pads clear)
+        qd = R.grasp_ik(engage, R.STRADDLE)                               # RRT goal: jaw straddling at engage
+        approach = R._plan_approach(data.qpos[:5], qd[:5], wy, R.STRADDLE, R.GRASP_MARGINS)  # avoids target
+        for q in approach:                                                # approach (collision-free, NO target contact)
+            run(r, [*q, R.STRADDLE], wall_lock=wy, speed=R.GRASP_SPEED)
         MODEL.actuator_gainprm[R.GACT][0] = 0.0      # force-controlled close
         MODEL.actuator_biasprm[R.GACT][1] = 0.0
-        for k in range(600 * R.SCALE):
+        for k in range(600 * R.SCALE):                # close until box reaction balances
             data.qfrc_applied[R.GDOF] = R.GFC; mujoco.mj_step(MODEL, data)
             data.qpos[R.WALL_SLIDE_Q] = wy; data.qvel[R.WALL_SLIDE_V] = 0.0
             if k % (EVERY * R.SCALE) == 0:
                 shot(r)
         seed = data.qpos[:6].copy()
-        for wp in [(fx, cy, cz + 0.10), (fx, cy, cz + 0.24), (fx - 0.10, cy - 0.12, cz + 0.24)]:
-            seed = R.ik_grasp(list(wp), data.qpos[5], seed=seed)
+        for dz in (0.04, 0.10, 0.16, 0.22):                       # lift straight up (jaw + force held)
+            seed = R.grasp_ik(engage + np.array([0.0, 0.0, dz]), data.qpos[5], seed=seed)
             run_fc(r, seed[:5], R.GFC, wy)
     else:
         run(r, [0.0, -0.4, 0.0, 1.2, R.ROLL, R.GRIP], wall_lock=wy)
