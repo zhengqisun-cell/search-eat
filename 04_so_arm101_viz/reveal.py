@@ -24,15 +24,10 @@ import mujoco
 
 import scan_env as S          # reuse MODEL, back_project, H, W, VOX, _draw
 
+from config import *  # noqa: F401,F403  -- tunable knobs live in config.py
+
 MODEL = S.MODEL
 CID = S.CAM
-PITCH_STEEP = 1.5            # wrist_flex: steep top-down -> wall shadows behind
-SCAN_PANS = np.linspace(-0.4, 0.4, 5)
-WIDE_PANS = [-0.7, 0.7, -0.55, 0.55]               # extra wide angles, used if the wall isn't confirmed
-LIFT, ELBOW, ROLL, GRIP = -1.0, 0.5, 0.0, 0.5
-# multi-view confirmation: >= MIN_CONF camera angles must EACH see >= the pixel threshold
-# of the object before we trust the perceived OBB (wall and target use different thresholds).
-MIN_CONF, MIN_WALL_PX, MIN_TGT_PX = 2, 30, 4
 
 # geom bookkeeping for collision tests
 WID = MODEL.geom("wall").id
@@ -49,11 +44,6 @@ ENV_IDS = {WID, TID, FID}   # things the arm must not hit (incl. the floor) -- o
 WALL_BACK = float(MODEL.body_pos[MODEL.body("wall_body").id][0] + MODEL.geom_size[WID][0])
 WALL_HALF_Y = float(MODEL.geom_size[WID][1])
 
-# aim search grid (narrow FOV must point precisely; see aim_poses)
-AIM_GRID = dict(pan=np.linspace(-0.8, 0.8, 9), lift=[-1.0, -0.4, 0.2],
-                elbow=[0.0, 0.4, 0.8, 1.2], wrist=np.linspace(0.2, 1.4, 5))
-
-
 # inverse kinematics for the gripper tip (push planning)
 SID = MODEL.site("gripperframe").id
 JLO, JHI = MODEL.jnt_range[:6, 0], MODEL.jnt_range[:6, 1]
@@ -67,11 +57,6 @@ GACT = MODEL.actuator("gripper").id
 GDOF = int(MODEL.jnt_dofadr[MODEL.joint("gripper").id])
 TADR = int(MODEL.jnt_qposadr[MODEL.joint("target_free").id])
 BH = float(MODEL.geom_size[TID][0])                # target half-width
-STRADDLE, GFC = 0.5, -8.0                          # jaw straddle angle; closing torque. High target friction
-#                                                   + stiff (priority) contact holds the lift. (The snug box
-#                                                   collision hugs the visual face, so a modest opening suffices.)
-GRASP_SPEED, LIFT_SPEED = 0.004, 0.005             # slow the end-effector while grasping/carrying: a fast
-                                                   # descend knocks the light target out from under the jaw
 
 
 def _finger(name):                                 # the VISUAL mesh geom (used only for _tip)
@@ -324,19 +309,9 @@ def _target_obb(voxels):
 # turned into a wide flat pusher (jaw open/close axis held PERPENDICULAR to the push so
 # both fingers contact side-by-side), it approaches from BEHIND the wall's upstream end,
 # and the sweep is FORCE-ADAPTIVE (slows when the wall resists, recovers when it eases).
-FINGER_OFFSET, APPROACH_GAP, PUSH_GRIP = 0.065, 0.13, 0.0   # large standoff so the grasp-pose body
-#                                                              clears the wall in y while descending
-APPROACH_MARGIN = 0.02                             # inflate wall/target by this during RRT planning so the
-#                                                   executed (dynamic) path keeps a real gap despite lag
-FLOOR_MARGIN = 0.008                               # smaller for the floor: the push start point is low
-#                                                   (must reach near the ground), so don't over-inflate it
+# the margin dicts pair config's margin values with THIS model's geom ids (WID/TID/FID)
 PUSH_MARGINS = {WID: APPROACH_MARGIN, TID: APPROACH_MARGIN, FID: FLOOR_MARGIN}
-GRASP_GAP = 0.012                                  # engage offset on _tip; the box face protrudes ~8mm past
-#                                                   _tip (curved tip), so this leaves the box just off the target
-GRASP_MARGINS = {WID: APPROACH_MARGIN, TID: 0.003, FID: 0.006}  # tight: engage hugs the target at low z
-PUSH_STEP = 0.0025                                  # gentle per-tick advance during the shove
-FORCE_SLOW_THRESH, SLOW_FACTOR, MIN_ADV, RECOVER_FACTOR = 6.0, 0.5, 0.1, 1.2
-PUSH_SEED = (0.0, -0.8, 0.6, 0.6, 0.0, PUSH_GRIP)  # arm raised, jaw closed -> solid pusher
+GRASP_MARGINS = {WID: APPROACH_MARGIN, TID: GRASP_TGT_MARGIN, FID: GRASP_FLOOR_MARGIN}  # tight: hugs target
 
 _PUSHERS = {g for g in range(MODEL.ngeom)
             if MODEL.body(MODEL.geom_bodyid[g]).name in ("gripper", "moving_jaw_so101_v1")
@@ -637,10 +612,6 @@ def _marker(scn, center, rgba, size=0.03):
     scn.ngeom += 1
 
 
-PERCEIVED_WALL_RGBA = (1.0, 0.85, 0.2, 0.9)    # yellow LINEBOX = obstacle wall, perceived from the cloud
-PERCEIVED_TGT_RGBA = (0.2, 1.0, 0.3, 0.9)      # green  LINEBOX = target, perceived from the cloud
-
-
 def perception_boxes(scn, wall_obb, target_obb):
     """05-style LINEBOX overlays for the robot's PERCEIVED OBBs (oriented bounding boxes
     from a PCA on the point cloud, NEVER sim truth): yellow = obstacle wall, green =
@@ -655,6 +626,33 @@ def perception_boxes(scn, wall_obb, target_obb):
         mujoco.mjv_initGeom(scn.geoms[scn.ngeom], int(mujoco.mjtGeom.mjGEOM_LINEBOX),
                             h, cen.astype(np.float64), R.astype(np.float64).flatten(),
                             np.asarray(rgba, np.float32))
+        scn.ngeom += 1
+
+
+def draw_frustum(scn, data):
+    """Yellow wrist-cam view cone: 4 apex->corner edges + a translucent far plane, showing
+    where the eye-in-hand camera looks and how far. Toggle via SHOW_CAM_FRUSTUM."""
+    if not SHOW_CAM_FRUSTUM or scn.ngeom >= scn.maxgeom:
+        return
+    cam_pos = data.cam_xpos[CID].copy()
+    cam_mat = data.cam_xmat[CID].reshape(3, 3).copy()
+    fovy = float(MODEL.cam_fovy[CID])
+    ty = FRUSTUM_FAR * np.tan(np.deg2rad(fovy) / 2.0)
+    tx = ty * (W / H)                                       # render aspect W/H
+    cw = cam_pos + np.array([[+tx, +ty, -FRUSTUM_FAR], [-tx, +ty, -FRUSTUM_FAR],
+                             [-tx, -ty, -FRUSTUM_FAR], [+tx, -ty, -FRUSTUM_FAR]]) @ cam_mat.T
+    edge = np.asarray(FRUSTUM_EDGE_RGBA, np.float32)
+    for c in cw:
+        if scn.ngeom >= scn.maxgeom:
+            break
+        mujoco.mjv_connector(scn.geoms[scn.ngeom], int(mujoco.mjtGeom.mjGEOM_LINE), 2.0, cam_pos, c)
+        scn.geoms[scn.ngeom].rgba = edge
+        scn.ngeom += 1
+    if scn.ngeom < scn.maxgeom:
+        far_c = cam_pos + cam_mat @ np.array([0.0, 0.0, -FRUSTUM_FAR])
+        mujoco.mjv_initGeom(scn.geoms[scn.ngeom], type=int(mujoco.mjtGeom.mjGEOM_PLANE),
+                            size=np.array([tx, ty, 0.005]), pos=far_c, mat=cam_mat.flatten(),
+                            rgba=np.asarray(FRUSTUM_FACE_RGBA, np.float32))
         scn.ngeom += 1
 
 
@@ -687,12 +685,12 @@ def main():
     data = mujoco.MjData(MODEL)
     _settle(data, R["scan"][0][0])                 # start cleanly at the first pose
 
-    YELLOW, GREEN, CYAN = [1, .85, 0, .5], [.2, .9, .2, .45], [.1, .8, .9, .5]
+    YELLOW, GREEN, CYAN = MARKER_YELLOW, MARKER_GREEN, MARKER_CYAN
     with mujoco.viewer.launch_passive(MODEL, data) as viewer:
-        viewer.cam.distance = 1.0
-        viewer.cam.lookat[:] = [0.21, -0.07, 0.06]
-        viewer.cam.azimuth = 60                        # side-on so the wall's -y push is visible
-        viewer.cam.elevation = -28
+        viewer.cam.distance = VIEWER_DISTANCE
+        viewer.cam.lookat[:] = VIEWER_LOOKAT
+        viewer.cam.azimuth = VIEWER_AZIMUTH            # side-on so the wall's -y push is visible
+        viewer.cam.elevation = VIEWER_ELEVATION
         scn = viewer.user_scn
         seen = {"wall": False, "target": False}        # gate the perceived boxes by what's been observed
 
@@ -700,6 +698,7 @@ def main():
             scn.ngeom = 0
             perception_boxes(scn, R["blind"]["wall_obb"] if seen["wall"] and R["blind"] else None,
                              R.get("target_obb") if seen["target"] else None)
+            draw_frustum(scn, data)                         # yellow wrist-cam view cone
             if marker is not None:
                 _marker(scn, marker, rgba)
 

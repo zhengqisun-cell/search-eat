@@ -31,35 +31,41 @@
         <geom name="floor" size="0 0 0.05" pos="0 0 -0.40" type="plane" material="groundplane" />
 
         <geom name="ped" type="box" pos="0 0 -0.20" size="0.07 0.07 0.20" material="ped"/>
-        <geom name="plat_col" type="box" pos="0.23 0 -0.19" size="0.07 0.09 0.21" material="ped"/>
-        <geom name="platform" type="box" pos="0.23 0 0.025" size="0.10 0.13 0.025"
+        <geom name="plat_col" type="box" pos="0.23 0 -0.19" size="0.07 0.23 0.21" material="ped"/>
+        <geom name="platform" type="box" pos="0.23 0 0.025" size="0.10 0.27 0.025"
               material="table" solref="0.005 1" solimp="0.99 0.999 0.0001"
               friction="0.3 0.005 0.0001"/>
 
-        <!-- TARGET: a low magenta block at the far +x side, directly BEHIND obstacle B.
-             Static (no joint) -- it never moves, it only has to be SEEN. -->
-        <geom name="target" type="box" pos="0.305 0.0 0.0625" size="0.012 0.012 0.0125"
-              material="targetmat"/>
+        <!-- TARGET: a magenta block hidden behind an obstacle. Now a MOVABLE freejoint body so
+             the arm can PICK IT UP after revealing it. Force-control contact params (priority=1 +
+             stiff solref/solimp so the fingers grip without sinking in; mass 0.06 + high friction
+             so the closing impulse doesn't fling the light box -- ported from 04's target). -->
+        <body name="target_body" pos="0.30 0.0 0.0625">
+            <freejoint name="target_free"/>
+            <geom name="target" type="box" size="0.012 0.012 0.0125" material="targetmat"
+                  mass="0.06" friction="6.0 0.1 0.003" priority="1"
+                  solref="0.0025 1" solimp="0.995 0.999 0.0001"/>
+        </body>
 
         <!-- OBSTACLE B (the occluder): tall block right in front of the target, so the
              arm's oblique scan from the base side can't see the target until B is pushed
              aside. -->
-        <body name="obst_b" pos="0.235 0.0 0.085">
+        <body name="obst_b" pos="0.24 0.0 0.085">
             <freejoint name="b_free"/>
             <geom name="ob_b" type="box" size="0.025 0.038 0.035" material="obst_g" mass="0.12"
-                  friction="1.0 0.02 0.001" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+                  friction="1.0 0.02 0.001" solref="0.02 1" solimp="0.85 0.92 0.002"/>
         </body>
 
         <!-- OBSTACLE A / C: decoys on the near sides, NOT occluding the target. -->
-        <body name="obst_a" pos="0.150 0.078 0.085">
+        <body name="obst_a" pos="0.19 0.16 0.085">
             <freejoint name="a_free"/>
             <geom name="ob_a" type="box" size="0.035 0.042 0.035" material="obst_r" mass="0.09"
-                  friction="1.0 0.02 0.001" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+                  friction="1.0 0.02 0.001" solref="0.02 1" solimp="0.85 0.92 0.002"/>
         </body>
-        <body name="obst_c" pos="0.150 -0.078 0.085">
+        <body name="obst_c" pos="0.19 -0.16 0.085">
             <freejoint name="c_free"/>
             <geom name="ob_c" type="box" size="0.035 0.042 0.035" material="obst_c" mass="0.09"
-                  friction="1.0 0.02 0.001" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+                  friction="1.0 0.02 0.001" solref="0.02 1" solimp="0.85 0.92 0.002"/>
         </body>
     </worldbody>
 </mujoco>

@@ -16,18 +16,11 @@ import os
 import mujoco
 import numpy as np
 
+from config import *  # noqa: F401,F403  -- tunable knobs live in config.py
+
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model"))
 MODEL = mujoco.MjModel.from_xml_path("scene.xml")
 CAM = MODEL.camera("wrist_cam").id
-H, W = 180, 240
-VOX = 0.008                      # voxel size for downsampling (m)
-# Conservative scan pose: lift/elbow raise the camera high and keep it pulled
-# IN (cam x~0.14, not reaching out over the objects), so the wrist arcs above
-# the objects -- verified collision-free across the whole pan sweep. The camera
-# looks forward-and-down; shoulder_pan scans azimuth, wrist_flex scans pitch.
-LIFT, ELBOW, ROLL, GRIP = -1.0, 0.5, 0.0, 0.5
-PANS = np.linspace(-1.6, 1.6, 13)        # azimuth sweep (~±90 deg)
-PITCHES = [1.0, 1.5]                      # wrist_flex: shallow (far) -> steep (near)
 
 
 def back_project(data, rgb, depth):
