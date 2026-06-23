@@ -32,7 +32,7 @@ SID = M.site("gripperframe").id
 JLO, JHI = M.jnt_range[:6, 0].copy(), M.jnt_range[:6, 1].copy()
 SCALE = max(1, round(0.002 / M.opt.timestep))
 # runtime perception state, written by scan()/run(), read by draw_overlays()
-_perceived = {"obstacles": [], "occluder": None, "explored": set()}
+_perceived = {"obstacles": [], "target": None, "occluder": None, "explored": set(), "look_B": None}
 
 FINGER = {g for g in range(M.ngeom)
           if M.body(M.geom_bodyid[g]).name in ("gripper", "moving_jaw_so101_v1")
@@ -132,12 +132,12 @@ def gf_for_fingertip(ft, z, push_dir, theta):
     return np.array([ft[0] + push_dir[0] * s, ft[1] + push_dir[1] * s, z])
 
 
-def tilt_for(ft, push_dir, pz):
+def tilt_for(ft, push_dir, pz, iters=500):
     best = (np.deg2rad(90), 1e9)
     for deg in (0, 15, 30, 45, 60, 75, 90):
         th = np.deg2rad(deg)
         gt = gf_for_fingertip(ft, pz, push_dir, th)
-        ik(gt, push_dir, th)
+        ik(gt, push_dir, th, iters=iters)
         perr = float(np.linalg.norm(gt - _d.site_xpos[SID]))
         if perr < 6e-3:
             return th, perr
@@ -242,6 +242,32 @@ def _obb(pts):
     return centre, half, v, top, float(np.percentile(p[:, 1], 10)), float(np.percentile(p[:, 1], 90))
 
 
+def _fit_obstacles(acc):
+    """Fit final obstacle OBBs from accumulated per-colour RGB-D point clouds."""
+    obstacles = []
+    for name, lst in acc.items():
+        pts = np.vstack(lst)
+        if len(pts) >= 30:
+            obb = _obb(pts)                                  # (centre_xy, half_xy, R2, top, ymin_w, ymax_w)
+            obstacles.append((name, obb[0], len(pts), obb[3], obb))
+    return obstacles
+
+
+def _target_obb_from_points(points):
+    """Fit a target OBB from fused magenta RGB-D points, anchoring its bottom on the platform."""
+    if not len(points):
+        return None
+    tp = points[points[:, 2] < PLAT_TOP + TARGET_MAX_H]       # drop spurious high back-projection points
+    if len(tp) < 8:
+        return None
+    cxy, hxy, R2, _, _, _ = _obb(tp)                          # PCA xy footprint (cat_loop-style)
+    ztop = min(float(np.percentile(tp[:, 2], 90)), PLAT_TOP + TARGET_MAX_H)
+    centre = np.array([cxy[0], cxy[1], (PLAT_TOP + ztop) / 2])
+    half = np.array([hxy[0], hxy[1], max((ztop - PLAT_TOP) / 2, 0.008)])
+    R = np.eye(3); R[:2, :2] = R2
+    return centre, half, R
+
+
 def _floor_cells(data, res=COVERAGE_RES):
     """Grid cells (res m) of platform-floor surface DIRECTLY visible from the wrist cam right now:
     a proxy for how much of the line-of-sight blind region the current viewpoint has revealed.
@@ -320,13 +346,16 @@ def _region_seen_frac(B, seen, res=COVERAGE_RES, rad=0.045):
     return n / max(tot, 1)
 
 
-def _goto_clear(q5, grip, data, step, ignore=frozenset()):
+def _goto_clear(q5, grip, data, step, ignore=frozenset(), label=None):
     """Move along an RRT path checked against the latest perceived OBB planning world.
 
     Live objects may separately be pinned by _OBS_Q while the camera repositions, but their
     simulator poses are not inputs to collision planning.
     """
     margins = {**{g: APPROACH_MARGIN for g in OBST_GEOMS}, M.geom("floor").id: GRASP_FLOOR_MARGIN}
+    t0 = time.monotonic()
+    if label:
+        print(f"    planning route: {label}", flush=True)
     for seed in range(4):
         try:
             path = _plan_approach(data.qpos[:5], np.asarray(q5)[:5], grip, margins,
@@ -334,7 +363,11 @@ def _goto_clear(q5, grip, data, step, ignore=frozenset()):
         except RuntimeError:
             continue
         move([[*q, grip] for q in path], 8, data, step)
+        if label:
+            print(f"    route complete: {label} ({time.monotonic() - t0:.1f}s)", flush=True)
         return True
+    if label:
+        print(f"    route failed: {label} ({time.monotonic() - t0:.1f}s)", flush=True)
     return False
 
 
@@ -370,28 +403,189 @@ def _look_into(B, seen, data, step):
     return best, ("covered" if covered else "blocked")
 
 
+def _point_count(store, name=None):
+    """Count stored point-cloud rows for one colour or for the target list."""
+    if name is None:
+        return sum(len(p) for p in store)
+    return sum(len(p) for p in store.get(name, ()))
+
+
+def _collect_scan_view(data, acc, target_pts, seen=None):
+    """Collect all visible obstacle clouds plus magenta target cloud from the current wrist view."""
+    m, cols = _view(data)
+    if seen is not None:
+        seen |= _floor_cells(data)
+    for name, pts in cols.items():
+        acc.setdefault(name, []).append(pts)
+    if m:
+        w = _grab_magenta(data)
+        if len(w):
+            target_pts.append(w)
+    return m
+
+
+def _refine_scan_views(data, step, acc, target_pts, seen):
+    """Add focused camera views for every preliminary OBB so fused boxes are less single-view biased."""
+    obstacles = _fit_obstacles(acc)
+    if not SCAN_REFINE_ENABLED or not obstacles:
+        return 0
+    _perceived["obstacles"] = obstacles
+    _perceived["target"] = _target_obb_from_points(np.vstack(target_pts)) if target_pts else None
+    _set_plan_obstacles(obstacles)                            # route refinement views around perceived OBBs
+    entry = data.qpos[:6].copy()
+    _snapshot_obstacles(data)                                 # physical pinning only; planning uses OBBs above
+    best_mag = 0
+
+    def goto_refine(q):
+        q = np.asarray(q, float)
+        if _arm_collides(q[:5], GRIP_CLOSED, ignore={TARGET_GID}):
+            return False
+        if not _edge_clear(data.qpos[:5], q[:5], GRIP_CLOSED, res=0.04, ignore={TARGET_GID}):
+            return False
+        move([q], 4, data, step)
+        return True
+
+    def visit_focus(label, cxy, top):
+        nonlocal best_mag
+        accepted = 0
+        look = np.array([cxy[0], cxy[1], min(max(top, PLAT_TOP + 0.025), PLAT_TOP + 0.08)])
+        for ox, oy, h in SCAN_REFINE_OFFSETS:
+            eye = np.array([cxy[0] + ox, cxy[1] + oy, PLAT_TOP + h])
+            q, perr, aim = _look_ik(eye, look, seed=data.qpos[:6])
+            if perr > LOOK_REACH_TOL * 1.5 or aim < 0.85:
+                continue
+            if _arm_collides(q[:5], GRIP_CLOSED, ignore={TARGET_GID}):
+                continue
+            if not goto_refine(q):
+                continue
+            before = _point_count(target_pts) if label == "target" else _point_count(acc, label)
+            m = _collect_scan_view(data, acc, target_pts, None)
+            best_mag = max(best_mag, m)
+            after = _point_count(target_pts) if label == "target" else _point_count(acc, label)
+            if after - before >= SCAN_REFINE_MIN_GAIN or m >= TARGET_SEEN_PX:
+                accepted += 1
+                if accepted >= SCAN_REFINE_MAX_VIEWS:
+                    break
+
+    try:
+        for obstacle in obstacles:
+            visit_focus(obstacle[0], obstacle[1], obstacle[3])
+        target_ob = _target_obb_from_points(np.vstack(target_pts)) if target_pts else None
+        if target_ob is not None:
+            visit_focus("target", target_ob[0][:2], target_ob[0][2] + target_ob[1][2])
+    finally:
+        goto_refine(entry)
+        _OBS_Q.clear()
+    return best_mag
+
+
+def _obstacle_by_name(name):
+    for obstacle in _perceived.get("obstacles", ()):
+        if obstacle[0] == name:
+            return obstacle
+    return None
+
+
+def _publish_obstacle_update(updated):
+    obstacles = [o for o in _perceived.get("obstacles", ()) if o[0] != updated[0]]
+    obstacles.append(updated)
+    _perceived["obstacles"] = obstacles
+    _set_plan_obstacles(obstacles)
+
+
+def _publish_predicted_obstacle_shift(name, delta_xy):
+    obstacle = _obstacle_by_name(name)
+    if obstacle is None:
+        return False
+    old_name, cxy, npts, top, obb = obstacle
+    centre_xy, half_xy, R2, ymin_w, ymax_w = obb[0], obb[1], obb[2], obb[4], obb[5]
+    delta_xy = np.asarray(delta_xy, float)
+    new_cxy = np.asarray(cxy, float) + delta_xy
+    new_obb = (np.asarray(centre_xy, float) + delta_xy, half_xy, R2, top, ymin_w + delta_xy[1], ymax_w + delta_xy[1])
+    _publish_obstacle_update((old_name, new_cxy, npts, top, new_obb))
+    return True
+
+
+def _collect_named_obstacle_view(data, name, acc):
+    """Collect only one obstacle colour from the current wrist-camera view."""
+    _, cols = _view(data)
+    if name in cols:
+        acc.setdefault(name, []).append(cols[name])
+        return len(cols[name])
+    return 0
+
+
+def _refine_one_obstacle(name, data, step, max_views=5):
+    """Targeted multi-view refresh for exactly one obstacle OBB before/after pushing it."""
+    obstacle = _obstacle_by_name(name)
+    if obstacle is None:
+        return False
+    _set_plan_obstacles(_perceived["obstacles"])
+    entry = data.qpos[:6].copy()
+    _snapshot_obstacles(data)
+    cxy, top = obstacle[1], obstacle[3]
+    look = np.array([cxy[0], cxy[1], min(max(top, PLAT_TOP + 0.025), PLAT_TOP + 0.08)])
+    offsets = tuple(SCAN_REFINE_OFFSETS) + (
+        (-0.10,  0.00, 0.24),
+        (-0.06,  0.13, 0.23),
+        (-0.06, -0.13, 0.23),
+        ( 0.03,  0.10, 0.24),
+        ( 0.03, -0.10, 0.24),
+    )
+    acc = {}
+    accepted = 0
+
+    def goto_refine(q):
+        q = np.asarray(q, float)
+        if _arm_collides(q[:5], GRIP_CLOSED, ignore={TARGET_GID}):
+            return False
+        if not _edge_clear(data.qpos[:5], q[:5], GRIP_CLOSED, res=0.04, ignore={TARGET_GID}):
+            return False
+        move([q], 4, data, step)
+        return True
+
+    try:
+        for ox, oy, h in offsets:
+            eye = np.array([cxy[0] + ox, cxy[1] + oy, PLAT_TOP + h])
+            q, perr, aim = _look_ik(eye, look, seed=data.qpos[:6])
+            if perr > LOOK_REACH_TOL * 1.5 or aim < 0.85:
+                continue
+            if not goto_refine(q):
+                continue
+            if _collect_named_obstacle_view(data, name, acc) >= SCAN_REFINE_MIN_GAIN:
+                accepted += 1
+            if accepted >= max_views:
+                break
+    finally:
+        goto_refine(entry)
+        _OBS_Q.clear()
+
+    if name not in acc or len(np.vstack(acc[name])) < 30:
+        return False
+    refined = _fit_obstacles({name: acc[name]})
+    if not refined:
+        return False
+    _publish_obstacle_update(refined[0])
+    print(f"  perception: refreshed {name} OBB from {accepted} targeted views", flush=True)
+    return True
+
+
 def scan(data, step, seen=None):
     """Sweep the scan poses; accumulate per-colour 3D points. Returns (max_magenta,
     obstacles) where obstacles = [(colour, centre_xy, n_pts, top_z, obb)] and obb is the
     PCA oriented box from `_obb` -- used for the overlay and the (world-y) side-push. If `seen`
     is given, the per-pose visible floor cells are added to it (for the active-look coverage)."""
-    mag = 0; acc = {}
+    mag = 0; acc = {}; target_pts = []
     for pose in SCAN_POSES:
         move([pose], 8, data, step)
-        m, cols = _view(data)
-        mag = max(mag, m)
-        if seen is not None:
-            seen |= _floor_cells(data)
-        for name, pts in cols.items():
-            acc.setdefault(name, []).append(pts)
-    obstacles = []
-    for name, lst in acc.items():
-        pts = np.vstack(lst)
-        if len(pts) >= 30:
-            obb = _obb(pts)                                  # (centre_xy, half_xy, R2, top, ymin_w, ymax_w)
-            obstacles.append((name, obb[0], len(pts), obb[3], obb))
+        mag = max(mag, _collect_scan_view(data, acc, target_pts, seen))
+    _refine_scan_views(data, step, acc, target_pts, seen)      # improves OBBs/overlay; coarse scan still gates capture
+    obstacles = _fit_obstacles(acc)
+    target_ob = _target_obb_from_points(np.vstack(target_pts)) if target_pts else None
     _perceived["obstacles"] = obstacles                      # publish for the viewer overlay
+    _perceived["target"] = target_ob
     _set_plan_obstacles(obstacles)                            # RRT world comes from these OBBs only
+    _set_plan_target(target_ob if mag >= TARGET_SEEN_PX else None)
     return mag, obstacles
 
 
@@ -649,33 +843,95 @@ def _target_obb_now(data, step):
             if len(w):
                 pts.append(w)
     if not pts:
-        return None
+        return _perceived.get("target")
     tp = np.vstack(pts)
-    tp = tp[tp[:, 2] < PLAT_TOP + TARGET_MAX_H]          # drop spurious high points (steep overhead
-    if len(tp) < 8:                                      # views back-project some magenta noise high)
-        return None
-    cxy, hxy, R2, top, _, _ = _obb(tp)                  # PCA xy footprint (cat_loop-style)
-    # The target rests ON the platform, so anchor the box bottom at PLAT_TOP and take the height from
-    # the (now-filtered) cloud -- a single overhead view sees mostly the top face, so its raw z-extent
-    # is thin and noisy; anchoring keeps the engage depth consistent across viewpoints.
-    ztop = min(float(np.percentile(tp[:, 2], 90)), PLAT_TOP + TARGET_MAX_H)
-    centre = np.array([cxy[0], cxy[1], (PLAT_TOP + ztop) / 2])
-    half = np.array([hxy[0], hxy[1], max((ztop - PLAT_TOP) / 2, 0.008)])
-    R = np.eye(3); R[:2, :2] = R2
-    return centre, half, R
+    ob = _target_obb_from_points(tp)
+    if ob is not None:
+        _perceived["target"] = ob
+        return ob
+    return _perceived.get("target")
 
 
-def _colliding_obs(q5, grip):
+def _colliding_obs(q5, grip, geoms=None):
     """Perceived obstacle OBBs intersecting the arm at this pose, deepest first."""
     _pd.qpos[:6] = [*q5, grip]
     mujoco.mj_forward(PM, _pd)
+    test_geoms = ARM_IDS if geoms is None else geoms
     depth = {}
     for gid in _PLAN_ACTIVE & OBST_GEOMS:
-        for arm_gid in ARM_IDS:
+        for arm_gid in test_geoms:
             dist = float(mujoco.mj_geomDistance(PM, _pd, arm_gid, gid, 0.05, None))
             if dist <= 0.0:
                 depth[gid] = min(depth.get(gid, 0.0), dist)
     return sorted(depth, key=depth.get)
+
+
+def _segment_blocker_scores(a, b, grip, res=0.05, geoms=None):
+    """Count which perceived obstacle OBBs block a sampled joint-space segment."""
+    a, b = np.asarray(a[:5], float), np.asarray(b[:5], float)
+    n = max(int(np.abs(b - a).max() / res), 1)
+    scores = {}
+    for i in range(n + 1):
+        q = a + (b - a) * (i / n)
+        for gid in _colliding_obs(q, grip, geoms=geoms):
+            scores[gid] = scores.get(gid, 0) + 1
+    return scores
+
+
+def _obvious_grasp_blocker(start5, qd_hi, qd):
+    """Return the obstacle that clearly blocks the grasp path, or None.
+
+    A blocker near the target is treated aggressively: if the pre-engage pose, engage pose, or
+    vertical descent corridor intersects an obstacle OBB, it is a real grasp-side obstruction.
+    The longer approach from the current pose to pre-engage is left to RRT; a straight-line
+    collision there is not necessarily a real obstruction because it may be easy to route around.
+    """
+    near = _segment_blocker_scores(qd_hi, qd, STRADDLE, res=0.025, geoms=FINGER)
+    for q in (qd_hi, qd):
+        for gid in _colliding_obs(q[:5], STRADDLE, geoms=FINGER):
+            near[gid] = near.get(gid, 0) + 3
+    if near:
+        gid, hits = max(near.items(), key=lambda kv: kv[1])
+        if hits >= 3:
+            return gid
+    return None
+
+
+def _first_blocked_grasp_q(start5, qd_hi, qd, blocker):
+    """First sampled grasp-path pose where `blocker` intersects the arm."""
+    a, b = np.asarray(qd_hi[:5], float), np.asarray(qd[:5], float)
+    n = max(int(np.abs(b - a).max() / 0.025), 1)
+    for i in range(n + 1):
+        q = a + (b - a) * (i / n)
+        if blocker in _colliding_obs(q, STRADDLE, geoms=FINGER):
+            return np.array([*q, STRADDLE])
+    return None
+
+
+def _obstacle_for_gid(gid, obstacles):
+    """Map an obstacle geom id back to the latest perceived obstacle tuple used by push_aside()."""
+    name = next((n for n, g in COLOR_GEOMS.items() if g == gid), None)
+    if name is None:
+        return None
+    for obstacle in obstacles:
+        if obstacle[0] == name:
+            return obstacle
+    return None
+
+
+def _push_grasp_blocker(gid, data, step):
+    """Use the regular search push program to clear an obstacle blocking the grasp path."""
+    obstacles = list(_perceived.get("obstacles", ()))
+    occ = _obstacle_for_gid(gid, obstacles)
+    if occ is None:
+        return False
+    push_side = None
+    if TARGET_GID in _PLAN_OBBS:
+        dy = float(occ[1][1] - _PLAN_OBBS[TARGET_GID][0][1])
+        if abs(dy) > 0.015:
+            push_side = 1.0 if dy > 0 else -1.0              # move away from the target/corridor
+    print(f"  grasp: {occ[0]} clearly blocks the grasp path -> pushing it aside")
+    return push_aside(occ, obstacles, data, step, ignore={TARGET_GID}, push_side=push_side)
 
 
 def _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
@@ -683,10 +939,20 @@ def _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
     corridor -- pushed radially AWAY from the target (the reveal-only search push often leaves the
     occluder still crowding the approach). Pins everything else (incl. the target), frees that one,
     and pushes it with the same tilt-IK sweep as the search. False if it can't be cleared."""
-    blockers = _colliding_obs(blocked_q[:5], STRADDLE)
+    blockers = _colliding_obs(blocked_q[:5], STRADDLE, geoms=FINGER)
     if not blockers:
         return False
     blocker = blockers[0]
+    blocker_name = next((n for n, g in COLOR_GEOMS.items() if g == blocker), M.geom(blocker).name)
+    print(f"  grasp: re-observing {blocker_name} before physical push", flush=True)
+    _refine_one_obstacle(blocker_name, data, step)              # targeted refresh before touching it
+    _snapshot_obstacles(data)
+    blockers = _colliding_obs(blocked_q[:5], STRADDLE, geoms=FINGER)  # use the refreshed OBBs
+    if not blockers:
+        return True
+    blocker = blockers[0]
+    blocker_name = next((n for n, g in COLOR_GEOMS.items() if g == blocker), M.geom(blocker).name)
+    _snapshot_obstacles(data)
     jxy = jaw[:2]
     saved_obb = _PLAN_OBBS[blocker]
     bxy = saved_obb[0][:2].copy()
@@ -715,10 +981,10 @@ def _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
     for cd in [bxy - engage_xy, radial, np.array([0.0, 1.0]), np.array([0.0, -1.0]),
                (bxy - engage_xy) + radial]:
         n = np.linalg.norm(cd)
-        if n > 1e-6 and (cd / n)[0] >= -0.8:
+        if n > 1e-6:
             dirs.append(cd / n)
     dirv = contact = end = None
-    for shove in (0.07, 0.11, 0.16, 0.22):
+    for shove in (0.035, 0.05, 0.07, 0.11, 0.16, 0.22):
         for cd in dirs:
             d = bxy + cd * shove
             if _on_plat(d) and _clears(d):
@@ -731,21 +997,55 @@ def _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
     theta, _ = tilt_for(end, dirv, pz)
     offd = FINGER_OFFSET * np.sin(theta)
 
-    def gik(pt, z):
-        return ik(gf_for_fingertip(pt, z, dirv, theta), dirv, theta)
-    back = contact - dirv * (offd + 0.05)
-    q_pre, q_desc, q_con, q_end = gik(back, pz + 0.07), gik(back, pz), gik(contact, pz), gik(end, pz)
+    def solve(pt, z, seed=HOME):
+        goal = gf_for_fingertip(pt, z, dirv, theta)
+        q = ik(goal, dirv, theta, seed=seed)
+        return q, float(np.linalg.norm(goal - _d.site_xpos[SID]))
+
+    approach = None
+    for stand_off in (0.05, 0.07, 0.09, 0.12):
+        back = contact - dirv * (offd + stand_off)
+        q_desc, e_desc = solve(back, pz)
+        if e_desc >= 6e-3 or _arm_collides(q_desc[:5], q_desc[5], ignore={TARGET_GID}):
+            continue
+        q_con, e_con = solve(contact, pz, seed=q_desc)
+        q_end, e_end = solve(end, pz, seed=q_con)
+        if max(e_con, e_end) >= 6e-3:
+            continue
+        if _arm_collides(q_con[:5], q_con[5], ignore={blocker, TARGET_GID}):
+            continue
+        if _arm_collides(q_end[:5], q_end[5], ignore={blocker, TARGET_GID}):
+            continue
+        for pre_h in (0.07, 0.10, 0.13):
+            q_pre, e_pre = solve(back, pz + pre_h, seed=q_desc)
+            if e_pre >= 6e-3 or _arm_collides(q_pre[:5], q_pre[5], ignore={TARGET_GID}):
+                continue
+            if not _edge_clear(q_pre[:5], q_desc[:5], q_desc[5], ignore={TARGET_GID}):
+                continue
+            approach = (q_pre, q_desc, q_con, q_end)
+            break
+        if approach is not None:
+            break
+    if approach is None:
+        print("  grasp: no collision-free local push stand-off was found")
+        return False
+    q_pre, q_desc, q_con, q_end = approach
 
     _pin_pos[0] = data.qpos[TADR:TADR + 3].copy()              # hold the target still during this push
-    _clear_skip[0] = blocker                                    # free ONLY the blocking obstacle
+    pushed = False
     try:
         data.ctrl[:6] = data.qpos[:6]
-        # Travel to the raised pre-push pose COLLISION-FREE (route around the OTHER obstacles; the
-        # blocker we are about to push, and the target, are ignored). Then the short descent behind
-        # the blocker proceeds as the deliberate push approach.
-        if not _goto_clear(q_pre[:5], q_pre[5], data, step, ignore={blocker, TARGET_GID}):
+        # Travel to the raised pre-push pose COLLISION-FREE around the blocker too; only the
+        # final contact/sweep releases the blocker for deliberate pushing.
+        if not _goto_clear(q_pre[:5], q_pre[5], data, step, ignore={TARGET_GID},
+                           label=f"{M.geom(blocker).name} local-clear pre-push"):
             return False                                       # can't reach the push start safely
-        move([q_desc, q_con], 20, data, step, step_size=PUSH_STEP)
+        if not _edge_clear(q_pre[:5], q_desc[:5], q_desc[5], ignore={TARGET_GID}):
+            print("  grasp: pre-push descent would collide before contact -- aborting local clear")
+            return False
+        move([q_desc], 8, data, step, step_size=PUSH_STEP)
+        _clear_skip[0] = blocker                                # release ONLY for the deliberate contact/push
+        move([q_con], 12, data, step, step_size=PUSH_STEP)
         cur = data.ctrl[:6].copy(); tgt = np.asarray(q_end)
         n = max(int(np.abs(tgt - cur).max() / PUSH_STEP), 1)
         i = 0.0; adv = SWEEP_START_ADV
@@ -756,11 +1056,17 @@ def _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
             adv = max(adv * SLOW_FACTOR, MIN_ADV) if f > PUSH_FORCE_THRESH else min(adv * RECOVER_FACTOR, 1.0)
         for _ in range(20):
             step()
-        move([HOME], 20, data, step)
+        _clear_skip[0] = None
+        move([q_con], 8, data, step, step_size=PUSH_STEP)
+        _publish_predicted_obstacle_shift(blocker_name, end - bxy)
+        _snapshot_obstacles(data)                              # keep the pushed obstacle at its NEW pose
+        print("  grasp: local clear push complete; obstacle snapshot refreshed", flush=True)
+        _refine_one_obstacle(blocker_name, data, step)          # update only the moved obstacle OBB
+        pushed = True
     finally:
         _clear_skip[0] = None
         _pin_pos[0] = None                                     # release the target again for the grasp
-    return True
+    return pushed
 
 
 def grasp_and_lift(data, step):
@@ -779,32 +1085,91 @@ def grasp_and_lift(data, step):
     th = np.abs(oR) @ oh                                # half-extents projected to WORLD axes
     print(f"  grasp: target OBB centre={np.round(oc, 3).tolist()} half={np.round(th, 3).tolist()}")
 
-    # The fingers separate along the gripper's local x; constraining that to a horizontal `jaw`
-    # direction makes a left-right pinch. The natural, reachable choice is the TANGENTIAL direction
-    # at the target's azimuth (perpendicular to the base->target radial) -- for a target straight
-    # ahead this is world +y, and for an off-centre target it rotates with it so the wrist roll the
-    # 5-DOF arm must achieve stays small. The fixed finger sits on the -jaw side of the target and
-    # the jaw closes across it; a pushed-aside occluder crowding that side gets shoved further -jaw.
-    a = np.arctan2(oc[1], oc[0])
-    jaw = np.array([-np.sin(a), np.cos(a), 0.0])
-    half_t = float(np.sum(np.abs(oR.T @ jaw) * oh))     # target support half-extent along the jaw axis
-    engage = np.array([oc[0], oc[1], oc[2] - 0.015]) - jaw * (half_t + GRASP_GAP)
-    engage_hi = engage + np.array([0.0, 0.0, APPROACH_HEIGHT])
-    qd = grasp_ik(engage, STRADDLE, jaw_axis=jaw)
+    def grasp_goal(target_ob, jaw_sign=1.0):
+        # The fingers separate along the gripper's local x; constraining that to a horizontal `jaw`
+        # direction makes a left-right pinch. The natural, reachable choice is the TANGENTIAL direction
+        # at the target's azimuth (perpendicular to the base->target radial) -- for a target straight
+        # ahead this is world +y, and for an off-centre target it rotates with it so the wrist roll the
+        # 5-DOF arm must achieve stays small. The fixed finger sits on the -jaw side of the target and
+        # the jaw closes across it; a pushed-aside occluder crowding that side gets shoved further -jaw.
+        toc, toh, toR = target_ob
+        az = np.arctan2(toc[1], toc[0])
+        tjaw = float(jaw_sign) * np.array([-np.sin(az), np.cos(az), 0.0])
+        thalf = float(np.sum(np.abs(toR.T @ tjaw) * toh))
+        tengage = np.array([toc[0], toc[1], toc[2] - 0.015]) - tjaw * (thalf + GRASP_GAP)
+        tengage_hi = tengage + np.array([0.0, 0.0, APPROACH_HEIGHT])
+        tqd = grasp_ik(tengage, STRADDLE, jaw_axis=tjaw)
+        return toc, toh, toR, az, tjaw, thalf, tengage, tengage_hi, tqd
+
+    jaw_sign = 1.0
+    tried_jaw_signs = {jaw_sign}
+    oc, oh, oR, a, jaw, half_t, engage, engage_hi, qd = grasp_goal(ob, jaw_sign)
     margins = {**{g: APPROACH_MARGIN for g in OBST_GEOMS}, M.geom("floor").id: GRASP_FLOOR_MARGIN}
+    grasp_push_counts = {}
+    local_clear_failed = set()
     for attempt in range(3):                            # an occluder may still crowd the corridor
         qd_hi = grasp_ik(engage_hi, STRADDLE, jaw_axis=jaw, seed=qd)
-        if (not _arm_collides(qd[:5], STRADDLE, ignore={TARGET_GID})
-                and not _arm_collides(qd_hi[:5], STRADDLE, ignore={TARGET_GID})):
+        blocker = _obvious_grasp_blocker(data.qpos[:5], qd_hi, qd)
+        if blocker is None:
             break
-        print("  grasp: engage corridor blocked by an obstacle -> clearing the grasp side")
-        blocked_q = (qd if _arm_collides(qd[:5], STRADDLE, ignore={TARGET_GID}) else qd_hi)
-        if not _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
-            print("  grasp: could not clear the grasp side -- aborting")
-            return False
-        scan(data, step)                                # re-observe moved obstacles; no pose truth in planning
-        _snapshot_obstacles(data)
-        qd = grasp_ik(engage, STRADDLE, jaw_axis=jaw)
+
+        alt_sign = -jaw_sign
+        if alt_sign not in tried_jaw_signs:
+            alt = grasp_goal(ob, alt_sign)
+            alt_qd_hi = grasp_ik(alt[7], STRADDLE, jaw_axis=alt[4], seed=alt[8])
+            alt_blocker = _obvious_grasp_blocker(data.qpos[:5], alt_qd_hi, alt[8])
+            if alt_blocker is None:
+                print("  grasp: current grasp side is blocked; switching to the opposite side")
+                jaw_sign = alt_sign
+                tried_jaw_signs.add(jaw_sign)
+                oc, oh, oR, a, jaw, half_t, engage, engage_hi, qd = alt
+                continue
+
+        blocked_q = _first_blocked_grasp_q(data.qpos[:5], qd_hi, qd, blocker)
+        if blocked_q is not None:
+            print("  grasp: grasp path blocked by an obstacle -> pushing it clear")
+            if blocker in local_clear_failed:
+                print("  grasp: local clear already failed for this obstacle; using regular side push")
+            elif not _clear_grasp_side(oc, half_t, jaw, blocked_q, data, step):
+                local_clear_failed.add(blocker)
+                print("  grasp: local clear failed; trying the regular side push")
+            else:
+                _snapshot_obstacles(data)
+                ob = _target_obb_now(data, step)
+                if ob is None:
+                    print("  grasp: lost the target OBB after pushing the blocker -- aborting")
+                    return False
+                oc, oh, oR, a, jaw, half_t, engage, engage_hi, qd = grasp_goal(ob, jaw_sign)
+                continue
+
+        push_count = grasp_push_counts.get(blocker, 0)
+        if push_count < GRASP_BLOCKER_PUSH_LIMIT:
+            if push_count:
+                name = next((n for n, g in COLOR_GEOMS.items() if g == blocker), M.geom(blocker).name)
+                print(f"  grasp: {name} still blocks after {push_count} push; trying another side push")
+            pushed = _push_grasp_blocker(blocker, data, step)
+        else:
+            pushed = False
+
+        if pushed:
+            grasp_push_counts[blocker] = push_count + 1
+            blocker_name = next((n for n, g in COLOR_GEOMS.items() if g == blocker), None)
+            if blocker_name is not None:
+                _refine_one_obstacle(blocker_name, data, step)
+            _snapshot_obstacles(data)
+            ob = _target_obb_now(data, step)
+            if ob is None:
+                print("  grasp: lost the target OBB after pushing the blocker -- aborting")
+                return False
+            oc, oh, oR, a, jaw, half_t, engage, engage_hi, qd = grasp_goal(ob, jaw_sign)
+            continue
+
+        if blocked_q is None:
+            print("  grasp: blocker still blocks only the approach; trying to route around it")
+            break
+
+        print("  grasp: could not clear the grasp side -- aborting")
+        return False
     else:
         print("  grasp: engage still blocked after clearing -- aborting")
         return False
@@ -822,6 +1187,7 @@ def grasp_and_lift(data, step):
         print(f"  grasp: approach planning failed ({e}) -- aborting")
         return False
 
+    _snapshot_obstacles(data)
     data.ctrl[:6] = data.qpos[:6]
     _pin_pos[0] = data.qpos[TADR:TADR + 3].copy()
     move([[*q, STRADDLE] for q in approach5], 10, data, step, step_size=GRASP_SPEED)
@@ -850,6 +1216,20 @@ def grasp_and_lift(data, step):
             for i in range(1, n + 1):
                 data.ctrl[:5] = cur + (tgt - cur) * (i / n)
                 step()
+        lift_z = float(data.qpos[TADR + 2])
+        min_z = lift_z
+        hold_steps = max(int(POST_LIFT_HOLD_SEC / (M.opt.timestep * SCALE)), 1)
+        for _ in range(hold_steps):
+            step()
+            min_z = min(min_z, float(data.qpos[TADR + 2]))
+        final_z = float(data.qpos[TADR + 2])
+        stable_z = max(POST_LIFT_MIN_Z, lift_z - POST_LIFT_DROP_TOL)
+        stable = min_z >= stable_z
+        print(f"  grasp: post-lift hold {POST_LIFT_HOLD_SEC:.1f}s "
+              f"lift_z={lift_z:.3f} min_z={min_z:.3f} final_z={final_z:.3f} "
+              f"-> {'stable' if stable else 'dropped'}")
+        if not stable:
+            return False
     finally:                                            # restore the servo so a re-run starts clean
         M.actuator_gainprm[GACT][0] = _gain0
         M.actuator_biasprm[GACT][1] = _bias1
@@ -857,23 +1237,37 @@ def grasp_and_lift(data, step):
     return True
 
 
-def push_aside(occ, obstacles, data, step):
+def push_aside(occ, obstacles, data, step, ignore=frozenset(), push_side=None):
     """Nudge the occluder SIDEWAYS just enough to clear the blind region behind it -- it stays
     ON the platform (no need to shove it off). The travel from the live arm pose to the raised
     push start is planned by RRT against RGB-D OBB proxies; the descent to contact is also checked
     against those proxies. During the deliberate sweep only the chosen occluder is released, while
     all other physical obstacles stay pinned."""
+    ignore = set(ignore)
     name, occ_xy = occ[0], occ[1]
     occ_gid = COLOR_GEOMS[name]
-    side = 1.0 if occ_xy[1] >= 0 else -1.0                   # push toward the nearer y edge
+    t0 = time.monotonic()
+    print(f"    planning push for {name}: centre={tuple(np.round(occ_xy, 3))}", flush=True)
+    if push_side is None:
+        if abs(occ_xy[1]) > 0.04:
+            side = -1.0 if occ_xy[1] > 0 else 1.0            # side occluders move away from their hidden side
+        else:
+            side = 1.0 if occ_xy[1] >= 0 else -1.0           # middle occluder chooses a deterministic edge
+    else:
+        side = float(push_side)
+    side = 1.0 if side >= 0 else -1.0                        # search pushes to edge; grasp may override away from target
     edge_y = PY1 if side > 0 else PY0
     dirv = np.array([0.0, side])
-    pz = PLAT_TOP + 0.012
     ymin, ymax = occ[4][4], occ[4][5]                       # the obstacle's world-y extent (from the OBB)
+    if push_side is None:
+        pz = PLAT_TOP + 0.012
+    else:
+        pz = min(max(PLAT_TOP + 0.025, occ[3] - 0.025), PLAT_TOP + 0.045)
     near_y = ymin if side > 0 else ymax                    # near edge (push side)
     far_y = ymax if side > 0 else ymin                     # far edge
     desired_y = far_y + side * REVEAL_MARGIN
     desired_y = min(desired_y, edge_y - 0.03) if side > 0 else max(desired_y, edge_y + 0.03)
+    print(f"    push direction: {'+y' if side > 0 else '-y'}, fingertip_z={pz:.3f}", flush=True)
 
     # The old code accepted tilt_for's least-bad result even when NO tilt was actually reachable;
     # a 2-3 cm IK residual then placed the fingers inside the obstacle. Search back from the ideal
@@ -884,35 +1278,53 @@ def push_aside(occ, obstacles, data, step):
     # A front-face-heavy cloud can bias the perceived x centre differently for each side.
     # Search several plausible centre corrections instead of assuming a fixed +22 mm offset.
     for cx_offset in (0.022, 0.015, 0.010, 0.005, 0.0, -0.005, -0.010):
+        if time.monotonic() - t0 > PUSH_PLAN_TIMEOUT_SEC:
+            _OBS_Q.clear()
+            print(f"    (push trajectory search timed out after {PUSH_PLAN_TIMEOUT_SEC:.1f}s -- skipping)")
+            return False
         cx = occ_xy[0] + cx_offset
         nominal_contact = np.array([cx, near_y - side * CONTACT_GAP])
         for end_y in np.linspace(desired_y, min_end_y, 14):
+            if time.monotonic() - t0 > PUSH_PLAN_TIMEOUT_SEC:
+                _OBS_Q.clear()
+                print(f"    (push trajectory search timed out after {PUSH_PLAN_TIMEOUT_SEC:.1f}s -- skipping)")
+                return False
             end = np.array([cx, end_y])
-            theta, end_err = tilt_for(end, dirv, pz)
+            theta, end_err = tilt_for(end, dirv, pz, iters=160)
             if end_err >= 6e-3:
                 continue
             offd = FINGER_OFFSET * np.sin(theta)
 
             def solve(pt, z, seed=HOME):
                 goal = gf_for_fingertip(pt, z, dirv, theta)
-                q = ik(goal, dirv, theta, seed=seed)
+                q = ik(goal, dirv, theta, seed=seed, iters=160)
                 return q, float(np.linalg.norm(goal - _d.site_xpos[SID]))
+
+            q_end, e_end = solve(end, pz)
+            if e_end >= 6e-3:
+                continue
 
             # Back the nominal contact pose outward until the FULL gripper collision model
             # (including the new finger-root boxes) is clear. The sweep then closes this small
             # gap deliberately, instead of starting with an already-interpenetrating finger.
             for extra_gap in np.linspace(0.0, 0.045, 10):
                 contact = nominal_contact - dirv * extra_gap
-                back = contact - dirv * (offd + 0.015)
-                q_desc, e_desc = solve(back, pz)
-                q_con, e_con = solve(contact, pz, seed=q_desc)
-                q_end, e_end = solve(end, pz, seed=q_con)
-                if max(e_desc, e_con, e_end) >= 6e-3:
+                q_con, e_con = solve(contact, pz, seed=q_end)
+                if e_con >= 6e-3:
                     continue
-                if _arm_collides(q_con[:5], q_con[5]):
+                if _arm_collides(q_con[:5], q_con[5], ignore=ignore):
                     continue
-                plan = (contact, end, q_desc, q_con, q_end)
-                break
+                for stand_off in (0.015, 0.025, 0.04, 0.06):
+                    back = contact - dirv * (offd + stand_off)
+                    q_desc, e_desc = solve(back, pz, seed=q_con)
+                    if e_desc >= 6e-3:
+                        continue
+                    if _arm_collides(q_desc[:5], q_desc[5], ignore=ignore):
+                        continue
+                    plan = (contact, end, q_desc, q_con, q_end)
+                    break
+                if plan is not None:
+                    break
             if plan is not None:
                 break
         if plan is not None:
@@ -922,21 +1334,23 @@ def push_aside(occ, obstacles, data, step):
         print("    (no reachable push trajectory clears the obstacle's far edge -- skipping)")
         return False
     contact, end, q_desc, q_con, q_end = plan
+    print(f"    push plan found in {time.monotonic() - t0:.1f}s; routing to push start", flush=True)
 
     try:
         # Route the whole arm directly to the low stand-off behind the obstacle. A hand-coded
         # raised pose is not always reachable on this 5-DOF arm; RRT supplies whatever safe
         # over/around route the current scene permits.
-        if not _goto_clear(q_desc[:5], q_desc[5], data, step):
+        if not _goto_clear(q_desc[:5], q_desc[5], data, step, ignore=ignore, label=f"{name} push start"):
             print("    (no collision-free route to the push start -- skipping)")
             return False
-        if not _edge_clear(q_desc[:5], q_con[:5], q_con[5]):
+        if not _edge_clear(q_desc[:5], q_con[:5], q_con[5], ignore=ignore):
             print("    (stand-off to contact path is not collision-free -- skipping)")
             return False
-        if not _edge_clear(q_con[:5], q_end[:5], q_end[5], ignore={occ_gid}):
+        if not _edge_clear(q_con[:5], q_end[:5], q_end[5], ignore={occ_gid, *ignore}):
             print("    (push sweep would collide with a different obstacle -- skipping)")
             return False
 
+        print("    executing push sweep", flush=True)
         _clear_skip[0] = occ_gid                           # deliberate contact: release this obstacle only
         move([q_con], 8, data, step, step_size=PUSH_STEP)
 
@@ -964,9 +1378,11 @@ def push_aside(occ, obstacles, data, step):
         predicted = old_obb[0].copy()
         predicted[:2] += end - contact
         _set_plan_obb(occ_gid, (predicted, old_obb[1], old_obb[2]))
+        _publish_predicted_obstacle_shift(name, end - contact)
         _snapshot_obstacles(data)
-        if not _goto_clear(HOME[:5], HOME[5], data, step):
+        if not _goto_clear(HOME[:5], HOME[5], data, step, label="retreat HOME"):
             print("    (push succeeded, but no collision-free retreat to HOME was found)")
+        print("    push complete", flush=True)
         return True
     finally:
         _clear_skip[0] = None
@@ -1020,6 +1436,13 @@ def draw_overlays(scn, data):
                     mujoco.mjv_initGeom(scn.geoms[scn.ngeom], type=int(mujoco.mjtGeom.mjGEOM_LINEBOX),
                                         size=bh3, pos=bc3, mat=Rb.flatten(), rgba=np.asarray(brgba, np.float32))
                     scn.ngeom += 1
+        target_ob = _perceived.get("target")
+        if target_ob is not None and scn.ngeom < scn.maxgeom:
+            centre, half, R = target_ob
+            mujoco.mjv_initGeom(scn.geoms[scn.ngeom], type=int(mujoco.mjtGeom.mjGEOM_LINEBOX),
+                                size=half, pos=centre, mat=R.flatten(),
+                                rgba=np.asarray(TARGET_OBB_RGBA, np.float32))
+            scn.ngeom += 1
     if SHOW_CAM_FRUSTUM and scn.ngeom < scn.maxgeom:
         cam_id = M.camera("wrist_cam").id
         cam_pos = data.cam_xpos[cam_id].copy()
@@ -1046,18 +1469,91 @@ def draw_overlays(scn, data):
 
 
 # ---------------------------------------------------------------- main loop
+def _target_xy_behind(ob_xy):
+    """Target xy hidden behind an obstacle along the base->obstacle line of sight."""
+    ob_xy = np.asarray(ob_xy, float)
+    if abs(ob_xy[1]) < 0.06:
+        return np.array([ob_xy[0] + TARGET_HIDE_DIST, ob_xy[1]])
+    return np.array([max(ob_xy[0] + TARGET_HIDE_DIST, 0.25), np.sign(ob_xy[1]) * TARGET_SIDE_Y])
+
+
+def _inside_target_bounds(xy):
+    return (PX0 + TARGET_EDGE_MARGIN <= xy[0] <= PX1 - TARGET_EDGE_MARGIN
+            and PY0 + TARGET_EDGE_MARGIN <= xy[1] <= PY1 - TARGET_EDGE_MARGIN)
+
+
+def _sample_obstacle_layout(rng):
+    """Random obstacle xy layout plus a target xy behind one of them."""
+    names = list(COLOR_GEOMS)
+    x_by_name = {"red": 0.19, "green": 0.24, "cyan": 0.19}
+    slot_by_name = {"red": OBSTACLE_Y_SLOTS[2], "green": OBSTACLE_Y_SLOTS[1], "cyan": OBSTACLE_Y_SLOTS[0]}
+    for _ in range(500):
+        layout = {}
+        for name in names:
+            slot_y = slot_by_name[name]
+            for _ in range(80):
+                xy = np.array([np.clip(x_by_name[name] + rng.uniform(-OBSTACLE_X_JITTER, OBSTACLE_X_JITTER),
+                                       OBSTACLE_X_RANGE[0], OBSTACLE_X_RANGE[1]),
+                               np.clip(slot_y + rng.uniform(-OBSTACLE_Y_JITTER, OBSTACLE_Y_JITTER),
+                                       OBSTACLE_Y_RANGE[0], OBSTACLE_Y_RANGE[1])])
+                if all(np.linalg.norm(xy - other) >= OBSTACLE_MIN_SEP for other in layout.values()):
+                    layout[name] = xy
+                    break
+            else:
+                break
+        if len(layout) != len(names):
+            continue
+        hidden_candidates = []
+        for name, xy in layout.items():
+            txy = _target_xy_behind(xy)
+            if not _inside_target_bounds(txy):
+                continue
+            if any(other != name and np.linalg.norm(txy - oxy) < 0.065 for other, oxy in layout.items()):
+                continue
+            hidden_candidates.append((name, txy))
+        if hidden_candidates:
+            hidden, target_xy = rng.choice(hidden_candidates)
+            return layout, hidden, target_xy
+
+    layout = {"red": np.array([0.19, 0.16]), "green": np.array([0.24, 0.0]), "cyan": np.array([0.19, -0.16])}
+    hidden = rng.choice(list(TARGET_HIDE_SPOTS))
+    return layout, hidden, np.array(TARGET_HIDE_SPOTS[hidden], float)
+
+
+def _place_obstacle(data, name, xy):
+    gid = COLOR_GEOMS[name]
+    adr = _OBADR[gid]
+    z = PLAT_TOP + float(M.geom_size[gid][2])
+    data.qpos[adr:adr + 3] = [xy[0], xy[1], z]
+    data.qpos[adr + 3:adr + 7] = [1, 0, 0, 0]
+    dof = int(M.jnt_dofadr[M.joint(OBST_JOINTS[M.geom(gid).name]).id])
+    data.qvel[dof:dof + 6] = 0
+
+
 def place_target(rng, data):
-    """Hide the target behind a RANDOM obstacle (its far +x side); return the colour it is behind
-    (the robot is NOT told this -- it has to search for it). The target is a freejoint body now,
-    so set its qpos (position + upright quat), not geom_pos."""
+    """Randomise obstacle positions, then hide the target behind one of them.
+
+    The robot is NOT told which obstacle hides it; it only sees the resulting scene through RGB-D.
+    """
     _grasp_fc[0] = None                                  # fresh run: back to search-mode pinning
     _OBS_Q.clear()                                       # drop any obstacle snapshot from a prior grasp
     _set_plan_target(None)                               # unknown until magenta RGB-D confirms it
-    name = rng.choice(list(TARGET_HIDE_SPOTS))
-    x, y = TARGET_HIDE_SPOTS[name]
+    _set_plan_obstacles([])
+    _perceived["obstacles"] = []
+    _perceived["target"] = None
+    if RANDOMIZE_OBSTACLES:
+        layout, name, target_xy = _sample_obstacle_layout(rng)
+    else:
+        layout = {"red": np.array([0.19, 0.16]), "green": np.array([0.24, 0.0]), "cyan": np.array([0.19, -0.16])}
+        name = rng.choice(list(TARGET_HIDE_SPOTS))
+        target_xy = np.array(TARGET_HIDE_SPOTS[name], float)
+    for ob_name, xy in layout.items():
+        _place_obstacle(data, ob_name, xy)
+    x, y = target_xy
     _pin_pos[0] = [x, y, 0.0625]                          # pin it here during the search
     data.qpos[TADR:TADR + 3] = _pin_pos[0]
     data.qpos[TADR + 3:TADR + 7] = [1, 0, 0, 0]
+    data.qvel[TADR_V:TADR_V + 6] = 0
     return name
 
 

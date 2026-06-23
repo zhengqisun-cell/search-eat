@@ -123,6 +123,21 @@ into the platform before collision is detected — is documented in
 [`05_cat_sim/MUJOCO_穿模排查笔记.md`](05_cat_sim/MUJOCO_穿模排查笔记.md) (the same pitfall haunted
 04's wall-penetration debugging).
 
+### 06 — Active search with OBB planning [`06_active_search/`](06_active_search/)
+Splits the active-search thread into its own project. A fixed SO-ARM101 uses only its wrist RGB-D
+camera to find a magenta target hidden behind one of three randomly placed coloured obstacles. The
+robot fuses multi-view point clouds into rendered OBB proxies, probes line-of-sight blind regions
+before pushing, pushes only the relevant blocker when needed, then plans a collision-aware grasp
+from the perceived target OBB and verifies the lift with a 20s hold.
+```powershell
+cd 06_active_search
+python search.py             # live viewer with OBB / blind-region / frustum overlays
+python search.py headless    # log-only run
+python record_search.py      # record results/search.gif
+```
+See [06's README](06_active_search/README.md) and
+[06's intro](06_active_search/项目介绍.md) (Chinese).
+
 ## On VLM/LLM
 
 Demo 03's semantic layer **defaults to a stub** (reads sim colors + a rule / commonsense table):

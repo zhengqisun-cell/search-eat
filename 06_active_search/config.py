@@ -211,3 +211,37 @@ TARGET_HIDE_SPOTS = {
     "green": (0.30, 0.00),
     "cyan":  (0.25, -0.21),
 }
+
+# Randomise obstacle positions at the start of each run. The target is placed behind one randomly
+# selected obstacle along the base->obstacle line of sight, so the robot still has to search.
+RANDOMIZE_OBSTACLES = True
+OBSTACLE_X_RANGE = (0.17, 0.245)
+OBSTACLE_X_JITTER = 0.010
+OBSTACLE_Y_RANGE = (-0.18, 0.18)
+OBSTACLE_Y_SLOTS = (-0.16, 0.0, 0.16)
+OBSTACLE_Y_JITTER = 0.012
+OBSTACLE_MIN_SEP = 0.105
+TARGET_HIDE_DIST = 0.080
+TARGET_SIDE_Y = 0.235
+TARGET_EDGE_MARGIN = 0.018
+
+# Extra focused views after the coarse sweep. Each detected object gets a few collision-planned
+# eye-in-hand views aimed at its preliminary OBB centre; the extra depth points are fused before
+# the final OBB is published to planning and overlay rendering.
+SCAN_REFINE_ENABLED = True
+SCAN_REFINE_MAX_VIEWS = 2
+SCAN_REFINE_MIN_GAIN = 12
+SCAN_REFINE_OFFSETS = (
+    (-0.08,  0.00, 0.22),
+    (-0.04,  0.09, 0.21),
+    (-0.04, -0.09, 0.21),
+    ( 0.02,  0.00, 0.24),
+)
+
+TARGET_OBB_RGBA = (1.00, 0.15, 1.00, 1.00)
+
+POST_LIFT_HOLD_SEC = 20.0
+POST_LIFT_DROP_TOL = 0.04
+POST_LIFT_MIN_Z = PLAT_TOP + 0.08
+PUSH_PLAN_TIMEOUT_SEC = 12.0
+GRASP_BLOCKER_PUSH_LIMIT = 2
