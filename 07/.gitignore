@@ -1,0 +1,6 @@
+results/
+model/results/
+model/generated_*.xml
+__pycache__/
+*.pyc
+MUJOCO_LOG.TXT
