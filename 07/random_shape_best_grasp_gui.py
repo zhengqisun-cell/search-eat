@@ -43,7 +43,12 @@ class CandidateChoice:
 
 def make_runtime_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", bridge.DEFAULT_THINKGRASP_ROOT)))
+    parser.add_argument("--graspnet-root", type=Path, default=Path(os.environ.get("GRASPNET_ROOT", bridge.DEFAULT_GRASPNET_ROOT)))
+    parser.add_argument(
+        "--graspnet-checkpoint",
+        type=Path,
+        default=Path(os.environ.get("GRASPNET_CHECKPOINT", bridge.DEFAULT_GRASPNET_CHECKPOINT)),
+    )
     parser.add_argument("--shape", choices=["random", *sorted(eval_shapes.SHAPES)], default="random")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--perception", choices=("rgbd", "privileged"), default=cfg.PERCEPTION_MODE)
@@ -201,14 +206,9 @@ def perceive_target(mujoco, model, data, args, viewer=None):
     return cloud, target_pose, None, len(np.asarray(cloud.points)), []
 
 
-def graspnet_candidates(Graspnet, cloud, target_pose: np.ndarray, thinkgrasp_root: Path) -> list[np.ndarray]:
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
+def graspnet_candidates(Graspnet, cloud, target_pose: np.ndarray) -> list[np.ndarray]:
+    graspnet = Graspnet()
+    poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
     return [np.asarray(pose, dtype=float) for pose in poses]
 
 
@@ -355,7 +355,8 @@ def print_stage(stage: str, fields: dict[str, object] | None = None) -> None:
 def main() -> int:
     parser = make_runtime_parser()
     args = parser.parse_args()
-    args.thinkgrasp_root = args.thinkgrasp_root.resolve()
+    args.graspnet_root = args.graspnet_root.resolve()
+    args.graspnet_checkpoint = args.graspnet_checkpoint.resolve()
     eval_shapes.apply_runtime_params(args)
 
     if args.seed is not None:
@@ -363,7 +364,7 @@ def main() -> int:
 
     shape = choose_shape(args)
     mujoco = bridge.require_mujoco()
-    _, Graspnet = bridge.load_thinkgrasp(args.thinkgrasp_root)
+    _, Graspnet = bridge.load_graspnet(args.graspnet_root, args.graspnet_checkpoint)
 
     xml_path = eval_shapes.make_shape_xml(shape, eval_shapes.SHAPES[shape], SCRIPT_DIR / "model")
     old_cwd = Path.cwd()
@@ -398,7 +399,7 @@ def main() -> int:
                 data,
             )
         print_stage("compute candidates", {"visible_points": visible_points})
-        poses = graspnet_candidates(Graspnet, cloud, target_pose, args.thinkgrasp_root)
+        poses = graspnet_candidates(Graspnet, cloud, target_pose)
         if not poses:
             raise RuntimeError("GraspNet produced no candidates")
 

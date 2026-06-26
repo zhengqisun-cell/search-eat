@@ -1,28 +1,27 @@
 # GraspSight-07
 
 GraspSight-07 is the 07 MuJoCo SO-101 grasping prototype for `search-eat`.
-It connects wrist-camera RGB-D perception, ThinkGrasp GraspNet candidates, and
-a geometry-aware SO-101 execution/ranking layer for multi-shape grasp tests.
+It connects wrist-camera RGB-D perception, a local vendored GraspNet baseline,
+and a geometry-aware SO-101 execution/ranking layer for multi-shape grasp tests.
 
-ThinkGrasp uses two GraspNet variants:
+The GraspNet dependency is self-contained inside this folder:
 
-- Simulation path: GraspNet-1Billion through `grasp_detetor.py` and
-  `models/graspnet/graspnet_baseline.py`.
-- Real-robot path: FGC-GraspNet under `models/FGC_graspnet/`.
+- GraspNet baseline source: `third_party/graspnet-baseline/`
+- Checkpoint: `checkpoints/graspnet/checkpoint.tar`
+- 07 wrapper: `graspnet_local.py`
 
 For 07 we use the simulation path because the scene runs in MuJoCo. The current
 default is non-privileged RGB-D perception: the wrist camera observes a magenta
-target, builds a target point cloud, calls ThinkGrasp's
-`Graspnet.grasp_detection()`, and ranks candidates with IK, center stability,
-and fingertip pad-contact proxy metrics. MuJoCo target truth is kept for final
-evaluation/logging, not for grasp planning.
+target, builds a target point cloud, calls `graspnet_local.Graspnet`, and ranks
+candidates with IK, center stability, and fingertip pad-contact proxy metrics.
+MuJoCo target truth is kept for final evaluation/logging, not for grasp
+planning.
 
 Generate GraspNet candidates from the default scene:
 
 ```bash
 cd /home/zhengqi-sun/桌面/search-eat/07
 /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python -m pip install mujoco
-THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python graspnet_from_mujoco.py
 ```
 
@@ -35,7 +34,6 @@ results/grasp_candidates.json
 Preview without an Open3D window:
 
 ```bash
-THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python graspnet_from_mujoco.py \
   --points-per-geom 3000 \
   --save-preview results/grasp_preview.png
@@ -44,7 +42,6 @@ THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 Run the multi-shape SO-101 RGB-D grasp evaluation:
 
 ```bash
-THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python evaluate_grasp_shapes.py \
   --perception rgbd \
   --observation-mode active \
@@ -76,7 +73,6 @@ overall: 15/15, avg attempted: 1.0
 Enhanced realtime GUI inspection of one random attempt:
 
 ```bash
-THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python random_shape_best_grasp_gui.py \
   --enhanced-gui \
   --perception rgbd \

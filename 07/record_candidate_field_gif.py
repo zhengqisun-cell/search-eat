@@ -99,13 +99,8 @@ def compute_candidates(mujoco, Graspnet, model, data, args) -> tuple[list[np.nda
         target_pose = bridge.body_pose(mujoco, model, data, "target_body")
         visible = len(np.asarray(cloud.points))
 
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(args.thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
+    graspnet = Graspnet()
+    poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
     return [np.asarray(pose, dtype=float) for pose in poses], visible
 
 
@@ -148,7 +143,12 @@ def render_shape(mujoco, Graspnet, shape: str, args) -> list[Image.Image]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", bridge.DEFAULT_THINKGRASP_ROOT)))
+    parser.add_argument("--graspnet-root", type=Path, default=Path(os.environ.get("GRASPNET_ROOT", bridge.DEFAULT_GRASPNET_ROOT)))
+    parser.add_argument(
+        "--graspnet-checkpoint",
+        type=Path,
+        default=Path(os.environ.get("GRASPNET_CHECKPOINT", bridge.DEFAULT_GRASPNET_CHECKPOINT)),
+    )
     parser.add_argument("--perception", choices=("rgbd", "privileged"), default="rgbd")
     parser.add_argument("--min-target-points", type=int, default=80)
     parser.add_argument("--points-per-geom", type=int, default=2000)
@@ -165,11 +165,12 @@ def main() -> int:
     parser.add_argument("--azimuth-start", type=float, default=80.0)
     parser.add_argument("--azimuth-sweep", type=float, default=110.0)
     args = parser.parse_args()
-    args.thinkgrasp_root = args.thinkgrasp_root.resolve()
+    args.graspnet_root = args.graspnet_root.resolve()
+    args.graspnet_checkpoint = args.graspnet_checkpoint.resolve()
     args.output = args.output.resolve()
 
     mujoco = bridge.require_mujoco()
-    _, Graspnet = bridge.load_thinkgrasp(args.thinkgrasp_root)
+    _, Graspnet = bridge.load_graspnet(args.graspnet_root, args.graspnet_checkpoint)
 
     all_frames: list[Image.Image] = []
     for shape in args.shapes:

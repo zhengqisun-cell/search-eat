@@ -38,12 +38,11 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
-    env_root = env.get("THINKGRASP_ENV")
+    env_root = env.get("GRASPSIGHT_ENV") or env.get("THINKGRASP_ENV")
     python = Path(env_root) / "bin" / "python" if env_root else Path(sys.executable)
     env["PATH"] = f"{python.parent}:{env.get('PATH', '')}"
     env.setdefault("CUDA_HOME", str(python.parent.parent))
-    env.setdefault("THINKGRASP_ROOT", str(Path.home() / "桌面" / "ThinkGrasp-git"))
-    env.setdefault("MPLCONFIGDIR", "/tmp/matplotlib-thinkgrasp")
+    env.setdefault("MPLCONFIGDIR", "/tmp/matplotlib-graspsight")
 
     for row in payload["trials"]:
         shape = str(row["shape"])

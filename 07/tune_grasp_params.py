@@ -69,7 +69,7 @@ def _run_eval(
 
     env = os.environ.copy()
     env.update(extra_env)
-    env.setdefault("MPLCONFIGDIR", "/tmp/matplotlib-thinkgrasp")
+    env.setdefault("MPLCONFIGDIR", "/tmp/matplotlib-graspsight")
     subprocess.run(cmd, cwd=SCRIPT_DIR, env=env, check=True)
     return json.loads(output.read_text(encoding="utf-8"))
 

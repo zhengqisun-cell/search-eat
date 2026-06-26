@@ -1379,13 +1379,8 @@ def evaluate_shape(mujoco, Graspnet, shape_name: str, xml_path: Path, args) -> d
         )
         execution_points = None
 
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(args.thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
+    graspnet = Graspnet()
+    poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
 
     attempts = []
     success = False
@@ -1519,7 +1514,12 @@ def write_summary_png(path: Path, rows: list[dict[str, object]]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", bridge.DEFAULT_THINKGRASP_ROOT)))
+    parser.add_argument("--graspnet-root", type=Path, default=Path(os.environ.get("GRASPNET_ROOT", bridge.DEFAULT_GRASPNET_ROOT)))
+    parser.add_argument(
+        "--graspnet-checkpoint",
+        type=Path,
+        default=Path(os.environ.get("GRASPNET_CHECKPOINT", bridge.DEFAULT_GRASPNET_CHECKPOINT)),
+    )
     parser.add_argument("--points-per-geom", type=int, default=3000)
     parser.add_argument("--max-candidates", type=int, default=12)
     parser.add_argument("--candidate-index", type=int)
@@ -1560,7 +1560,7 @@ def main() -> int:
         args.save_perception_preview = args.save_perception_preview.resolve()
 
     mujoco = bridge.require_mujoco()
-    _, Graspnet = bridge.load_thinkgrasp(args.thinkgrasp_root)
+    _, Graspnet = bridge.load_graspnet(args.graspnet_root.resolve(), args.graspnet_checkpoint.resolve())
 
     scene_dir = SCRIPT_DIR / "model"
     rows = []

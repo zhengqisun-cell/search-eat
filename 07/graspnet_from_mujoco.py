@@ -1,8 +1,8 @@
-"""Prototype: feed the 07 MuJoCo scene geometry into ThinkGrasp's GraspNet.
+"""Prototype: feed the 07 MuJoCo scene geometry into local GraspNet.
 
 This is intentionally a perception/planning bridge, not a full robot controller:
 it loads 07/model/grasp_scene.xml, samples object surface points, runs the
-ThinkGrasp GraspNet wrapper, and saves candidate target grasp poses.
+local GraspNet wrapper, and saves candidate target grasp poses.
 """
 
 from __future__ import annotations
@@ -10,16 +10,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 from pathlib import Path
 
 import numpy as np
 
 import config as cfg
+import graspnet_local
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_THINKGRASP_ROOT = Path("/home/zhengqi-sun/桌面/ThinkGrasp-git")
+DEFAULT_GRASPNET_ROOT = graspnet_local.DEFAULT_GRASPNET_ROOT
+DEFAULT_GRASPNET_CHECKPOINT = graspnet_local.DEFAULT_CHECKPOINT
 DEFAULT_XML = SCRIPT_DIR / "model" / "grasp_scene.xml"
 PLAT_TOP = cfg.PLAT_TOP
 RGBD_WIDTH = cfg.RGBD_WIDTH
@@ -33,22 +34,25 @@ def require_mujoco():
         import mujoco  # type: ignore
     except ImportError as exc:
         raise SystemExit(
-            "This prototype needs mujoco in the same Python env as ThinkGrasp.\n"
+            "This prototype needs mujoco in the GraspSight-07 Python env.\n"
             "Install it with:\n"
             "  /home/zhengqi-sun/桌面/.micromamba-root/envs/thinkgrasp-rtx50/bin/python -m pip install mujoco\n"
         ) from exc
     return mujoco
 
 
-def load_thinkgrasp(root: Path):
+def load_graspnet(root: Path = DEFAULT_GRASPNET_ROOT, checkpoint_path: Path = DEFAULT_GRASPNET_CHECKPOINT):
     if not root.exists():
-        raise SystemExit(f"ThinkGrasp root not found: {root}")
-    sys.path.insert(0, str(root))
+        raise SystemExit(f"GraspNet baseline root not found: {root}")
+    if not checkpoint_path.exists():
+        raise SystemExit(f"GraspNet checkpoint not found: {checkpoint_path}")
 
     import open3d as o3d  # type: ignore
-    from grasp_detetor import Graspnet  # type: ignore
 
-    return o3d, Graspnet
+    def make_graspnet():
+        return graspnet_local.Graspnet(root=root, checkpoint_path=checkpoint_path)
+
+    return o3d, make_graspnet
 
 
 def set_home_and_settle(mujoco, model, data, steps: int = 300) -> None:
@@ -436,7 +440,12 @@ def save_preview(path: Path, cloud, poses: list[np.ndarray], max_poses: int = 20
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--xml", type=Path, default=DEFAULT_XML)
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", DEFAULT_THINKGRASP_ROOT)))
+    parser.add_argument("--graspnet-root", type=Path, default=Path(os.environ.get("GRASPNET_ROOT", DEFAULT_GRASPNET_ROOT)))
+    parser.add_argument(
+        "--graspnet-checkpoint",
+        type=Path,
+        default=Path(os.environ.get("GRASPNET_CHECKPOINT", DEFAULT_GRASPNET_CHECKPOINT)),
+    )
     parser.add_argument("--points-per-geom", type=int, default=6000)
     parser.add_argument("--perception", choices=("rgbd", "privileged"), default="rgbd")
     parser.add_argument("--min-target-points", type=int, default=80)
@@ -456,7 +465,7 @@ def main() -> int:
     perception_preview_path = args.save_perception_preview.resolve() if args.save_perception_preview is not None else None
 
     mujoco = require_mujoco()
-    o3d, Graspnet = load_thinkgrasp(args.thinkgrasp_root)
+    o3d, Graspnet = load_graspnet(args.graspnet_root.resolve(), args.graspnet_checkpoint.resolve())
 
     xml = args.xml.resolve()
     model_dir = xml.parent
@@ -490,14 +499,8 @@ def main() -> int:
         cloud = scene_point_cloud(mujoco, model, data, geom_names=geom_names, points_per_geom=args.points_per_geom)
         target_pose = body_pose(mujoco, model, data, "target_body")
 
-    # ThinkGrasp stores the checkpoint path relative to its repo root.
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(args.thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, remain_gg = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
+    graspnet = Graspnet()
+    poses, _, remain_gg = graspnet.grasp_detection(cloud, {"target": target_pose})
     write_candidates(output_path, poses, target_pose)
 
     print(f"Generated {len(poses)} target grasp candidates")
