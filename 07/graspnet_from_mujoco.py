@@ -107,6 +107,14 @@ def sample_sphere_surface(center: np.ndarray, radius: float, count: int) -> np.n
     return center + radius * v
 
 
+def sample_ellipsoid_surface(center: np.ndarray, rot: np.ndarray, radii: np.ndarray, count: int) -> np.ndarray:
+    """Sample an ellipsoid surface by scaling unit-sphere directions."""
+    v = np.random.normal(size=(count, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
+    local = v * np.asarray(radii, dtype=float)
+    return center + local @ rot.T
+
+
 def sample_cylinder_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
     radius, half_height = float(size[0]), float(size[1])
     side_count = max(int(count * 0.65), 1)
@@ -123,6 +131,29 @@ def sample_cylinder_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarra
         caps.append(np.column_stack([r * np.cos(t), r * np.sin(t), np.full(cap_count, cap_z)]))
 
     local = np.vstack([side, *caps])
+    return center + local @ rot.T
+
+
+def sample_capsule_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
+    """Sample a z-axis capsule with radius size[0] and cylindrical half-length size[1]."""
+    radius, half_length = float(size[0]), float(size[1])
+    cyl_count = max(int(count * 0.45), 1)
+    hemi_count = max((count - cyl_count) // 2, 1)
+
+    theta = np.random.uniform(0.0, 2.0 * np.pi, cyl_count)
+    z = np.random.uniform(-half_length, half_length, cyl_count)
+    cyl = np.column_stack([radius * np.cos(theta), radius * np.sin(theta), z])
+
+    caps = []
+    for sign in (-1.0, 1.0):
+        v = np.random.normal(size=(hemi_count, 3))
+        v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
+        v[:, 2] = sign * np.abs(v[:, 2])
+        cap = radius * v
+        cap[:, 2] += sign * half_length
+        caps.append(cap)
+
+    local = np.vstack([cyl, *caps])
     return center + local @ rot.T
 
 
@@ -153,6 +184,10 @@ def scene_point_cloud(mujoco, model, data, geom_names: list[str], points_per_geo
             pts = sample_sphere_surface(center, float(size[0]), points_per_geom)
         elif geom_type == mujoco.mjtGeom.mjGEOM_CYLINDER:
             pts = sample_cylinder_surface(center, rot, size, points_per_geom)
+        elif geom_type == mujoco.mjtGeom.mjGEOM_ELLIPSOID:
+            pts = sample_ellipsoid_surface(center, rot, size, points_per_geom)
+        elif geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE:
+            pts = sample_capsule_surface(center, rot, size, points_per_geom)
         else:
             raise SystemExit(f"Unsupported target geom type for sampling: {name}")
         all_points.append(pts)
@@ -220,6 +255,36 @@ def camera_frustum_world(
     return {"origin": cam_pos, "corners": cam_pos + local @ cam_mat.T}
 
 
+class WristRgbdRenderer:
+    """Reusable wrist-camera renderer.
+
+    Creating and destroying MuJoCo GL contexts repeatedly is fragile when a live
+    viewer is also open, especially on Wayland. Keep one RGB renderer and one
+    depth renderer for a whole observation pass.
+    """
+
+    def __init__(self, mujoco, model, width: int = RGBD_WIDTH, height: int = RGBD_HEIGHT):
+        self.mujoco = mujoco
+        self.width = int(width)
+        self.height = int(height)
+        self.opt = mujoco.MjvOption()
+        self.opt.geomgroup[:] = [1, 0, 0, 0, 0, 0]
+        self.rgb_renderer = mujoco.Renderer(model, self.height, self.width)
+        self.depth_renderer = mujoco.Renderer(model, self.height, self.width)
+        self.depth_renderer.enable_depth_rendering()
+
+    def render(self, data, camera_name: str = "wrist_cam") -> tuple[np.ndarray, np.ndarray]:
+        self.rgb_renderer.update_scene(data, camera=camera_name, scene_option=self.opt)
+        rgb = self.rgb_renderer.render().copy()
+        self.depth_renderer.update_scene(data, camera=camera_name, scene_option=self.opt)
+        depth = self.depth_renderer.render().copy()
+        return rgb, depth
+
+    def close(self) -> None:
+        self.rgb_renderer.close()
+        self.depth_renderer.close()
+
+
 def render_wrist_rgbd(
     mujoco,
     model,
@@ -227,8 +292,11 @@ def render_wrist_rgbd(
     camera_name: str = "wrist_cam",
     width: int = RGBD_WIDTH,
     height: int = RGBD_HEIGHT,
+    renderer: WristRgbdRenderer | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Render wrist camera RGB-D with non-scene visual groups hidden."""
+    if renderer is not None:
+        return renderer.render(data, camera_name)
     opt = mujoco.MjvOption()
     opt.geomgroup[:] = [1, 0, 0, 0, 0, 0]
     rgb_renderer = mujoco.Renderer(model, height, width)
@@ -260,8 +328,9 @@ def rgbd_target_point_cloud(
     width: int = RGBD_WIDTH,
     height: int = RGBD_HEIGHT,
     min_z: float = PLAT_TOP - 0.01,
+    renderer: WristRgbdRenderer | None = None,
 ) -> dict[str, object]:
-    rgb, depth = render_wrist_rgbd(mujoco, model, data, camera_name, width, height)
+    rgb, depth = render_wrist_rgbd(mujoco, model, data, camera_name, width, height, renderer=renderer)
     world = _camera_points(mujoco, model, data, rgb, depth, camera_name)
     valid = (depth > 0.04) & (depth < 1.0) & (world[:, :, 2] > min_z)
     mask = magenta_target_mask(rgb) & valid
@@ -290,6 +359,7 @@ def rgbd_target_point_cloud_multiview(
     width: int = RGBD_WIDTH,
     height: int = RGBD_HEIGHT,
     min_z: float = PLAT_TOP - 0.01,
+    renderer: WristRgbdRenderer | None = None,
 ) -> dict[str, object]:
     qposes = qposes or observation_qposes(model)
     qpos0 = data.qpos.copy()
@@ -307,7 +377,7 @@ def rgbd_target_point_cloud_multiview(
             data.ctrl[:6] = q
             data.qvel[:] = 0.0
             mujoco.mj_forward(model, data)
-            out = rgbd_target_point_cloud(mujoco, model, data, camera_name, width, height, min_z)
+            out = rgbd_target_point_cloud(mujoco, model, data, camera_name, width, height, min_z, renderer=renderer)
             points = np.asarray(out["points"], dtype=np.float64)
             colors = np.asarray(out["colors"], dtype=np.float64)
             if first_rgb is None:
@@ -348,8 +418,9 @@ def rgbd_scene_point_cloud(
     width: int = RGBD_WIDTH,
     height: int = RGBD_HEIGHT,
     min_z: float = PLAT_TOP - 0.01,
+    renderer: WristRgbdRenderer | None = None,
 ):
-    rgb, depth = render_wrist_rgbd(mujoco, model, data, camera_name, width, height)
+    rgb, depth = render_wrist_rgbd(mujoco, model, data, camera_name, width, height, renderer=renderer)
     world = _camera_points(mujoco, model, data, rgb, depth, camera_name)
     valid = (depth > 0.04) & (depth < 1.0) & (world[:, :, 2] > min_z)
     return _point_cloud(world[valid], rgb[valid].astype(np.float64) / 255.0)
