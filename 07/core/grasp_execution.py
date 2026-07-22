@@ -1,10 +1,17 @@
-"""Pick one random target shape, choose the best GraspNet candidate, and run it in GUI."""
+"""Shared GraspNet candidate preparation, ranking, and UI helpers.
+
+Inputs:
+    Observed target clouds, GraspNet poses, MuJoCo robot state, and runtime
+    grasp parameters supplied by ``workflow.py``.
+
+Outputs:
+    Ranked ``CandidateChoice`` records, overlays, and stage diagnostics. This
+    internal module is not a runnable program; root ``main.py`` is the only
+    application entry point.
+"""
 
 from __future__ import annotations
 
-import argparse
-import os
-import random
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,9 +20,7 @@ import numpy as np
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
 import graspnet_from_mujoco as bridge
-
-
-SCRIPT_DIR = Path(__file__).resolve().parent
+from graspnet_session import GraspNetSession, get_graspnet_session
 
 
 @dataclass
@@ -39,43 +44,15 @@ class CandidateChoice:
     pad_proxy_penalty: float = 0.0
     pad_proxy_entry_penalty: float = 0.0
     pad_proxy_column_like: bool = False
-
-
-def make_runtime_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", bridge.DEFAULT_THINKGRASP_ROOT)))
-    parser.add_argument("--shape", choices=["random", *sorted(eval_shapes.SHAPES)], default="random")
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--perception", choices=("rgbd", "privileged"), default=cfg.PERCEPTION_MODE)
-    parser.add_argument("--observation-mode", choices=("active", "single"), default=cfg.OBSERVATION_MODE)
-    parser.add_argument("--min-target-points", type=int, default=cfg.MIN_TARGET_POINTS)
-    parser.add_argument("--points-per-geom", type=int, default=2000)
-    parser.add_argument("--search-candidates", type=int, default=cfg.SEARCH_CANDIDATES)
-    parser.add_argument("--selection-mode", choices=("physical", "ik"), default=cfg.SELECTION_MODE)
-    parser.add_argument("--rank-candidates", action="store_true", default=cfg.RANK_CANDIDATES_BY_STABILITY)
-    parser.add_argument("--no-rank-candidates", action="store_false", dest="rank_candidates")
-    parser.add_argument("--observe-steps", type=int, default=cfg.OBSERVE_STEPS)
-    parser.add_argument("--hold-seconds", type=float, default=cfg.HOLD_SECONDS)
-    parser.add_argument("--enhanced-gui", action="store_true", default=True, help="Show the enhanced MuJoCo overlay.")
-    parser.add_argument("--basic-gui", action="store_false", dest="enhanced_gui", help="Use the older minimal overlay.")
-    parser.add_argument("--show-collision", action="store_true")
-    parser.add_argument("--latch-grasp", action="store_true")
-    parser.add_argument("--no-gui", action="store_true", help="Run the selected candidate without opening MuJoCo GUI.")
-    parser.add_argument("--gfc", type=float, default=eval_shapes.GFC)
-    parser.add_argument("--grip-open", type=float, default=eval_shapes.GRIP_OPEN)
-    parser.add_argument("--close-steps", type=int, default=eval_shapes.CLOSE_STEPS)
-    parser.add_argument("--grasp-gap", type=float, default=eval_shapes.GRASP_GAP)
-    parser.add_argument("--grasp-z-bias", type=float, default=eval_shapes.GRASP_Z_BIAS)
-    parser.add_argument("--move-step", type=float, default=eval_shapes.MOVE_STEP)
-    parser.add_argument("--lift-step", type=float, default=eval_shapes.LIFT_STEP)
-    return parser
-
-
-def choose_shape(args) -> str:
-    rng = random.Random(args.seed)
-    if args.shape != "random":
-        return args.shape
-    return rng.choice(list(eval_shapes.SHAPES))
+    side_center_penalty: float = 0.0
+    side_center_offset_norm: float = 0.0
+    preclose_path_safe: bool = True
+    preclose_blocking_geom: str = ""
+    closure_feasible: bool = True
+    closure_q: float = 0.0
+    closure_aperture: float = 0.0
+    closure_width_error: float = 0.0
+    predicted_target_shift: float = 0.0
 
 
 def settle_home(mujoco, model, data) -> None:
@@ -202,14 +179,14 @@ def perceive_target(mujoco, model, data, args, viewer=None):
 
 
 def graspnet_candidates(Graspnet, cloud, target_pose: np.ndarray, thinkgrasp_root: Path) -> list[np.ndarray]:
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
-    return [np.asarray(pose, dtype=float) for pose in poses]
+    """Run GraspNet using a caller session or the process-local cache."""
+
+    session = (
+        Graspnet
+        if isinstance(Graspnet, GraspNetSession)
+        else get_graspnet_session(Graspnet, thinkgrasp_root, enabled=cfg.GRASPNET_SESSION_CACHE)
+    )
+    return session.detect(cloud, target_pose)
 
 
 def score_candidate(
@@ -246,6 +223,15 @@ def score_candidate(
         pad_proxy_penalty=rank.pad_proxy_penalty,
         pad_proxy_entry_penalty=rank.pad_proxy_entry_penalty,
         pad_proxy_column_like=rank.pad_proxy_column_like,
+        side_center_penalty=rank.side_center_penalty,
+        side_center_offset_norm=rank.side_center_offset_norm,
+        preclose_path_safe=rank.preclose_path_safe,
+        preclose_blocking_geom=rank.preclose_blocking_geom,
+        closure_feasible=rank.closure_feasible,
+        closure_q=rank.closure_q,
+        closure_aperture=rank.closure_aperture,
+        closure_width_error=rank.closure_width_error,
+        predicted_target_shift=rank.predicted_target_shift,
     )
 
 
@@ -276,26 +262,59 @@ def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_point
     return sorted(choices, key=lambda choice: (not choice.feasible, choice.score))
 
 
+def clutter_names_from_contacts(contacts: list[str] | tuple[str, ...]) -> set[str]:
+    names = set()
+    for contact in contacts:
+        left = str(contact).split("<->", 1)[0]
+        geom_name = left.split(":", 1)[0]
+        if geom_name.startswith("clutter_"):
+            parts = geom_name.split("_")
+            if len(parts) >= 2 and parts[1].isdigit():
+                names.add("_".join(parts[:2]))
+            else:
+                names.add(geom_name)
+    return names
+
+
 def select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> CandidateChoice:
     ranked = candidate_choices(mujoco, model, data, poses, target_points, args)
     if args.selection_mode == "ik":
         return ranked[0]
 
     fallback = ranked[0]
+    probe_failures = []
+    clutter_blockers = set()
     for choice in ranked:
         print_stage("probe candidate", {"candidate": choice.index, "score": choice.score})
-        ok, info = eval_shapes.attempt_candidate(
-            mujoco,
-            model,
-            choice.pose,
-            target_points=target_points,
-            perception_mode=args.perception,
-            preferred_jaw=choice.jaw,
-            gui=False,
-            hold_seconds=0.0,
-            latch_grasp=args.latch_grasp,
-            show_collision=args.show_collision,
-        )
+        probe_source_data = getattr(args, "probe_source_data", None)
+        preclose_extra_geom_ids = getattr(args, "preclose_extra_geom_ids", None)
+        if probe_source_data is None:
+            ok, info = eval_shapes.attempt_candidate(
+                mujoco,
+                model,
+                choice.pose,
+                target_points=target_points,
+                perception_mode=args.perception,
+                preferred_jaw=choice.jaw,
+                gui=False,
+                hold_seconds=0.0,
+                latch_grasp=args.latch_grasp,
+                show_collision=args.show_collision,
+                preclose_extra_geom_ids=preclose_extra_geom_ids,
+            )
+        else:
+            ok, info = eval_shapes.attempt_candidate_from_state(
+                mujoco,
+                model,
+                probe_source_data,
+                choice.pose,
+                target_points=target_points,
+                perception_mode=args.perception,
+                preferred_jaw=choice.jaw,
+                hold_seconds=0.0,
+                latch_grasp=args.latch_grasp,
+                preclose_extra_geom_ids=preclose_extra_geom_ids,
+            )
         print_stage(
             "probe result",
             {
@@ -303,10 +322,19 @@ def select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], 
                 "success": ok,
                 "reason": info.get("reason"),
                 "contacts": info.get("target_finger_contacts"),
+                "clutter_contacts": len(info.get("preclose_clutter_contacts", [])),
             },
         )
         if ok:
+            setattr(args, "last_probe_failures", probe_failures)
+            setattr(args, "last_probe_clutter_blockers", sorted(clutter_blockers))
             return choice
+        probe_failures.append({"candidate": choice.index, "reason": info.get("reason"), "info": info})
+        clutter_blockers.update(clutter_names_from_contacts(info.get("preclose_clutter_contacts", [])))
+    setattr(args, "last_probe_failures", probe_failures)
+    setattr(args, "last_probe_clutter_blockers", sorted(clutter_blockers))
+    if not getattr(args, "allow_probe_fallback", True):
+        raise RuntimeError("no stable probe found")
     print_stage("probe fallback", {"candidate": fallback.index, "reason": "no stable probe found"})
     return fallback
 
@@ -350,111 +378,3 @@ def print_stage(stage: str, fields: dict[str, object] | None = None) -> None:
                 parts.append(f"{key}={value}")
         suffix = " | " + ", ".join(parts)
     print(f"[gui stage] {stage}{suffix}", flush=True)
-
-
-def main() -> int:
-    parser = make_runtime_parser()
-    args = parser.parse_args()
-    args.thinkgrasp_root = args.thinkgrasp_root.resolve()
-    eval_shapes.apply_runtime_params(args)
-
-    if args.seed is not None:
-        np.random.seed(args.seed)
-
-    shape = choose_shape(args)
-    mujoco = bridge.require_mujoco()
-    _, Graspnet = bridge.load_thinkgrasp(args.thinkgrasp_root)
-
-    xml_path = eval_shapes.make_shape_xml(shape, eval_shapes.SHAPES[shape], SCRIPT_DIR / "model")
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(xml_path.parent)
-        model = mujoco.MjModel.from_xml_path(str(xml_path))
-        data = mujoco.MjData(model)
-        settle_home(mujoco, model, data)
-    finally:
-        os.chdir(old_cwd)
-
-    print_stage("observe", {"shape": shape, "perception": args.perception})
-    viewer_cm = None
-    viewer = None
-    target_points = None
-    if not args.no_gui:
-        import mujoco.viewer
-
-        viewer_cm = mujoco.viewer.launch_passive(model, data)
-        viewer = viewer_cm.__enter__()
-        set_default_viewer_camera(mujoco, viewer)
-        if args.show_collision:
-            viewer.opt.geomgroup[3] = 1
-
-    try:
-        cloud, target_pose, target_points, visible_points, views = perceive_target(mujoco, model, data, args, viewer=viewer)
-        if viewer is not None:
-            eval_shapes.sync_viewer(
-                viewer,
-                mujoco,
-                lambda: observe_overlay(target_points, "compute candidates", bridge.camera_frustum_world(mujoco, model, data)),
-                data,
-            )
-        print_stage("compute candidates", {"visible_points": visible_points})
-        poses = graspnet_candidates(Graspnet, cloud, target_pose, args.thinkgrasp_root)
-        if not poses:
-            raise RuntimeError("GraspNet produced no candidates")
-
-        print_stage("select best", {"generated_candidates": len(poses), "search_candidates": args.search_candidates})
-        choice = select_candidate_with_physics(mujoco, model, data, poses, target_points, args)
-        print(f"shape={shape}")
-        print(f"perception={args.perception}, visible_points={visible_points}, generated_candidates={len(poses)}")
-        print(
-            "selected "
-            f"candidate={choice.index}, feasible={choice.feasible}, score={choice.score:.5f}, "
-            f"base={choice.base_score:.5f}, center_penalty={choice.center_penalty:.4f}, "
-            f"pad_proxy={choice.pad_proxy_contacts_fixed}/{choice.pad_proxy_contacts_moving}, "
-            f"pad_penalty={choice.pad_proxy_penalty:.4f}, "
-            f"entry_penalty={choice.pad_proxy_entry_penalty:.4f}, "
-            f"engage={np.round(choice.engage, 4).tolist()}, jaw={np.round(choice.jaw, 4).tolist()}, "
-            f"pre_err={choice.pre_err:.4f}, grasp_err={choice.grasp_err:.4f}"
-        )
-
-        context = overlay_context(shape, args, visible_points, len(poses), choice, target_points, cloud, views) if args.enhanced_gui else None
-        status_callback = print_stage if args.enhanced_gui else None
-        if viewer is not None:
-            ok, info = eval_shapes._attempt_candidate_live(
-                mujoco,
-                model,
-                data,
-                choice.pose,
-                target_points=target_points,
-                perception_mode=args.perception,
-                preferred_jaw=choice.jaw,
-                overlay_context=context,
-                status_callback=status_callback,
-                viewer=viewer,
-                hold_seconds=args.hold_seconds,
-                latch_grasp=args.latch_grasp,
-            )
-        else:
-            ok, info = eval_shapes.attempt_candidate(
-                mujoco,
-                model,
-                choice.pose,
-                target_points=target_points,
-                perception_mode=args.perception,
-                preferred_jaw=choice.jaw,
-                overlay_context=context,
-                status_callback=status_callback,
-                gui=False,
-                hold_seconds=args.hold_seconds,
-                latch_grasp=args.latch_grasp,
-                show_collision=args.show_collision,
-            )
-    finally:
-        if viewer_cm is not None:
-            viewer_cm.__exit__(None, None, None)
-    print(f"success={ok}, reason={info.get('reason')}, contacts={info.get('target_finger_contacts')}")
-    return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

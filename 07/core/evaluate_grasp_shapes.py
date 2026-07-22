@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import sys
 import time
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +13,7 @@ from scipy.spatial.transform import Rotation as R
 
 import config as cfg
 import graspnet_from_mujoco as bridge
+from shape_scene import SHAPES, make_shape_xml
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -29,21 +27,13 @@ CLOSE_STEPS = cfg.CLOSE_STEPS
 APPROACH_DZ = cfg.APPROACH_DZ
 GRASP_GAP = cfg.GRASP_GAP
 GRASP_Z_BIAS = cfg.GRASP_Z_BIAS
+PRECLOSE_CLEARANCE = cfg.PRECLOSE_CLEARANCE
 MOVE_STEP = cfg.MOVE_STEP
 LIFT_STEP = cfg.LIFT_STEP
 SOFT_GRIP_MARGIN = 0.0006
 SOFT_GRIP_GAP = 0.0001
 SOFT_GRIP_SOLREF = "0.006 1"
 SOFT_GRIP_SOLIMP = "0.94 0.995 0.0005"
-
-
-SHAPES = {
-    "box": {"type": "box", "size": "0.012 0.012 0.0125", "half_z": 0.0125},
-    "wide_box": {"type": "box", "size": "0.020 0.014 0.010", "half_z": 0.010},
-    "tall_box": {"type": "box", "size": "0.010 0.010 0.025", "half_z": 0.025},
-    "cylinder": {"type": "cylinder", "size": "0.014 0.018", "half_z": 0.018},
-    "sphere": {"type": "sphere", "size": "0.016", "half_z": 0.016},
-}
 
 
 @dataclass
@@ -78,6 +68,8 @@ class CandidateRank:
     pad_proxy_penalty: float
     pad_proxy_entry_penalty: float
     pad_proxy_column_like: bool
+    side_center_penalty: float
+    side_center_offset_norm: float
     center_distance: float
     center_distance_norm: float
     feasible: bool
@@ -85,6 +77,13 @@ class CandidateRank:
     pre_rot: float
     grasp_err: float
     grasp_rot: float
+    preclose_path_safe: bool = True
+    preclose_blocking_geom: str = ""
+    closure_feasible: bool = True
+    closure_q: float = 0.0
+    closure_aperture: float = 0.0
+    closure_width_error: float = 0.0
+    predicted_target_shift: float = 0.0
 
 
 def runtime_params() -> dict[str, float | int]:
@@ -94,6 +93,7 @@ def runtime_params() -> dict[str, float | int]:
         "close_steps": CLOSE_STEPS,
         "grasp_gap": GRASP_GAP,
         "grasp_z_bias": GRASP_Z_BIAS,
+        "preclose_clearance": PRECLOSE_CLEARANCE,
         "move_step": MOVE_STEP,
         "lift_step": LIFT_STEP,
     }
@@ -109,62 +109,6 @@ def apply_runtime_params(args) -> None:
     GRASP_Z_BIAS = float(args.grasp_z_bias)
     MOVE_STEP = float(args.move_step)
     LIFT_STEP = float(args.lift_step)
-
-
-def make_shape_xml(shape_name: str, spec: dict[str, object], out_dir: Path, soft_grip_contact: bool = False) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tree = ET.parse(BASE_XML)
-    root = tree.getroot()
-    include = root.find("include")
-    if include is not None:
-        include.set("file", "so101_new_calib.xml")
-    worldbody = root.find("worldbody")
-    if worldbody is None:
-        raise RuntimeError("worldbody not found")
-
-    for body in list(worldbody.findall("body")):
-        if body.get("name") in {"obst_a", "obst_b", "obst_c"}:
-            worldbody.remove(body)
-
-    target_body = worldbody.find("./body[@name='target_body']")
-    if target_body is None:
-        raise RuntimeError("target_body not found")
-    target_body.set("pos", f"0.30 0.0 {PLAT_TOP + float(spec['half_z']):.6f}")
-
-    target_geom = target_body.find("./geom[@name='target']")
-    if target_geom is None:
-        raise RuntimeError("target geom not found")
-    target_geom.set("type", str(spec["type"]))
-    target_geom.set("size", str(spec["size"]))
-    target_geom.set("mass", "0.015")
-    target_geom.set("friction", "20.0 0.5 0.01")
-    target_geom.set("condim", "6")
-
-    if soft_grip_contact:
-        contact = root.find("contact")
-        if contact is None:
-            contact = ET.SubElement(root, "contact")
-        for old_pair in list(contact.findall("pair")):
-            if old_pair.get("geom1") == "target" and old_pair.get("geom2") in {"fixed_pad_col", "moving_pad_col"}:
-                contact.remove(old_pair)
-        for pad_name in ("fixed_pad_col", "moving_pad_col"):
-            ET.SubElement(
-                contact,
-                "pair",
-                {
-                    "geom1": "target",
-                    "geom2": pad_name,
-                    "condim": "6",
-                    "margin": f"{SOFT_GRIP_MARGIN:.6f}",
-                    "gap": f"{SOFT_GRIP_GAP:.6f}",
-                    "solref": SOFT_GRIP_SOLREF,
-                    "solimp": SOFT_GRIP_SOLIMP,
-                },
-            )
-
-    xml_path = out_dir / f"generated_{shape_name}.xml"
-    tree.write(xml_path, encoding="unicode")
-    return xml_path
 
 
 def ik_tcp(mujoco, model, data, tcp_id, gripper_body_id, pos, jaw_axis, grip, seed, iters=700, lam=0.06):
@@ -297,18 +241,120 @@ def ik_site(
     return q.copy(), pos_err, rot_err
 
 
-def target_half_along(model, data, mujoco, jaw_axis: np.ndarray) -> float:
-    gid = model.geom("target").id
+def ik_seed_candidates(model, data, preferred: np.ndarray) -> list[np.ndarray]:
+    """Return deterministic IK starts using only robot state and joint limits."""
+
+    lower = np.asarray(model.jnt_range[:6, 0], dtype=np.float64)
+    upper = np.asarray(model.jnt_range[:6, 1], dtype=np.float64)
+    current = np.asarray(data.qpos[:6], dtype=np.float64)
+    preferred = np.asarray(preferred, dtype=np.float64)
+    midpoint = (lower + upper) * 0.5
+    delta = np.deg2rad(float(cfg.IK_MULTI_SEED_PERTURBATION_DEG))
+    seeds = [preferred, current, HOME.copy(), midpoint]
+    for joint_index in (1, 2):
+        for sign in (-1.0, 1.0):
+            perturbed = current.copy()
+            perturbed[joint_index] += sign * delta
+            seeds.append(np.clip(perturbed, lower, upper))
+    unique: list[np.ndarray] = []
+    for seed in seeds:
+        candidate = np.clip(np.asarray(seed, dtype=np.float64), lower, upper)
+        if any(np.linalg.norm(candidate[:5] - existing[:5]) < 1e-6 for existing in unique):
+            continue
+        unique.append(candidate)
+    return unique
+
+
+def ik_site_multiseed(
+    mujoco,
+    model,
+    data,
+    site_id: int,
+    gripper_body_id: int,
+    pos: np.ndarray,
+    jaw_axis: np.ndarray,
+    grip: float,
+    seed: np.ndarray,
+    max_pos_err: float,
+    max_rot_err: float = 0.40,
+):
+    """Solve IK from several robot-only seeds and return the best solution.
+
+    The preferred seed is evaluated first. Additional starts are used only when
+    it misses the requested reality-oriented position/rotation limits.
+    """
+
+    solutions = []
+    starts = ik_seed_candidates(model, data, seed)
+    for index, start in enumerate(starts):
+        q, pos_err, rot_err = ik_site(
+            mujoco,
+            model,
+            data,
+            site_id,
+            gripper_body_id,
+            pos,
+            jaw_axis,
+            grip,
+            start,
+        )
+        joint_travel = float(np.linalg.norm(q[:5] - np.asarray(seed, dtype=np.float64)[:5]))
+        solutions.append((pos_err, rot_err, joint_travel, q))
+        if index == 0 and pos_err <= max_pos_err and rot_err <= max_rot_err:
+            return q, pos_err, rot_err
+    feasible = [item for item in solutions if item[0] <= max_pos_err and item[1] <= max_rot_err]
+    pool = feasible or solutions
+    pos_err, rot_err, _, q = min(pool, key=lambda item: (item[0] > max_pos_err, item[1] > max_rot_err, item[0] + 0.02 * item[1] + 0.001 * item[2]))
+    return q, float(pos_err), float(rot_err)
+
+
+def is_target_geom_name(name: str) -> bool:
+    return name == "target" or name.startswith("target_")
+
+
+def target_geom_ids(model) -> list[int]:
+    return [geom_id for geom_id in range(model.ngeom) if is_target_geom_name(model.geom(geom_id).name)]
+
+
+def target_center(model, data) -> np.ndarray:
+    try:
+        return data.xpos[model.body("target_body").id].copy()
+    except KeyError:
+        ids = target_geom_ids(model)
+        if not ids:
+            return data.geom_xpos[model.geom("target").id].copy()
+        return np.mean([data.geom_xpos[gid] for gid in ids], axis=0)
+
+
+def _geom_support_along(model, data, mujoco, gid: int, axis: np.ndarray) -> float:
     size = model.geom_size[gid]
     geom_type = model.geom_type[gid]
+    rot = data.geom_xmat[gid].reshape(3, 3)
+    local_axis = rot.T @ axis
     if geom_type == mujoco.mjtGeom.mjGEOM_SPHERE:
         return float(size[0])
+    if geom_type == mujoco.mjtGeom.mjGEOM_ELLIPSOID:
+        return float(np.linalg.norm(size[:3] * local_axis))
     if geom_type == mujoco.mjtGeom.mjGEOM_CYLINDER:
-        # Cylinder axis is local z. The radial extent dominates a horizontal pinch.
-        return float(size[0])
+        radial = float(np.linalg.norm(local_axis[:2]))
+        return float(size[0] * radial + size[1] * abs(local_axis[2]))
+    if geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE:
+        return float(size[0] + size[1] * abs(local_axis[2]))
     if geom_type == mujoco.mjtGeom.mjGEOM_BOX:
-        rot = data.geom_xmat[gid].reshape(3, 3)
-        return float(np.sum(np.abs(rot.T @ jaw_axis) * size))
+        return float(np.sum(np.abs(local_axis) * size))
+    return 0.014
+
+
+def target_half_along(model, data, mujoco, jaw_axis: np.ndarray) -> float:
+    axis = np.asarray(jaw_axis, dtype=float)
+    axis = axis / (np.linalg.norm(axis) + 1e-9)
+    spans = []
+    for gid in target_geom_ids(model):
+        center_proj = float(data.geom_xpos[gid] @ axis)
+        support = _geom_support_along(model, data, mujoco, gid, axis)
+        spans.extend([center_proj - support, center_proj + support])
+    if len(spans) >= 2:
+        return float((max(spans) - min(spans)) / 2.0)
     return 0.014
 
 
@@ -330,6 +376,73 @@ def target_extent_from_cloud(points: np.ndarray, jaw_axis: np.ndarray) -> dict[s
         "z_high": float(zhi),
         "grasp_z": float(max(PLAT_TOP + 0.004, (zlo + zhi) / 2.0 + GRASP_Z_BIAS)),
     }
+
+
+def candidate_grasp_center_from_cloud(
+    points: np.ndarray,
+    candidate_center: np.ndarray,
+    jaw_axis: np.ndarray,
+) -> np.ndarray:
+    """Project a GraspNet center onto the observed target side-grasp volume.
+
+    The jaw-axis coordinate is placed at the target mid-plane so both pads can
+    oppose each other. The candidate's tangential and vertical coordinates are
+    preserved within robust 5/95-percentile bounds. This keeps GraspNet's
+    proposed grasp point meaningful while preventing a point outside the
+    observed occupancy from becoming an execution target.
+    """
+
+    pts = np.asarray(points, dtype=np.float64)
+    if len(pts) < 3:
+        raise ValueError("target point cloud is too small")
+    jaw = np.asarray(jaw_axis, dtype=np.float64)
+    jaw /= np.linalg.norm(jaw) + 1e-9
+    tangent = np.array([-jaw[1], jaw[0], 0.0], dtype=np.float64)
+    if np.linalg.norm(tangent) <= 1e-9:
+        tangent = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    tangent /= np.linalg.norm(tangent) + 1e-9
+    candidate = np.asarray(candidate_center, dtype=np.float64)[:3]
+    jaw_lo, jaw_hi = np.percentile(pts @ jaw, [5.0, 95.0])
+    tangent_lo, tangent_hi = np.percentile(pts @ tangent, [5.0, 95.0])
+    z_lo, z_hi = np.percentile(pts[:, 2], [5.0, 95.0])
+    center = np.median(pts, axis=0)
+    center += jaw * (0.5 * (jaw_lo + jaw_hi) - float(center @ jaw))
+    center += tangent * (
+        float(np.clip(candidate @ tangent, tangent_lo, tangent_hi))
+        - float(center @ tangent)
+    )
+    center[2] = float(np.clip(candidate[2], z_lo, z_hi))
+    return center
+
+
+def candidate_engage_point_from_cloud(
+    points: np.ndarray,
+    candidate_center: np.ndarray,
+    jaw_axis: np.ndarray,
+    target_half_along_jaw: float,
+) -> np.ndarray:
+    """Convert an observed GraspNet center into the fixed-pad engage point.
+
+    Inputs:
+        points: Visible target point cloud in world coordinates.
+        candidate_center: GraspNet candidate center in world coordinates.
+        jaw_axis: Horizontal closing direction of the gripper.
+        target_half_along_jaw: Robust target half-extent on ``jaw_axis``.
+
+    Output:
+        World-space fixed-pad target. The jaw-axis component is offset outside
+        the object while the candidate's side-face tangent and height are
+        retained. A small configured Z bias keeps the pad above the platform.
+    """
+
+    jaw = np.asarray(jaw_axis, dtype=np.float64)
+    jaw /= np.linalg.norm(jaw) + 1e-9
+    observed_center = candidate_grasp_center_from_cloud(points, candidate_center, jaw)
+    engage = observed_center - jaw * (
+        float(target_half_along_jaw) + GRASP_GAP + PRECLOSE_CLEARANCE
+    )
+    engage[2] = float(max(PLAT_TOP + 0.004, observed_center[2] + GRASP_Z_BIAS))
+    return engage
 
 
 def candidate_center_metrics(
@@ -404,6 +517,44 @@ def _cloud_column_like(points: np.ndarray | None) -> bool:
     )
 
 
+def side_center_contact_metrics(
+    target_points: np.ndarray,
+    fixed_pad_center: np.ndarray,
+    moving_pad_center: np.ndarray,
+    jaw_axis: np.ndarray,
+) -> dict[str, float]:
+    """Score how close predicted pad contacts are to target side-face centers."""
+
+    if not cfg.SIDE_CENTER_GRASP_RANKING or len(target_points) < 3:
+        return {"offset_norm": 0.0, "penalty": 0.0}
+    points = np.asarray(target_points, dtype=np.float64)
+    jaw = np.asarray(jaw_axis, dtype=np.float64)
+    jaw = jaw / (np.linalg.norm(jaw) + 1e-9)
+    tangent = np.array([-jaw[1], jaw[0], 0.0], dtype=np.float64)
+    center = np.median(points, axis=0)
+    tangent_projection = points @ tangent
+    z_low, z_high = np.percentile(points[:, 2], [5.0, 95.0])
+    tangent_low, tangent_high = np.percentile(tangent_projection, [5.0, 95.0])
+    desired_tangent = float((tangent_low + tangent_high) * 0.5)
+    desired_z = float((z_low + z_high) * 0.5)
+    tangent_scale = max(float((tangent_high - tangent_low) * 0.5), 0.008)
+    z_scale = max(float((z_high - z_low) * 0.5), 0.008)
+    offsets = []
+    for pad_center in (fixed_pad_center, moving_pad_center):
+        pad = np.asarray(pad_center, dtype=np.float64)
+        tangent_offset = abs(float(pad @ tangent) - desired_tangent) / tangent_scale
+        z_offset = abs(float(pad[2]) - desired_z) / z_scale
+        offsets.append(float(np.hypot(tangent_offset, z_offset)))
+    offset_norm = float(np.mean(offsets))
+    excess = max(0.0, offset_norm - float(cfg.SIDE_CENTER_DEADZONE))
+    return {
+        "offset_norm": offset_norm,
+        "penalty": float(cfg.SIDE_CENTER_WEIGHT) * excess * excess,
+        "target_center_x": float(center[0]),
+        "target_center_y": float(center[1]),
+    }
+
+
 def pad_proxy_metrics(
     mujoco,
     model,
@@ -421,6 +572,8 @@ def pad_proxy_metrics(
             "penalty": 0.0,
             "entry_penalty": 0.0,
             "column_like": False,
+            "side_center_penalty": 0.0,
+            "side_center_offset_norm": 0.0,
         }
 
     qpos0 = data.qpos.copy()
@@ -433,6 +586,7 @@ def pad_proxy_metrics(
         mujoco.mj_forward(model, data)
 
         results = {}
+        pad_centers = {}
         for key, geom_name in (("fixed", "fixed_pad_col"), ("moving", "moving_pad_col")):
             gid = model.geom(geom_name).id
             center = data.geom_xpos[gid].copy()
@@ -455,6 +609,7 @@ def pad_proxy_metrics(
             results[f"{key}_contacts"] = contacts
             results[f"{key}_near_contacts"] = near_contacts
             results[f"{key}_min_dist"] = min_dist
+            pad_centers[key] = center
     finally:
         data.qpos[:] = qpos0
         data.qvel[:] = qvel0
@@ -468,15 +623,21 @@ def pad_proxy_metrics(
     has_moving = moving_contacts > 0 or float(results["moving_min_dist"]) <= cfg.PAD_PROXY_NEAR_MARGIN
 
     column_like = _cloud_column_like(target_points)
-    if not column_like:
-        penalty = 0.0
-    elif not has_fixed and not has_moving:
+    if not has_fixed and not has_moving:
         penalty = cfg.PAD_PROXY_NO_CONTACT_PENALTY
     elif not has_fixed or not has_moving:
         penalty = cfg.PAD_PROXY_SINGLE_PAD_PENALTY
     else:
         balance = abs(fixed_near - moving_near) / max(fixed_near + moving_near, 1)
         penalty = cfg.PAD_PROXY_BALANCE_WEIGHT * balance
+
+    side_center = side_center_contact_metrics(
+        np.asarray(target_points, dtype=float),
+        pad_centers["fixed"],
+        pad_centers["moving"],
+        jaw_axis,
+    )
+    penalty += float(side_center["penalty"])
 
     jaw = np.asarray(jaw_axis, dtype=float)
     jaw = jaw / (np.linalg.norm(jaw) + 1e-9)
@@ -491,6 +652,308 @@ def pad_proxy_metrics(
         "penalty": float(penalty),
         "entry_penalty": float(entry_penalty),
         "column_like": bool(column_like),
+        "side_center_penalty": float(side_center["penalty"]),
+        "side_center_offset_norm": float(side_center["offset_norm"]),
+    }
+
+
+def _geom_support_on_axis(model, data, geom_id: int, axis: np.ndarray) -> float:
+    """Return a box geom's projected half-extent / 返回盒体投影半尺寸。"""
+
+    rotation = data.geom_xmat[geom_id].reshape(3, 3)
+    local_axis = rotation.T @ np.asarray(axis, dtype=np.float64)
+    return float(np.sum(np.abs(local_axis) * model.geom_size[geom_id, :3]))
+
+
+def target_preclose_path_metrics(
+    mujoco,
+    model,
+    data,
+    q_start: np.ndarray,
+    q_pre: np.ndarray,
+    q_grasp: np.ndarray,
+    target_points: np.ndarray | None,
+) -> dict[str, object]:
+    """Check the open-gripper approach against the observed target cloud.
+
+    Inputs / 输入:
+        q_start, q_pre, q_grasp: current, pregrasp, and descend joint states.
+        target_points: fused target cloud in world coordinates.
+        当前、预抓取、下降关节姿态，以及世界坐标系中的融合目标点云。
+
+    Outputs / 输出:
+        ``safe`` plus the first blocking gripper geometry and path sample.
+        返回安全标志、首个阻挡夹爪几何和路径采样位置。
+
+    The check reads robot forward kinematics and observed points only. It does
+    not read target body pose or contact truth.
+    本检查只读取机器人正运动学和观测点，不读取目标真值位姿或接触真值。
+    """
+
+    if (
+        not cfg.ONE_SHOT_GRASP_PREFLIGHT
+        or target_points is None
+        or len(target_points) < 3
+    ):
+        return {"safe": True, "blocking_geom": "", "sample": -1, "sample_count": 0}
+    points = np.asarray(target_points, dtype=np.float64)
+    samples = max(2, int(cfg.GRASP_PREFLIGHT_PATH_SAMPLES))
+    segments = (
+        (np.asarray(q_start, dtype=np.float64), np.asarray(q_pre, dtype=np.float64)),
+        (np.asarray(q_pre, dtype=np.float64), np.asarray(q_grasp, dtype=np.float64)),
+    )
+    probe = mujoco.MjData(model)
+    probe.qpos[:] = data.qpos
+    probe.qvel[:] = 0.0
+    checked = 0
+    for segment_index, (start, goal) in enumerate(segments):
+        for local_index, fraction in enumerate(np.linspace(0.0, 1.0, samples)):
+            if segment_index and local_index == 0:
+                continue
+            q = start + (goal - start) * float(fraction)
+            q[5] = GRIP_OPEN
+            probe.qpos[:6] = q
+            mujoco.mj_forward(model, probe)
+            for geom_name in cfg.GRASP_PREFLIGHT_GEOMS:
+                try:
+                    geom_id = model.geom(geom_name).id
+                except KeyError:
+                    continue
+                contacts, _ = _box_point_metrics(
+                    points,
+                    probe.geom_xpos[geom_id],
+                    probe.geom_xmat[geom_id].reshape(3, 3),
+                    model.geom_size[geom_id, :3],
+                    float(cfg.GRASP_PREFLIGHT_PATH_MARGIN),
+                )
+                if contacts:
+                    return {
+                        "safe": False,
+                        "blocking_geom": geom_name,
+                        "sample": checked,
+                        "sample_count": samples * 2 - 1,
+                        "segment": "pregrasp" if segment_index == 0 else "descend",
+                        "joint_fraction": float(fraction),
+                    }
+            checked += 1
+    return {"safe": True, "blocking_geom": "", "sample": -1, "sample_count": checked}
+
+
+def grasp_closure_preflight_metrics(
+    mujoco,
+    model,
+    data,
+    q_grasp: np.ndarray,
+    target_points: np.ndarray | None,
+    jaw_axis: np.ndarray,
+) -> dict[str, object]:
+    """Predict bilateral support while the moving jaw closes.
+
+    The observed target may translate only along the jaw axis while the moving
+    pad seats it against the fixed pad. At the aperture closest to the robust
+    target width, this function checks both pad patches, side-face centring,
+    and finger-root clearance.
+
+    中文：允许目标仅沿夹爪轴被活动夹垫轻推到固定夹垫；在夹口最接近
+    目标稳健宽度时，检查双侧夹垫接触、侧面居中和指根净空。
+
+    Inputs / 输入:
+        q_grasp: open-gripper arm pose after descend.
+        target_points: fused observed target cloud.
+        jaw_axis: selected horizontal closing axis.
+
+    Outputs / 输出:
+        Pad proxy fields plus closure feasibility, aperture, gripper joint, and
+        predicted target seating shift. No object truth is used.
+        返回夹垫代理指标、闭合可行性、夹口、夹爪关节及预计目标就位位移；
+        不使用物体真值。
+    """
+
+    if (
+        not cfg.ONE_SHOT_GRASP_PREFLIGHT
+        or target_points is None
+        or len(target_points) < 3
+    ):
+        legacy = pad_proxy_metrics(mujoco, model, data, q_grasp, target_points, jaw_axis)
+        return {
+            **legacy,
+            "closure_feasible": True,
+            "closure_reason": "disabled_or_no_cloud",
+            "closure_q": float(np.asarray(q_grasp)[5]),
+            "closure_aperture": 0.0,
+            "closure_width_error": 0.0,
+            "predicted_target_shift": 0.0,
+        }
+
+    points = np.asarray(target_points, dtype=np.float64)
+    jaw = np.asarray(jaw_axis, dtype=np.float64)
+    jaw /= np.linalg.norm(jaw) + 1e-9
+    target_projection = points @ jaw
+    target_low, target_high = np.percentile(target_projection, [5.0, 95.0])
+    target_width = float(max(target_high - target_low, 0.001))
+    fixed_id = model.geom("fixed_pad_col").id
+    moving_id = model.geom("moving_pad_col").id
+    root_ids = (model.geom("fixed_root_col").id, model.geom("moving_root_col").id)
+    gripper_joint = model.joint("gripper").id
+    close_limit = float(model.jnt_range[gripper_joint, 0])
+    samples = max(3, int(cfg.GRASP_PREFLIGHT_CLOSURE_SAMPLES))
+    q_values = np.linspace(float(GRIP_OPEN), close_limit, samples)
+    probe = mujoco.MjData(model)
+    probe.qpos[:] = data.qpos
+    probe.qvel[:] = 0.0
+    candidates: list[tuple[float, float, float, np.ndarray]] = []
+    open_aperture = None
+    closed_aperture = None
+    for grip_q in q_values:
+        q = np.asarray(q_grasp, dtype=np.float64).copy()
+        q[5] = float(grip_q)
+        probe.qpos[:6] = q
+        mujoco.mj_forward(model, probe)
+        fixed_projection = float(probe.geom_xpos[fixed_id] @ jaw)
+        moving_projection = float(probe.geom_xpos[moving_id] @ jaw)
+        fixed_support = _geom_support_on_axis(model, probe, fixed_id, jaw)
+        moving_support = _geom_support_on_axis(model, probe, moving_id, jaw)
+        aperture = (moving_projection - moving_support) - (fixed_projection + fixed_support)
+        if open_aperture is None:
+            open_aperture = float(aperture)
+        closed_aperture = float(aperture)
+        candidates.append((abs(float(aperture) - target_width), float(grip_q), float(aperture), q))
+
+    tolerance = float(cfg.GRASP_PREFLIGHT_WIDTH_TOLERANCE)
+    if (
+        open_aperture is None
+        or closed_aperture is None
+        or open_aperture < target_width - tolerance
+        or closed_aperture > target_width + tolerance
+    ):
+        return {
+            "fixed_contacts": 0,
+            "moving_contacts": 0,
+            "fixed_min_dist": 1e6,
+            "moving_min_dist": 1e6,
+            "penalty": float(cfg.PAD_PROXY_NO_CONTACT_PENALTY),
+            "entry_penalty": 0.0,
+            "column_like": _cloud_column_like(points),
+            "side_center_penalty": 0.0,
+            "side_center_offset_norm": 1e6,
+            "closure_feasible": False,
+            "closure_reason": "target_width_outside_gripper_range",
+            "closure_q": close_limit,
+            "closure_aperture": float(closed_aperture or 0.0),
+            "closure_width_error": abs(float(closed_aperture or 0.0) - target_width),
+            "predicted_target_shift": 0.0,
+        }
+
+    width_error, closure_q, aperture, q_contact = min(candidates, key=lambda item: item[0])
+    probe.qpos[:6] = q_contact
+    mujoco.mj_forward(model, probe)
+    fixed_support = _geom_support_on_axis(model, probe, fixed_id, jaw)
+    fixed_inner = float(probe.geom_xpos[fixed_id] @ jaw) + fixed_support
+    target_shift = float(fixed_inner - target_low)
+    shifted_points = points + jaw * target_shift
+
+    results: dict[str, object] = {}
+    pad_centers = {}
+    for key, geom_id in (("fixed", fixed_id), ("moving", moving_id)):
+        contacts, min_dist = _box_point_metrics(
+            shifted_points,
+            probe.geom_xpos[geom_id],
+            probe.geom_xmat[geom_id].reshape(3, 3),
+            model.geom_size[geom_id, :3],
+            float(cfg.PAD_PROXY_NEAR_MARGIN),
+        )
+        results[f"{key}_contacts"] = int(contacts)
+        results[f"{key}_min_dist"] = float(min_dist)
+        pad_centers[key] = probe.geom_xpos[geom_id].copy()
+
+    root_blocker = ""
+    for root_id in root_ids:
+        root_contacts, _ = _box_point_metrics(
+            shifted_points,
+            probe.geom_xpos[root_id],
+            probe.geom_xmat[root_id].reshape(3, 3),
+            model.geom_size[root_id, :3],
+            float(cfg.GRASP_PREFLIGHT_ROOT_MARGIN),
+        )
+        if root_contacts:
+            root_blocker = model.geom(root_id).name
+            break
+
+    fixed_contacts = int(results["fixed_contacts"])
+    moving_contacts = int(results["moving_contacts"])
+    min_pad_points = max(1, int(cfg.GRASP_PREFLIGHT_MIN_PAD_POINTS))
+    bilateral = fixed_contacts >= min_pad_points and moving_contacts >= min_pad_points
+    shift_ok = abs(target_shift) <= float(cfg.GRASP_PREFLIGHT_MAX_TARGET_SHIFT)
+    width_ok = float(width_error) <= tolerance
+    closure_feasible = bool(bilateral and shift_ok and width_ok and not root_blocker)
+    if root_blocker:
+        closure_reason = f"target_hits_{root_blocker}"
+    elif not shift_ok:
+        closure_reason = "target_seating_shift_too_large"
+    elif not width_ok:
+        closure_reason = "closure_width_mismatch"
+    elif not bilateral:
+        closure_reason = "no_bilateral_pad_support"
+    else:
+        closure_reason = "bilateral_support"
+
+    balance = abs(fixed_contacts - moving_contacts) / max(fixed_contacts + moving_contacts, 1)
+    penalty = float(cfg.PAD_PROXY_BALANCE_WEIGHT) * balance
+    if not bilateral:
+        penalty += float(cfg.PAD_PROXY_SINGLE_PAD_PENALTY)
+    penalty += float(cfg.GRASP_PREFLIGHT_SHIFT_WEIGHT) * abs(target_shift)
+    side_center = side_center_contact_metrics(
+        shifted_points,
+        pad_centers["fixed"],
+        pad_centers["moving"],
+        jaw,
+    )
+    penalty += float(side_center["penalty"])
+    column_like = _cloud_column_like(points)
+    entry_penalty = (
+        float(cfg.PAD_PROXY_COLUMN_POSITIVE_JAW_Y_PENALTY)
+        if column_like and jaw[1] > 0.0
+        else 0.0
+    )
+    penalty += entry_penalty
+    return {
+        "fixed_contacts": fixed_contacts,
+        "moving_contacts": moving_contacts,
+        "fixed_min_dist": float(results["fixed_min_dist"]),
+        "moving_min_dist": float(results["moving_min_dist"]),
+        "penalty": float(penalty),
+        "entry_penalty": entry_penalty,
+        "column_like": bool(column_like),
+        "side_center_penalty": float(side_center["penalty"]),
+        "side_center_offset_norm": float(side_center["offset_norm"]),
+        "closure_feasible": closure_feasible,
+        "closure_reason": closure_reason,
+        "closure_q": float(closure_q),
+        "closure_aperture": float(aperture),
+        "closure_width_error": float(width_error),
+        "predicted_target_shift": target_shift,
+    }
+
+
+def grasp_preflight_metrics(
+    mujoco,
+    model,
+    data,
+    q_start: np.ndarray,
+    q_pre: np.ndarray,
+    q_grasp: np.ndarray,
+    target_points: np.ndarray | None,
+    jaw_axis: np.ndarray,
+) -> dict[str, object]:
+    """Run open-path and closure checks / 执行张开路径与闭合可夹持性预检。"""
+
+    return {
+        "path": target_preclose_path_metrics(
+            mujoco, model, data, q_start, q_pre, q_grasp, target_points
+        ),
+        "closure": grasp_closure_preflight_metrics(
+            mujoco, model, data, q_grasp, target_points, jaw_axis
+        ),
     }
 
 
@@ -505,34 +968,57 @@ def score_candidate_for_stability(
 ) -> CandidateRank | None:
     fixed_site_id = model.site("fixed_pad").id
     gripper_body_id = model.body("gripper").id
-    target_center = data.geom_xpos[model.geom("target").id].copy() if perception_mode == "privileged" else None
+    target_center_pos = target_center(model, data) if perception_mode == "privileged" else None
     best: CandidateRank | None = None
-    metrics = candidate_center_metrics(pose, target_points, target_center)
+    metrics = candidate_center_metrics(pose, target_points, target_center_pos)
+    q_start = np.asarray(data.qpos[:6], dtype=np.float64).copy()
 
     for jaw in candidate_jaw_axes(np.asarray(pose, dtype=float)):
         if perception_mode == "rgbd":
             if target_points is None or len(target_points) < 3:
                 continue
             extent = target_extent_from_cloud(target_points, jaw)
-            observed_center = np.asarray(extent["center"], dtype=float)
             half = float(extent["half"])
-            engage = observed_center - jaw * (half + GRASP_GAP)
-            engage[2] = float(extent["grasp_z"])
+            engage = candidate_engage_point_from_cloud(target_points, pose[:3], jaw, half)
         else:
             half = target_half_along(model, data, mujoco, jaw)
-            engage = target_center - jaw * (half + GRASP_GAP)
-            engage[2] = max(PLAT_TOP + 0.004, target_center[2] + GRASP_Z_BIAS)
+            engage = target_center_pos - jaw * (half + GRASP_GAP + PRECLOSE_CLEARANCE)
+            engage[2] = max(PLAT_TOP + 0.004, target_center_pos[2] + GRASP_Z_BIAS)
 
         approach = engage + np.array([0.0, 0.0, APPROACH_DZ])
-        q_pre, pre_err, pre_rot = ik_site(
-            mujoco, model, data, fixed_site_id, gripper_body_id, approach, jaw, GRIP_OPEN, HOME
+        if index < int(cfg.IK_MULTI_SEED_REFINE_CANDIDATES):
+            q_pre, pre_err, pre_rot = ik_site_multiseed(
+                mujoco, model, data, fixed_site_id, gripper_body_id, approach, jaw, GRIP_OPEN,
+                data.qpos[:6], cfg.GEOMETRIC_PREGRASP_MAX_ERR,
+            )
+            q_grasp, grasp_err, grasp_rot = ik_site_multiseed(
+                mujoco, model, data, fixed_site_id, gripper_body_id, engage, jaw, GRIP_OPEN,
+                q_pre, cfg.GEOMETRIC_GRASP_MAX_ERR,
+            )
+        else:
+            q_pre, pre_err, pre_rot = ik_site(
+                mujoco, model, data, fixed_site_id, gripper_body_id, approach, jaw, GRIP_OPEN,
+                data.qpos[:6],
+            )
+            q_grasp, grasp_err, grasp_rot = ik_site(
+                mujoco, model, data, fixed_site_id, gripper_body_id, engage, jaw, GRIP_OPEN,
+                q_pre,
+            )
+        preflight = grasp_preflight_metrics(
+            mujoco, model, data, q_start, q_pre, q_grasp, target_points, jaw
         )
-        q_grasp, grasp_err, grasp_rot = ik_site(
-            mujoco, model, data, fixed_site_id, gripper_body_id, engage, jaw, GRIP_OPEN, q_pre
+        path_metrics = preflight["path"]
+        closure_metrics = preflight["closure"]
+        feasible = (
+            pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
+            and pre_rot <= 0.40
+            and grasp_err <= cfg.GEOMETRIC_GRASP_MAX_ERR
+            and grasp_rot <= 0.40
+            and bool(path_metrics["safe"])
+            and bool(closure_metrics["closure_feasible"])
         )
-        feasible = pre_err <= 0.055 and pre_rot <= 0.40 and grasp_err <= 0.040 and grasp_rot <= 0.40
         base_score = pre_err + grasp_err + 0.02 * (pre_rot + grasp_rot)
-        pad_proxy = pad_proxy_metrics(mujoco, model, data, q_grasp, target_points, jaw)
+        pad_proxy = closure_metrics
         score = (
             base_score
             + cfg.CANDIDATE_CENTER_WEIGHT * metrics["center_penalty"]
@@ -556,6 +1042,8 @@ def score_candidate_for_stability(
             pad_proxy_penalty=float(pad_proxy["penalty"]),
             pad_proxy_entry_penalty=float(pad_proxy["entry_penalty"]),
             pad_proxy_column_like=bool(pad_proxy["column_like"]),
+            side_center_penalty=float(pad_proxy["side_center_penalty"]),
+            side_center_offset_norm=float(pad_proxy["side_center_offset_norm"]),
             center_distance=float(metrics["center_distance"]),
             center_distance_norm=float(metrics["center_distance_norm"]),
             feasible=feasible,
@@ -563,6 +1051,13 @@ def score_candidate_for_stability(
             pre_rot=float(pre_rot),
             grasp_err=float(grasp_err),
             grasp_rot=float(grasp_rot),
+            preclose_path_safe=bool(path_metrics["safe"]),
+            preclose_blocking_geom=str(path_metrics.get("blocking_geom", "")),
+            closure_feasible=bool(closure_metrics["closure_feasible"]),
+            closure_q=float(closure_metrics["closure_q"]),
+            closure_aperture=float(closure_metrics["closure_aperture"]),
+            closure_width_error=float(closure_metrics["closure_width_error"]),
+            predicted_target_shift=float(closure_metrics["predicted_target_shift"]),
         )
         if best is None or (rank.feasible, -rank.score) > (best.feasible, -best.score):
             best = rank
@@ -622,13 +1117,13 @@ def _mat_to_mj_quat(mat: np.ndarray) -> np.ndarray:
 
 
 def target_finger_contact_count(model, data) -> int:
-    target_gid = model.geom("target").id
+    target_ids = set(target_geom_ids(model))
     count = 0
     for idx in range(data.ncon):
         contact = data.contact[idx]
-        if contact.geom1 == target_gid:
+        if contact.geom1 in target_ids:
             other = contact.geom2
-        elif contact.geom2 == target_gid:
+        elif contact.geom2 in target_ids:
             other = contact.geom1
         else:
             continue
@@ -638,7 +1133,81 @@ def target_finger_contact_count(model, data) -> int:
     return count
 
 
+def robot_body_ids(model) -> set[int]:
+    base_id = int(model.body("base").id)
+    ids = set()
+    for body_id in range(model.nbody):
+        current = int(body_id)
+        while current > 0:
+            if current == base_id:
+                ids.add(int(body_id))
+                break
+            current = int(model.body_parentid[current])
+    return ids
+
+
+def _contact_label(model, geom_id: int) -> str:
+    geom = model.geom(int(geom_id))
+    body = model.body(int(model.geom_bodyid[int(geom_id)]))
+    return f"{geom.name or f'geom{geom_id}'}:{body.name}"
+
+
+def robot_contacts_with_geoms(model, data, geom_ids: set[int] | list[int], max_distance: float | None = None) -> list[str]:
+    watched_ids = {int(geom_id) for geom_id in geom_ids}
+    robot_bodies = robot_body_ids(model)
+    threshold = cfg.PRECLOSE_COLLISION_DISTANCE if max_distance is None else float(max_distance)
+    details = []
+    for idx in range(data.ncon):
+        contact = data.contact[idx]
+        if float(contact.dist) > threshold:
+            continue
+        g1 = int(contact.geom1)
+        g2 = int(contact.geom2)
+        if g1 in watched_ids:
+            watched_geom, other_geom = g1, g2
+        elif g2 in watched_ids:
+            watched_geom, other_geom = g2, g1
+        else:
+            continue
+        if int(model.geom_bodyid[other_geom]) not in robot_bodies:
+            continue
+        details.append(f"{_contact_label(model, watched_geom)}<->{_contact_label(model, other_geom)} dist={float(contact.dist):.6f}")
+    return sorted(set(details))
+
+
+def preclose_target_robot_contacts(model, data, max_distance: float | None = None) -> list[str]:
+    return robot_contacts_with_geoms(model, data, target_geom_ids(model), max_distance=max_distance)
+
+
+def clone_data_state(mujoco, model, source_data):
+    data = mujoco.MjData(model)
+    data.time = float(source_data.time)
+    data.qpos[:] = source_data.qpos
+    data.qvel[:] = source_data.qvel
+    data.ctrl[:] = source_data.ctrl
+    if model.na:
+        data.act[:] = source_data.act
+    if model.nmocap:
+        data.mocap_pos[:] = source_data.mocap_pos
+        data.mocap_quat[:] = source_data.mocap_quat
+    data.qfrc_applied[:] = source_data.qfrc_applied
+    data.xfrc_applied[:] = source_data.xfrc_applied
+    mujoco.mj_forward(model, data)
+    return data
+
+
 def contact_details(model, data) -> list[str]:
+    """Return contact labels relevant to grasp scoring.
+
+    Inputs:
+        model/data: current MuJoCo state after close or lift.
+
+    Output:
+        Stable text labels including MuJoCo contact distance. Downstream easy
+        task scoring uses the distance to ignore tiny non-target brush contacts
+        while still rejecting deep contact or object motion.
+    """
+
     details = []
     for idx in range(data.ncon):
         contact = data.contact[idx]
@@ -649,12 +1218,12 @@ def contact_details(model, data) -> list[str]:
         n1 = model.geom(g1).name or f"geom{g1}"
         n2 = model.geom(g2).name or f"geom{g2}"
         if (
-            n1 == "target"
-            or n2 == "target"
+            is_target_geom_name(n1)
+            or is_target_geom_name(n2)
             or b1 in {"gripper", "moving_jaw_so101_v1"}
             or b2 in {"gripper", "moving_jaw_so101_v1"}
         ):
-            details.append(f"{n1}:{b1}<->{n2}:{b2}")
+            details.append(f"{n1}:{b1}<->{n2}:{b2} dist={float(contact.dist):.6f}")
     return sorted(set(details))
 
 
@@ -908,13 +1477,76 @@ def draw_grasp_overlay(mujoco, viewer, pose: np.ndarray | None, jaw: np.ndarray 
     draw_scene_overlay(mujoco, viewer, make_grasp_overlay(pose, jaw), reset=reset)
 
 
+def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
+    """Burn recorder status text into one RGB frame.
+
+    Inputs:
+        frame: RGB uint8 image returned by MuJoCo.
+        overlay: Overlay dictionary containing optional ``status_lines``.
+
+    Output:
+        A new RGB uint8 image. Live viewer rendering is unchanged; this helper
+        only affects recorded GIF/MP4 frames.
+    """
+
+    if overlay is None:
+        return frame
+    lines = [str(line) for line in _overlay_dict(overlay).get("status_lines", []) if str(line)]
+    if not lines:
+        return frame
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.fromarray(np.asarray(frame, dtype=np.uint8), mode="RGB")
+    draw = ImageDraw.Draw(image, "RGBA")
+    try:
+        font = ImageFont.truetype("DejaVuSansMono.ttf", 15)
+    except OSError:
+        font = ImageFont.load_default()
+
+    margin = 10
+    padding = 8
+    line_gap = 4
+    boxes = [draw.textbbox((0, 0), line, font=font) for line in lines]
+    line_heights = [box[3] - box[1] for box in boxes]
+    panel_width = min(
+        image.width - 2 * margin,
+        max((box[2] - box[0] for box in boxes), default=0) + 2 * padding,
+    )
+    panel_height = sum(line_heights) + line_gap * max(len(lines) - 1, 0) + 2 * padding
+    draw.rectangle(
+        (margin, margin, margin + panel_width, margin + panel_height),
+        fill=(8, 12, 16, 205),
+        outline=(220, 230, 235, 220),
+        width=1,
+    )
+    y = margin + padding
+    for index, (line, line_height) in enumerate(zip(lines, line_heights)):
+        color = (116, 224, 170, 255) if index == 0 else (245, 247, 248, 255)
+        draw.text((margin + padding, y), line, fill=color, font=font)
+        y += line_height + line_gap
+    # Recorder frames outlive this temporary PIL image. Keep an owned copy so
+    # later font-cache or image-buffer reuse cannot corrupt queued video data.
+    return np.asarray(image, dtype=np.uint8).copy()
+
+
 class OffscreenRecorder:
+    """Capture MuJoCo frames and write GIF or H.264 MP4 by file suffix.
+
+    Inputs are a MuJoCo model, output path, render dimensions, and capture
+    decimation. The output is an animated GIF for ``.gif`` or an H.264,
+    yuv420p MP4 for ``.mp4``. MP4 output requires the system ``ffmpeg`` binary.
+    """
+
     def __init__(self, mujoco, model, path: Path, width: int = 480, height: int = 360, every: int = 40, show_collision: bool = False):
         self.mujoco = mujoco
         self.path = Path(path)
         self.every = max(int(every), 1)
         self.step = 0
         self.frames = []
+        self.width = int(width)
+        self.height = int(height)
+        self.frame_duration_ms = 60
         self.renderer = mujoco.Renderer(model, height, width)
         self.camera = mujoco.MjvCamera()
         self.camera.type = mujoco.mjtCamera.mjCAMERA_FREE
@@ -940,17 +1572,63 @@ class OffscreenRecorder:
         self.renderer.update_scene(data, camera=self.camera, scene_option=self.opt)
         if overlay is not None:
             draw_scene_overlay(self.mujoco, self, overlay, reset=False)
-        self.frames.append(self.renderer.render().copy())
+        frame = self.renderer.render().copy()
+        self.frames.append(burn_status_lines(frame, overlay))
         return True
 
     def close(self) -> None:
         if not self.frames:
             return
-        from PIL import Image
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.suffix.lower() == ".mp4":
+            import subprocess
+
+            command = [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s:v",
+                f"{self.width}x{self.height}",
+                "-r",
+                f"{1000.0 / self.frame_duration_ms:.6f}",
+                "-i",
+                "-",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(self.path),
+            ]
+            process = subprocess.Popen(command, stdin=subprocess.PIPE)
+            assert process.stdin is not None
+            for frame in self.frames:
+                process.stdin.write(np.asarray(frame, dtype=np.uint8).tobytes())
+            process.stdin.close()
+            if process.wait() != 0:
+                raise RuntimeError(f"ffmpeg failed to write {self.path}")
+            self.renderer.close()
+            return
+
+        from PIL import Image
+
         imgs = [Image.fromarray(frame) for frame in self.frames]
-        imgs[0].save(self.path, save_all=True, append_images=imgs[1:], duration=60, loop=0, optimize=True)
+        imgs[0].save(
+            self.path,
+            save_all=True,
+            append_images=imgs[1:],
+            duration=self.frame_duration_ms,
+            loop=0,
+            optimize=True,
+        )
         self.renderer.close()
 
 
@@ -969,7 +1647,7 @@ def sync_viewer(viewer, mujoco=None, overlay=None, data=None) -> bool:
     return True
 
 
-def move_to(mujoco, model, data, q, stepscale=MOVE_STEP, force_close=None, pin=None, latch=None, viewer=None, overlay=None):
+def move_to(mujoco, model, data, q, stepscale=MOVE_STEP, force_close=None, pin=None, latch=None, viewer=None, overlay=None, guard=None):
     cur = data.ctrl[:6].copy()
     tgt = np.asarray(q, dtype=float)
     n = max(int(np.abs(tgt - cur).max() / stepscale), 1)
@@ -983,11 +1661,15 @@ def move_to(mujoco, model, data, q, stepscale=MOVE_STEP, force_close=None, pin=N
             if pin is not None:
                 _pin_freejoint(data, pin[0], pin[1])
             apply_grasp_latch(model, data, latch)
+            if guard is not None:
+                guard_result = guard()
+                if guard_result:
+                    return guard_result
             if not sync_viewer(viewer, mujoco, overlay, data):
                 return
 
 
-def settle(mujoco, model, data, steps=350, force_close=None, pin=None, latch=None, viewer=None, overlay=None):
+def settle(mujoco, model, data, steps=350, force_close=None, pin=None, latch=None, viewer=None, overlay=None, guard=None):
     for _ in range(steps):
         if force_close is not None:
             data.qfrc_applied[:] = 0.0
@@ -996,6 +1678,10 @@ def settle(mujoco, model, data, steps=350, force_close=None, pin=None, latch=Non
         if pin is not None:
             _pin_freejoint(data, pin[0], pin[1])
         apply_grasp_latch(model, data, latch)
+        if guard is not None:
+            guard_result = guard()
+            if guard_result:
+                return guard_result
         if not sync_viewer(viewer, mujoco, overlay, data):
             return
 
@@ -1045,6 +1731,8 @@ def attempt_candidate(
     record_every: int = 40,
     record_width: int = 480,
     record_height: int = 360,
+    preclose_extra_geom_ids: set[int] | list[int] | None = None,
+    preclose_extra_max_penetration: float = 0.0,
 ) -> tuple[bool, dict[str, object]]:
     data = mujoco.MjData(model)
     data.qpos[:6] = HOME
@@ -1090,12 +1778,78 @@ def attempt_candidate(
             viewer=viewer,
             hold_seconds=hold_seconds,
             latch_grasp=latch_grasp,
+            preclose_extra_geom_ids=preclose_extra_geom_ids,
+            preclose_extra_max_penetration=preclose_extra_max_penetration,
         )
     finally:
         if viewer_cm is not None:
             viewer_cm.__exit__(None, None, None)
         elif hasattr(viewer, "close"):
             viewer.close()
+
+
+def attempt_candidate_from_state(
+    mujoco,
+    model,
+    source_data,
+    pose: np.ndarray,
+    target_points: np.ndarray | None = None,
+    perception_mode: str = "privileged",
+    preferred_jaw: np.ndarray | None = None,
+    overlay_context: dict[str, object] | None = None,
+    status_callback=None,
+    viewer=None,
+    hold_seconds: float = 3.0,
+    latch_grasp: bool = False,
+    preclose_extra_geom_ids: set[int] | list[int] | None = None,
+    preclose_extra_max_penetration: float = 0.0,
+) -> tuple[bool, dict[str, object]]:
+    data = clone_data_state(mujoco, model, source_data)
+    return _attempt_candidate_live(
+        mujoco,
+        model,
+        data,
+        pose,
+        target_points=target_points,
+        perception_mode=perception_mode,
+        preferred_jaw=preferred_jaw,
+        overlay_context=overlay_context,
+        status_callback=status_callback,
+        viewer=viewer,
+        hold_seconds=hold_seconds,
+        latch_grasp=latch_grasp,
+        preclose_extra_geom_ids=preclose_extra_geom_ids,
+        preclose_extra_max_penetration=preclose_extra_max_penetration,
+    )
+
+
+def required_lift_distance(target_points: np.ndarray | None) -> tuple[float, float | None]:
+    """Compute the task-success lift distance from observed target geometry.
+
+    Inputs:
+        target_points: Observation-derived target cloud. None or fewer than
+            three points falls back to the legacy fixed lift requirement.
+
+    Output:
+        (required_lift, observed_height). The requirement is the observed 5-95
+        percentile height plus clearance, bounded by a safety floor and the
+        legacy cap. No simulator object pose or geometry truth is used.
+    """
+
+    legacy_cap = float(cfg.SUCCESS_MIN_LIFT)
+    if target_points is None or len(target_points) < 3:
+        return legacy_cap, None
+    observed_z = np.asarray(target_points, dtype=float)[:, 2]
+    z_low, z_high = np.percentile(observed_z, [5, 95])
+    observed_height = max(0.0, float(z_high - z_low))
+    required = min(
+        legacy_cap,
+        max(
+            float(getattr(cfg, "SUCCESS_MIN_LIFT_FLOOR", legacy_cap)),
+            observed_height + float(getattr(cfg, "SUCCESS_LIFT_CLEARANCE", 0.0)),
+        ),
+    )
+    return float(required), observed_height
 
 
 def _attempt_candidate_live(
@@ -1111,6 +1865,8 @@ def _attempt_candidate_live(
     viewer=None,
     hold_seconds: float = 3.0,
     latch_grasp: bool = False,
+    preclose_extra_geom_ids: set[int] | list[int] | None = None,
+    preclose_extra_max_penetration: float = 0.0,
 ) -> tuple[bool, dict[str, object]]:
     overlay_context = dict(overlay_context or {})
 
@@ -1136,11 +1892,9 @@ def _attempt_candidate_live(
 
     fixed_site_id = model.site("fixed_pad").id
     gripper_body_id = model.body("gripper").id
-    target_geom_id = model.geom("target").id
     target_joint = model.joint("target_free").id
     target_qadr = int(model.jnt_qposadr[target_joint])
     start_z = float(data.qpos[target_qadr + 2])
-    pin = (target_qadr, data.qpos[target_qadr:target_qadr + 3].copy())
 
     if preferred_jaw is None:
         jaws = candidate_jaw_axes(np.asarray(pose))
@@ -1153,54 +1907,273 @@ def _attempt_candidate_live(
 
     if perception_mode == "rgbd" and (target_points is None or len(target_points) < 3):
         return False, {"reason": "target_cloud_too_small"}
-    target_center = data.geom_xpos[target_geom_id].copy() if perception_mode == "privileged" else None
+    target_center_pos = target_center(model, data) if perception_mode == "privileged" else None
 
     best = None
+    best_key = None
+    q_start = np.asarray(data.qpos[:6], dtype=np.float64).copy()
     for jaw_index, jaw in enumerate(jaws):
         if perception_mode == "rgbd":
             extent = target_extent_from_cloud(target_points, jaw)
-            observed_center = np.asarray(extent["center"], dtype=float)
             half = float(extent["half"])
-            engage = observed_center - jaw * (half + GRASP_GAP)
-            engage[2] = float(extent["grasp_z"])
+            engage = candidate_engage_point_from_cloud(target_points, pose[:3], jaw, half)
         else:
             half = target_half_along(model, data, mujoco, jaw)
-            engage = target_center - jaw * (half + GRASP_GAP)
-            engage[2] = max(PLAT_TOP + 0.004, target_center[2] + GRASP_Z_BIAS)
+            engage = target_center_pos - jaw * (half + GRASP_GAP + PRECLOSE_CLEARANCE)
+            engage[2] = max(PLAT_TOP + 0.004, target_center_pos[2] + GRASP_Z_BIAS)
         approach = engage + np.array([0.0, 0.0, APPROACH_DZ])
-        q_pre, pre_err, pre_rot = ik_site(
-            mujoco, model, data, fixed_site_id, gripper_body_id, approach, jaw, GRIP_OPEN, HOME
+        q_pre, pre_err, pre_rot = ik_site_multiseed(
+            mujoco,
+            model,
+            data,
+            fixed_site_id,
+            gripper_body_id,
+            approach,
+            jaw,
+            GRIP_OPEN,
+            q_start,
+            cfg.GEOMETRIC_PREGRASP_MAX_ERR,
         )
-        q_grasp, grasp_err, grasp_rot = ik_site(
-            mujoco, model, data, fixed_site_id, gripper_body_id, engage, jaw, GRIP_OPEN, q_pre
+        q_grasp, grasp_err, grasp_rot = ik_site_multiseed(
+            mujoco,
+            model,
+            data,
+            fixed_site_id,
+            gripper_body_id,
+            engage,
+            jaw,
+            GRIP_OPEN,
+            q_pre,
+            cfg.GEOMETRIC_GRASP_MAX_ERR,
         )
         score = pre_err + grasp_err + 0.02 * (pre_rot + grasp_rot)
-        option = (score, jaw_index, jaw, engage, q_pre, q_grasp, pre_err, pre_rot, grasp_err, grasp_rot, half)
-        if best is None or score < best[0]:
+        preflight = grasp_preflight_metrics(
+            mujoco, model, data, q_start, q_pre, q_grasp, target_points, jaw
+        )
+        option_feasible = bool(
+            pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
+            and pre_rot <= 0.40
+            and grasp_err <= cfg.GEOMETRIC_GRASP_MAX_ERR
+            and grasp_rot <= 0.40
+            and preflight["path"]["safe"]
+            and preflight["closure"]["closure_feasible"]
+        )
+        option = (
+            score,
+            jaw_index,
+            jaw,
+            engage,
+            q_pre,
+            q_grasp,
+            pre_err,
+            pre_rot,
+            grasp_err,
+            grasp_rot,
+            half,
+            preflight,
+        )
+        option_key = (not option_feasible, score)
+        if best is None or option_key < best_key:
             best = option
-        if pre_err <= 0.055 and pre_rot <= 0.40 and grasp_err <= 0.040 and grasp_rot <= 0.40:
+            best_key = option_key
+        if option_feasible:
             break
 
     if best is None:
         return False, {"reason": "bad_candidate_axis"}
-    _, jaw_index, jaw, engage, q_pre, q_grasp, pre_err, pre_rot, grasp_err, grasp_rot, observed_half = best
-    if pre_err > 0.055 or pre_rot > 0.40:
+    (
+        _, jaw_index, jaw, engage, q_pre, q_grasp, pre_err, pre_rot,
+        grasp_err, grasp_rot, observed_half, preflight,
+    ) = best
+    if pre_err > cfg.GEOMETRIC_PREGRASP_MAX_ERR or pre_rot > 0.40:
         return False, {"reason": "pre_ik_failed", "pre_err": pre_err, "pre_rot": pre_rot, "jaw_axis_index": jaw_index}
-    if grasp_err > 0.040 or grasp_rot > 0.40:
+    if grasp_err > cfg.GEOMETRIC_GRASP_MAX_ERR or grasp_rot > 0.40:
         return False, {"reason": "grasp_ik_failed", "grasp_err": grasp_err, "grasp_rot": grasp_rot, "jaw_axis_index": jaw_index}
+    if not bool(preflight["path"]["safe"]):
+        return False, {
+            "reason": "grasp_preflight_rejected",
+            "preflight_reason": "target_cloud_in_preclose_path",
+            "preclose_blocking_geom": preflight["path"].get("blocking_geom", ""),
+            "jaw_axis_index": jaw_index,
+        }
+    if not bool(preflight["closure"]["closure_feasible"]):
+        return False, {
+            "reason": "grasp_preflight_rejected",
+            "preflight_reason": preflight["closure"].get(
+                "closure_reason", "no_bilateral_pad_support"
+            ),
+            "closure_aperture": preflight["closure"].get("closure_aperture"),
+            "closure_width_error": preflight["closure"].get("closure_width_error"),
+            "predicted_target_shift": preflight["closure"].get("predicted_target_shift"),
+            "jaw_axis_index": jaw_index,
+        }
+
+    emit(
+        "grasp preflight",
+        path_safe=True,
+        bilateral=True,
+        closure_q=float(preflight["closure"]["closure_q"]),
+        closure_aperture=float(preflight["closure"]["closure_aperture"]),
+        closure_width_error=float(preflight["closure"]["closure_width_error"]),
+        predicted_target_shift=float(preflight["closure"]["predicted_target_shift"]),
+    )
 
     overlay_pose = np.asarray(pose).copy()
     overlay_pose[:3] = engage
     overlay = stage_overlay("pregrasp", overlay_pose, jaw)
     print(f"  candidate grasp centre={np.round(pose[:3], 4).tolist()} engage={np.round(engage, 4).tolist()} jaw={np.round(jaw, 4).tolist()}")
 
+    extra_preclose_ids = {int(geom_id) for geom_id in (preclose_extra_geom_ids or [])}
+    tolerated_preclose_clutter_contacts: list[str] = []
+    watched_body_ids = sorted({int(model.geom_bodyid[geom_id]) for geom_id in extra_preclose_ids})
+    watched_start_positions = {
+        body_id: np.asarray(data.xpos[body_id], dtype=float).copy() for body_id in watched_body_ids
+    }
+    target_ids = set(target_geom_ids(model))
+    robot_bodies = robot_body_ids(model)
+    execution_clutter_events: list[dict[str, object]] = []
+    seen_execution_contacts: set[tuple[str, int, int]] = set()
+    peak_motion: dict[int, dict[str, object]] = {}
+
+    def execution_observer(stage: str) -> None:
+        """Record transient clutter contacts/motion without changing control."""
+
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            g1 = int(contact.geom1)
+            g2 = int(contact.geom2)
+            if g1 in extra_preclose_ids:
+                watched_geom, other_geom = g1, g2
+            elif g2 in extra_preclose_ids:
+                watched_geom, other_geom = g2, g1
+            else:
+                continue
+            other_body = int(model.geom_bodyid[other_geom])
+            if other_body in robot_bodies:
+                kind = "robot_clutter_contact"
+            elif other_geom in target_ids:
+                kind = "target_clutter_contact"
+            else:
+                continue
+            key = (str(stage), watched_geom, other_geom)
+            if key in seen_execution_contacts:
+                continue
+            seen_execution_contacts.add(key)
+            execution_clutter_events.append(
+                {
+                    "stage": str(stage),
+                    "kind": kind,
+                    "time": float(data.time),
+                    "contact": (
+                        f"{_contact_label(model, watched_geom)}<->"
+                        f"{_contact_label(model, other_geom)} dist={float(contact.dist):.6f}"
+                    ),
+                }
+            )
+        for body_id, start in watched_start_positions.items():
+            current = np.asarray(data.xpos[body_id], dtype=float)
+            delta = current - start
+            displacement = float(np.linalg.norm(delta))
+            previous = peak_motion.get(body_id)
+            if previous is None or displacement > float(previous["displacement"]):
+                peak_motion[body_id] = {
+                    "name": model.body(body_id).name,
+                    "stage": str(stage),
+                    "time": float(data.time),
+                    "displacement": displacement,
+                    "delta": delta.tolist(),
+                    "position": current.tolist(),
+                }
+
+    def execution_motion_summary() -> list[dict[str, object]]:
+        return [dict(peak_motion[body_id]) for body_id in sorted(peak_motion)]
+
+    baseline_extra_contacts = {
+        contact.split(" dist=", 1)[0]
+        for contact in (robot_contacts_with_geoms(model, data, extra_preclose_ids) if extra_preclose_ids else [])
+    }
+
+    def contact_penetration(label: str) -> float:
+        """Return positive penetration depth from a contact label."""
+
+        try:
+            dist = float(str(label).rsplit(" dist=", 1)[1])
+        except (IndexError, ValueError):
+            return float("inf")
+        return max(0.0, -dist)
+
+    def preclose_guard() -> dict[str, object] | None:
+        target_contacts = preclose_target_robot_contacts(model, data)
+        if target_contacts:
+            return {"kind": "target", "contacts": target_contacts}
+        clutter_contacts = robot_contacts_with_geoms(model, data, extra_preclose_ids) if extra_preclose_ids else []
+        clutter_contacts = [
+            contact for contact in clutter_contacts if contact.split(" dist=", 1)[0] not in baseline_extra_contacts
+        ]
+        if clutter_contacts:
+            tolerance = max(0.0, float(preclose_extra_max_penetration))
+            hard_contacts = [contact for contact in clutter_contacts if contact_penetration(contact) > tolerance]
+            tolerated = [contact for contact in clutter_contacts if contact_penetration(contact) <= tolerance]
+            tolerated_preclose_clutter_contacts.extend(
+                contact for contact in tolerated if contact not in tolerated_preclose_clutter_contacts
+            )
+            if hard_contacts:
+                return {"kind": "clutter", "contacts": hard_contacts}
+        return None
+
+    def preclose_failure(stage: str, result: dict[str, object]) -> tuple[bool, dict[str, object]]:
+        kind = str(result.get("kind", "target"))
+        contacts = list(result.get("contacts", []))
+        reason = "preclose_clutter_collision" if kind == "clutter" else "preclose_collision"
+        print(f"  pre-close collision during {stage}: {contacts[0] if contacts else 'unknown'}")
+        emit("failed", success=False, contacts=0, final_z=float(data.qpos[target_qadr + 2]))
+        return False, {
+            "reason": reason,
+            "collision_stage": stage,
+            "preclose_contacts": contacts if kind == "target" else [],
+            "preclose_clutter_contacts": contacts if kind == "clutter" else [],
+            "target_finger_contacts": 0,
+            "jaw_axis_index": jaw_index,
+            "perception_mode": perception_mode,
+            "observed_half_along_jaw": float(observed_half),
+            "engage": engage.tolist(),
+            "start_z": start_z,
+            "final_z": float(data.qpos[target_qadr + 2]),
+            "execution_clutter_events": list(execution_clutter_events),
+            "execution_clutter_peak_motion": execution_motion_summary(),
+        }
+
+    def audited_preclose_guard(stage: str):
+        execution_observer(stage)
+        return preclose_guard()
+
     emit("pregrasp", pre_err=pre_err, grasp_err=grasp_err)
-    move_to(mujoco, model, data, q_pre, pin=pin, viewer=viewer, overlay=overlay)
-    settle(mujoco, model, data, 80, pin=pin, viewer=viewer, overlay=overlay)
+    contacts = move_to(
+        mujoco, model, data, q_pre, viewer=viewer, overlay=overlay,
+        guard=lambda: audited_preclose_guard("pregrasp"),
+    )
+    if contacts:
+        return preclose_failure("pregrasp", contacts)
+    contacts = settle(
+        mujoco, model, data, 80, viewer=viewer, overlay=overlay,
+        guard=lambda: audited_preclose_guard("pregrasp_settle"),
+    )
+    if contacts:
+        return preclose_failure("pregrasp", contacts)
     overlay = stage_overlay("descend", overlay_pose, jaw)
     emit("descend", pre_err=pre_err, grasp_err=grasp_err)
-    move_to(mujoco, model, data, q_grasp, pin=pin, viewer=viewer, overlay=overlay)
-    settle(mujoco, model, data, 120, pin=pin, viewer=viewer, overlay=overlay)
+    contacts = move_to(
+        mujoco, model, data, q_grasp, viewer=viewer, overlay=overlay,
+        guard=lambda: audited_preclose_guard("descend"),
+    )
+    if contacts:
+        return preclose_failure("descend", contacts)
+    contacts = settle(
+        mujoco, model, data, 120, viewer=viewer, overlay=overlay,
+        guard=lambda: audited_preclose_guard("descend_settle"),
+    )
+    if contacts:
+        return preclose_failure("descend", contacts)
 
     gact = model.actuator("gripper").id
     gain0 = float(model.actuator_gainprm[gact][0])
@@ -1210,7 +2183,16 @@ def _attempt_candidate_live(
     try:
         overlay = stage_overlay("close", overlay_pose, jaw)
         emit("close")
-        settle(mujoco, model, data, CLOSE_STEPS, force_close=GFC, viewer=viewer, overlay=overlay)
+        settle(
+            mujoco,
+            model,
+            data,
+            CLOSE_STEPS,
+            force_close=GFC,
+            viewer=viewer,
+            overlay=overlay,
+            guard=lambda: execution_observer("close"),
+        )
         contact_count = target_finger_contact_count(model, data)
         close_contacts = contact_details(model, data)
         fixed_pos = data.site_xpos[fixed_site_id].copy()
@@ -1238,12 +2220,33 @@ def _attempt_candidate_live(
                 float(data.qpos[5]),
                 seed,
             )
-            move_to(mujoco, model, data, q_lift, stepscale=LIFT_STEP, force_close=GFC, latch=latch, viewer=viewer, overlay=overlay)
+            move_to(
+                mujoco,
+                model,
+                data,
+                q_lift,
+                stepscale=LIFT_STEP,
+                force_close=GFC,
+                latch=latch,
+                viewer=viewer,
+                overlay=overlay,
+                guard=lambda dz=dz: execution_observer(f"lift_{dz:.2f}"),
+            )
             seed = q_lift
         lifted_z = float(data.qpos[target_qadr + 2])
         min_z = lifted_z
         for _ in range(900):
-            settle(mujoco, model, data, 1, force_close=GFC, latch=latch, viewer=viewer, overlay=overlay)
+            settle(
+                mujoco,
+                model,
+                data,
+                1,
+                force_close=GFC,
+                latch=latch,
+                viewer=viewer,
+                overlay=overlay,
+                guard=lambda: execution_observer("lift_hold"),
+            )
             min_z = min(min_z, float(data.qpos[target_qadr + 2]))
         final_z = float(data.qpos[target_qadr + 2])
         final_contacts = contact_details(model, data)
@@ -1252,7 +2255,9 @@ def _attempt_candidate_live(
         model.actuator_biasprm[gact][1] = bias1
         data.qfrc_applied[:] = 0.0
 
-    lifted_enough = bool(min_z > start_z + cfg.SUCCESS_MIN_LIFT)
+    required_lift, observed_target_height = required_lift_distance(target_points)
+    lift_delta = float(min_z - start_z)
+    lifted_enough = bool(lift_delta > required_lift)
     has_grasp_contact = bool(contact_count >= cfg.SUCCESS_MIN_CLOSE_CONTACTS)
     sane_height = bool(np.isfinite(final_z) and np.isfinite(min_z) and final_z <= cfg.SUCCESS_MAX_FINAL_Z)
     success = lifted_enough and has_grasp_contact and sane_height
@@ -1264,7 +2269,15 @@ def _attempt_candidate_live(
         reason = "no_grasp_contact"
     else:
         reason = "dropped_or_not_lifted"
-    emit("result" if success else "failed", success=success, contacts=contact_count, final_z=final_z)
+    emit(
+        "result" if success else "failed",
+        success=success,
+        contacts=contact_count,
+        final_z=final_z,
+        min_z=min_z,
+        lift_delta=lift_delta,
+        required_lift=required_lift,
+    )
     overlay = stage_overlay("result" if success else "failed", overlay_pose, jaw)
     if viewer is not None:
         if hasattr(viewer, "capture"):
@@ -1287,6 +2300,7 @@ def _attempt_candidate_live(
         "target_finger_contacts": contact_count,
         "close_contacts": close_contacts,
         "final_contacts": final_contacts,
+        "tolerated_preclose_clutter_contacts": sorted(tolerated_preclose_clutter_contacts),
         "close_gripper_q": close_gripper_q,
         "close_pad_distance": close_pad_distance,
         "close_pad_jaw_distance": close_pad_jaw_distance,
@@ -1295,6 +2309,17 @@ def _attempt_candidate_live(
         "lifted_z": lifted_z,
         "min_z": min_z,
         "final_z": final_z,
+        "lift_delta": lift_delta,
+        "required_lift": required_lift,
+        "observed_target_height": observed_target_height,
+        "preflight_path_safe": True,
+        "preflight_closure_feasible": True,
+        "preflight_closure_q": float(preflight["closure"]["closure_q"]),
+        "preflight_closure_aperture": float(preflight["closure"]["closure_aperture"]),
+        "preflight_closure_width_error": float(preflight["closure"]["closure_width_error"]),
+        "preflight_predicted_target_shift": float(preflight["closure"]["predicted_target_shift"]),
+        "execution_clutter_events": list(execution_clutter_events),
+        "execution_clutter_peak_motion": execution_motion_summary(),
     }
 
 
@@ -1515,87 +2540,3 @@ def write_summary_png(path: Path, rows: list[dict[str, object]]) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=180)
     plt.close(fig)
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--thinkgrasp-root", type=Path, default=Path(os.environ.get("THINKGRASP_ROOT", bridge.DEFAULT_THINKGRASP_ROOT)))
-    parser.add_argument("--points-per-geom", type=int, default=3000)
-    parser.add_argument("--max-candidates", type=int, default=12)
-    parser.add_argument("--candidate-index", type=int)
-    parser.add_argument("--trials", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--shapes", nargs="+", choices=sorted(SHAPES), default=list(SHAPES))
-    parser.add_argument("--perception", choices=("rgbd", "privileged"), default=cfg.PERCEPTION_MODE)
-    parser.add_argument("--observation-mode", choices=("active", "single"), default=cfg.OBSERVATION_MODE)
-    parser.add_argument("--min-target-points", type=int, default=cfg.MIN_TARGET_POINTS)
-    parser.add_argument("--rank-candidates", action="store_true", default=cfg.RANK_CANDIDATES_BY_STABILITY)
-    parser.add_argument("--no-rank-candidates", action="store_false", dest="rank_candidates")
-    parser.add_argument("--save-perception-preview", type=Path)
-    parser.add_argument("--gui", action="store_true")
-    parser.add_argument("--show-collision", action="store_true")
-    parser.add_argument("--hold-seconds", type=float, default=3.0)
-    parser.add_argument("--latch-grasp", action="store_true")
-    parser.add_argument("--soft-grip-contact", action="store_true")
-    parser.add_argument("--gfc", type=float, default=GFC)
-    parser.add_argument("--grip-open", type=float, default=GRIP_OPEN)
-    parser.add_argument("--close-steps", type=int, default=CLOSE_STEPS)
-    parser.add_argument("--grasp-gap", type=float, default=GRASP_GAP)
-    parser.add_argument("--grasp-z-bias", type=float, default=GRASP_Z_BIAS)
-    parser.add_argument("--move-step", type=float, default=MOVE_STEP)
-    parser.add_argument("--lift-step", type=float, default=LIFT_STEP)
-    parser.add_argument("--record-dir", type=Path)
-    parser.add_argument("--record-every", type=int, default=40)
-    parser.add_argument("--record-width", type=int, default=480)
-    parser.add_argument("--record-height", type=int, default=360)
-    parser.add_argument("--output", type=Path, default=RESULTS_DIR / "shape_eval.json")
-    parser.add_argument("--summary-png", type=Path, default=RESULTS_DIR / "shape_eval.png")
-    args = parser.parse_args()
-    apply_runtime_params(args)
-    output_path = args.output.resolve()
-    summary_png = args.summary_png.resolve()
-    if args.record_dir is not None:
-        args.record_dir = args.record_dir.resolve()
-    if args.save_perception_preview is not None:
-        args.save_perception_preview = args.save_perception_preview.resolve()
-
-    mujoco = bridge.require_mujoco()
-    _, Graspnet = bridge.load_thinkgrasp(args.thinkgrasp_root)
-
-    scene_dir = SCRIPT_DIR / "model"
-    rows = []
-    for shape_index, shape in enumerate(args.shapes):
-        xml_path = make_shape_xml(shape, SHAPES[shape], scene_dir, soft_grip_contact=args.soft_grip_contact)
-        for trial in range(args.trials):
-            np.random.seed(args.seed + shape_index * 1000 + trial)
-            args.current_trial = trial
-            print(f"\n=== {shape} trial {trial + 1}/{args.trials} ===")
-            row = evaluate_shape(mujoco, Graspnet, shape, xml_path, args)
-            row["trial"] = trial
-            rows.append(row)
-            print(
-                f"{shape} trial {trial + 1}: success={row['success']} "
-                f"candidates={row['candidate_count']} attempted={row['attempted']}"
-            )
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "params": runtime_params(),
-        "perception_mode": args.perception,
-        "observation_mode": args.observation_mode,
-        "min_target_points": args.min_target_points,
-        "trials": rows,
-        "summary": aggregate_rows(rows),
-    }
-    output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    write_summary_png(summary_png, rows)
-    print("\nSummary:")
-    for row in payload["summary"]:
-        print(f"  {row['shape']}: {row['successes']}/{row['trials']} = {row['success_rate']:.2f}")
-    print(f"\nSaved: {output_path}")
-    print(f"Summary: {summary_png}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

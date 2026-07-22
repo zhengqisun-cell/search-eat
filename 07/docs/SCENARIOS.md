@@ -1,0 +1,358 @@
+# Easy Tasks
+
+This folder contains the Easy and Median benchmark scenarios from the
+experiment list. Scene XML is generated on demand from the canonical Python
+scene definitions.
+
+## Goal
+
+Build benchmark cases that use one shared method:
+
+- perfect simulator point clouds and object segmentation are allowed as
+  perception inputs;
+- GraspNet provides grasp candidates;
+- cleanup should be intelligent and minimal, preferring better viewpoints or
+  short local pushes before broader clearing;
+- environment generation may be scripted, but policy logic must not hardcode a
+  per-case solution.
+
+## Cases
+
+- `single_cube`: pick up a visible cube.
+- `adjacent_touching`: pick up a cube touching another cube along X without
+  blocking common Y-axis grasps; expected behavior is no push.
+- `y_adjacent_touching`: pick up a cube touching another cube along Y, which
+  blocks common Y-axis grasps; expected behavior is to prefer X-axis grasping
+  before pushing.
+- `partial_occlusion`: pick up a cube partially occluded by a larger cube;
+  expected behavior is to seek a better view before pushing.
+- `x_partial_occlusion` and `y_partial_occlusion`: orientation variants of the
+  one-blocker partial-occlusion task.
+- `full_occlusion`: pick up a cube fully occluded by a larger cube; expected
+  behavior is minimal disturbance cleanup before grasping.
+- `median_partial_multi_occlusion`: pick up a cube partially occluded by two
+  larger cubes.
+- `median_full_multi_occlusion`: pick up a cube fully occluded from the home
+  view by three larger cubes.
+
+The X/Y variants are deliberate orientation tests and use the same policy.
+Task names and scene-generation parameters are offline provenance only; the
+runtime policy receives RGB-D/segmentation point clouds and robot state.
+
+For a fully occluded scene, exhausting all observation-derived views without
+finding the target is a valid active-view training outcome. Collection records
+it as `active_view_only_target_search_exhausted` instead of inventing a target
+cloud or reading target pose truth. In the complete manipulation task the
+runner now treats this result as a request for search clearing: it estimates
+possible target shadows behind observed occluders, moves one occluder, and
+rescans. It does not stop merely because the target has zero visible points.
+
+## Generate Scenes
+
+Generate all deterministic MJCF scenes:
+
+```bash
+cd /home/zhengqi-sun/桌面/search-eat/07
+.venv-gpu/bin/python -m scenes.generate
+```
+
+Generate one scene:
+
+```bash
+.venv-gpu/bin/python -m scenes.generate --case partial_occlusion
+```
+
+Outputs:
+
+```text
+scenes/model/single_cube.xml
+scenes/model/adjacent_touching.xml
+scenes/model/y_adjacent_touching.xml
+scenes/model/partial_occlusion.xml
+scenes/model/x_partial_occlusion.xml
+scenes/model/y_partial_occlusion.xml
+scenes/model/full_occlusion.xml
+scenes/model/median_partial_multi_occlusion.xml
+scenes/model/median_full_multi_occlusion.xml
+```
+
+The XML files include the SO-101 robot from `core/model` and name non-target
+bodies as `clutter_XX`, so core perception and push logic can
+reuse the same segmentation conventions.
+
+## Run Robot
+
+Run the baseline visible-cube task without opening the viewer:
+
+```bash
+cd /home/zhengqi-sun/桌面/search-eat/07
+MUJOCO_GL=egl THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
+./run.sh --case single_cube --no-gui --hold-seconds 0
+```
+
+Run with the MuJoCo viewer:
+
+```bash
+cd /home/zhengqi-sun/桌面/search-eat/07
+MUJOCO_GL=glfw THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
+./run.sh --case single_cube
+```
+
+Do not combine `MUJOCO_GL=egl` with viewer mode. Use `egl` only with
+`--no-gui`; use `glfw` for the MuJoCo viewer.
+
+Inputs:
+
+- `--case`: any case listed above, including both Median multi-occluder cases.
+- `--xml`: optional direct MJCF path; overrides `--case`.
+- Grasp runtime flags such as `--perception`, `--observation-mode`,
+  `--search-candidates`, `--no-gui`, and `--hold-seconds` are forwarded to the
+  reused core grasp pipeline.
+- `--selection-mode geometric`: default policy for benchmark claims. It uses
+  GraspNet candidates plus scanned target/clutter point clouds and AABBs, but
+  does not clone MuJoCo to pre-execute candidates. If the chosen grasp fails
+  because a visible non-target blocks the grasp, the runner performs a short
+  observation-limited local clear, rescans, and retries until `--max-easy-pushes`
+  is exhausted.
+- `--selection-mode physical`: simulator oracle/debugging policy. It clone-probes
+  candidates in MuJoCo before choosing, so it should be reported separately from
+  the observation-limited benchmark method.
+- `--blocker-axis-weight`: soft ranking penalty for closing the gripper along
+  the target-to-blocker direction.
+- `--blocker-axis-hard-threshold`: quick-reject threshold for jaw axes that are
+  nearly parallel to a nearby blocker direction.
+- `--side-grasp-gap-candidates`: extra side-grasp clearance values used by
+  physical/oracle retries after the normal `--grasp-gap`.
+- `--side-grasp-z-bias-candidates`: extra side-grasp height biases used by
+  physical/oracle retries after the normal `--grasp-z-bias`; geometric benchmark
+  selection does not use these clone-probe fallbacks.
+- `--max-easy-pushes`: maximum local-clear pushes after all safe grasp
+  candidates fail. The default is `2`.
+- `--max-observed-target-shift`: maximum allowed target-cloud center shift after
+  a local clear before the runner asks for AABB overlap evidence. This check
+  uses the next RGB-D scan, not MuJoCo body truth.
+- `--min-observed-target-overlap`: minimum target AABB overlap ratio accepted
+  when clearing an occluder changes which target surfaces are visible.
+- `--disable-easy-clear`: run grasp-only evaluation without local pushes.
+
+### Clear-action policy
+
+The default cleanup policy is observation-driven and shared by all cases:
+
+```text
+safe active views
+-> estimate occluder size/support from RGB-D occupancy
+-> compact and comfortably graspable: pick and place
+-> larger with broad support: short guarded push
+-> retry the capability-compatible fallback when planning fails
+-> rescan before planning the target grasp
+```
+
+Inputs are segmented object point clouds, 4 mm voxel occupancy, XY OBBs,
+camera-derived target-search shadows, robot kinematics, and known platform
+bounds. MuJoCo object poses, masses, and case names are not policy inputs.
+
+`core/config.py::SIZE_AWARE_CLEAR_ACTIONS` is the rollback switch. Set
+it to `False` to restore the previous fixed push-then-relocation order.
+`TARGET_SEARCH_CLEAR_ENABLED` separately disables cleanup when all active views
+still see zero target points.
+
+When a small target fragment is visible but the occluded surface remains above
+the uncertainty limit, `OCCLUDED_SPACE_REVEAL_ENABLED` keeps the run in search
+mode until safe active views are exhausted. The controller then attempts one
+short `search_reveal_push` away from the estimated shadow and immediately
+rescans; it does not treat sparse points as permission to start ordinary grasp
+workspace clearing.
+
+当只看到少量目标点、遮挡未知面仍超过门限时，
+`OCCLUDED_SPACE_REVEAL_ENABLED` 会让系统继续处于空间搜索模式。只有在
+所有安全主动视角耗尽后，才尝试一次远离遮挡阴影的短距离
+`search_reveal_push`，随后立即重扫；稀疏目标点不再直接触发普通抓取工作区清理。
+
+Reveal-push reachability is searched inside a camera-facing direction cone.
+The planner samples observed-face centre/offset contacts, support-anchored
+heights, wrist tilts, stand-off heights, and deterministic robot-only IK seeds.
+Candidates entering the possible target shadow, leaving the platform, touching
+other observed clutter, exceeding the 8 mm IK limit, or failing the full robot
+geometry guard remain rejected. `BLOCKER_REVEAL_*` constants bound this search.
+
+揭露推动的可达性在朝相机的方向锥内搜索。规划器会尝试观测近侧面的
+中心/偏置接触点、基于支撑面的多个高度、腕部倾角、悬停高度和仅依赖机器人
+状态的确定性 IK 初值。任何进入可能目标阴影、超出平台、碰到其它观测障碍、
+超过 8 mm IK 误差或未通过完整机器人几何守卫的候选仍会被拒绝。
+阴影退让判定使用每个阴影的相机径向轴，不用世界坐标 AABB 代替旋转阴影。
+
+In a mutually blocked target-search scene, the controller now honours the
+observation-only action assessment: a graspable compact or tipping-prone
+neighbour is relocated first, while a broad stable blocker is still pushed.
+`TARGET_SEARCH_RESPECT_SIZE_AWARE_ACTION=False` restores the former forced-push
+order. Every successful relocation is followed by RGB-D placement verification
+and a complete replan.
+
+在多障碍互锁的目标搜索场景中，控制器现在遵守仅基于观测的动作评估：
+可稳定夹取的紧凑或易倾倒邻近障碍先搬移，宽底稳定障碍仍优先推动。搬移后
+必须通过 RGB-D 验证放置位置并完整重规划。
+
+Before an active scan move, the runner checks the interpolated robot path
+against voxel occupancies built from the scans already available. A predicted
+intersection rejects the view before motion. Runtime target/clutter contact
+still rejects the view and retreats to the scan-start pose as a second safety
+layer. Contact is therefore not an implicit push.
+Explicit push stages guard possible target shadows and other clutter. Relocation
+stops descent on the first selected-blocker touch, then closes; target and other
+blockers remain hard guarded.
+
+GraspNet candidate centers are preserved by the RGB-D execution path. Only the
+coordinate along the jaw closing axis is projected to the observed target
+mid-plane; the candidate's side-face tangent and height remain part of the
+executed grasp. Among safe and reachable candidates, ranking is stability-first:
+bilateral pad support, side-face center offset, blocker-axis clearance, target
+center distance, IK error, then the aggregate candidate score.
+
+Outputs:
+
+- Console logs for active RGB-D observation, fused target point count, visible
+  clutter occupancies, clear-action assessments, pushes/relocations, selected
+  candidate, and final grasp result.
+- No benchmark result files are written by default.
+
+## Active-View Policy Boundary
+
+Easy/Median tasks use the hand-tuned observation-limited planner in
+`core/active_view_planning.py`. The runner ranks dynamic camera views
+by visible-cloud uncertainty, line of sight, expected surface coverage, path
+safety, and minimum gain. It does not load a learned gain predictor.
+
+Historical episode collection, BC, gain-predictor, and AB-evaluation material
+is outside the active tree under the root cleanup recycle bundle. Maintained RL
+experiments live in the sibling `08rl/` project.
+
+Benchmark scoring remains strict: a grasp is rejected if it carries or
+significantly disturbs a non-target `clutter_*` object.
+
+## Reuse Policy
+
+Prefer extending modules behind `workflow.py` rather than adding another
+program entry point:
+
+- scene XML and SO-101 model generation;
+- RGB-D/segmentation and point-cloud utilities;
+- GraspNet loading and candidate ranking;
+- minimal-disturbance push planning and execution.
+
+Do not copy large blocks of control or perception code into this folder unless a
+benchmark-specific adapter is genuinely needed.
+
+### Stable blocker pickup / 稳定障碍夹取
+
+Blocker relocation uses the same force-controlled closing interval as target
+grasping: the gripper position servo is temporarily released while `GFC`
+closes the moving pad. The measured seated aperture is then latched as the
+position-hold setpoint. Force control remains active during lift, transit, and
+placement motion, and the position servo is restored after each guarded motion
+segment. Carried-object motion uses a smaller joint interpolation step and a
+short force-controlled settling interval to prevent inertial slip. Relocation still
+requires simultaneous contact on `fixed_pad_col` and `moving_pad_col`; root
+contact or unilateral pad contact is a failed pickup, not a successful move.
+
+障碍搬移与目标抓取使用相同的力控闭合区间：`GFC` 驱动活动夹垫时临时释放
+夹爪位置伺服；形成双侧接触后，将实际闭合角锁存为抬升和搬运时的位置
+保持目标。抬升、水平搬运和下放运动期间继续由夹紧力主导，每段受保护
+运动结束后恢复位置伺服；持物运动采用更细的关节插值，并在每段末端短暂
+力控稳定，避免惯性滑移。搬移仍严格要求 `fixed_pad_col` 与
+`moving_pad_col` 同时接触；指根接触或单侧夹垫接触均判定为夹取失败。
+
+`placement_center` always denotes the expected observed object center. The
+gripper transport uses a separate XY-only translation, so post-placement RGB-D
+verification does not compare an object center with a side-grasp height.
+
+`placement_center` 始终表示预计可观测的物体中心；夹爪搬运使用独立的纯 XY
+平移，因此放置后 RGB-D 验证不会再把物体中心与侧面抓取高度错误比较。
+放置验收保持 30 mm 的 XY 误差上限；由顶视点云切换为侧视点云造成的 Z
+中心变化单独记录为诊断值，不作为平面放置失败。
+
+After opening at the placement point, the gripper settles, retreats vertically,
+and verifies that the blocker has detached before returning HOME. The released
+blocker is included in the HOME-path contact guard, preventing pad drag.
+
+夹爪在放置点张开后先稳定、垂直退离并确认障碍已经脱离，再返回 HOME；
+已放置障碍会加入 HOME 回程接触守卫，防止夹垫拖拽物体。
+
+Placement descends through a 10 mm observation-planned seating allowance and
+stops as soon as blocker-platform support is detected. This simulates the
+motor-current/support-force feedback available to a real arm; opening is slow
+and is forbidden before support exists.
+
+放置阶段在名义高度下方保留 10 mm 落座搜索余量，并在检测到障碍-平台支撑
+后立即停止；这对应真实机械臂可用的电机电流/支撑反力反馈。未确认支撑前
+禁止张开夹爪，确认后以较慢速度释放。
+
+Blocker closure is feedback-terminated: `GFC` stops as soon as both pad
+contacts remain stable for the configured short window. It does not continue
+for the generic fixed `CLOSE_STEPS`, which can eject a tall blocker after the
+first valid pinch.
+
+障碍闭合采用反馈终止：两个夹垫接触在短窗口内连续稳定后立即停止 `GFC`，
+不再执行完整的固定 `CLOSE_STEPS`，避免首次有效夹持后继续挤压并弹出高物体。
+
+By default, relocation is limited to compact blockers. Large or tall blockers
+may fit the jaw width but still rotate or topple under two-finger transport;
+they use guarded pushing only and fail closed when no safe push exists. Set
+`BLOCKER_RELOCATION_COMPACT_ONLY = False` to restore the legacy preference.
+
+默认仅允许搬移紧凑障碍。大型或高障碍即使宽度可夹，双指搬运时仍可能旋转
+或倾倒，因此只使用受保护推动；无安全推动方案时明确失败。将
+`BLOCKER_RELOCATION_COMPACT_ONLY = False` 可恢复旧策略。
+
+Adjacent large blockers may be pushed as one translating group when a gripper
+cannot safely enter between them. Selection uses only segmented RGB-D occupancy:
+the compensated XY gap must be no more than
+`ADJACENT_GROUP_PUSH_MAX_GAP`, both objects must be large, and the shorter
+object must be at least `ADJACENT_GROUP_PUSH_MIN_HEIGHT_RATIO` (default `0.50`)
+of the taller one. The taller observed blocker is always the sole intended pad
+contact, and accepted directions must point from it toward the passive member.
+The planner checks the translated endpoint of both occupancies against the
+platform and target workspace. Runtime contact with the passive member remains
+forbidden, while the existing motor-effort feedback and terminal force taper
+provide the smooth push. It searches a deterministic
+`0/+-15/+-30/+-45/+-55 degree` cone around the force line so the arm can use a
+target-outer approach when a straight push would sweep the gripper body across
+the target. The fixed pad contacts near the taller member's vertical side
+centre to reduce tipping moment. A group-only controlled brush may
+permit `fixed_root_col` to touch the selected taller blocker by at most one
+4 mm occupancy voxel; it is never an intended pushing face, and
+target/passive-blocker contact remains
+forbidden. The pad may advance only 4 mm before the actuator-effort observer
+must confirm sliding; excess penetration, force, or unconfirmed motion aborts
+the motion immediately. Coupled pushes use lower controller advance rates and
+a dedicated 12 N force-proxy stop. An otherwise clean group probe with an
+ambiguous effort
+signature is never marked successful: the arm retreats and RGB-D occupancy must
+confirm the displacement before another segment is planned. The same mandatory
+rescan applies when a clean group probe reaches its dedicated force limit.
+Long transport is executed as bounded 50 mm closed-loop segments,
+with a fresh RGB-D scan after every segment. Set
+`ADJACENT_GROUP_PUSH_ENABLED = False` to restore independent blocker planning.
+
+当夹爪无法安全进入两个相邻大型障碍之间时，系统可将它们视为共同平移的一组。
+该判断只使用分割 RGB-D 占用：补偿观测分辨率后的 XY 间隙不得超过
+`ADJACENT_GROUP_PUSH_MAX_GAP`，两个物体都必须是大型障碍，且较矮者高度必须
+至少达到较高者的 `ADJACENT_GROUP_PUSH_MIN_HEIGHT_RATIO`（默认 `0.50`）。
+系统始终只让夹垫接触观测高度更高的障碍，并要求推动方向从高障碍指向被动成员。
+规划会同时检查两个占用的终点是否留在平台内并退出目标工作区；执行时仍禁止
+夹爪直接接触被动成员，并复用现有电机负载反馈和终点降力控制实现平滑推动。
+规划器会围绕传力线搜索确定性的 `0/±15/±30/±45/±55 度`
+方向锥，使直推会让夹爪本体扫过目标时，机械臂可改从目标外侧接近。
+固定夹垫在较高障碍的侧面中心附近施力，以降低倾倒力矩；
+仅在整组推动时，可允许 `fixed_root_col` 与选中高障碍发生最多
+1 个 4 mm 占用体素的受控轻擦，但它绝不是预期推面；目标和
+被动障碍接触仍被禁止。夹垫最多只能先进 4 mm，之后必须由关节
+电机努力量观测器确认
+物体已滑动；超深、超力或移动未确认都会立即中止。耦合推动另外使用
+较低控制推进率和 12 N 力代理上限。若整组探测没有非法接触、但电流特征
+仍模糊，系统绝不宣布成功，
+而是回撤并要求 RGB-D 占用确认位移。无非法接触的整组探测若触发独立力上限，
+也强制重扫。长距离搬运被分为最多
+50 mm 的闭环段，每段后
+重新 RGB-D 扫描。将
+`ADJACENT_GROUP_PUSH_ENABLED = False` 可恢复逐个障碍规划。
