@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RGB-D 障碍占用与主动视角详细流程图</title>
+  <title>RGB-D 主动视角、清障与抓取完整任务流程图</title>
   <style>
     :root {
       --bg: #f5f7f9;
@@ -86,6 +86,179 @@
       color: var(--navy);
       font-size: 12px;
       font-weight: 650;
+    }
+    .status-link {
+      text-decoration: none;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .status-link:hover,
+    .status-link:focus-visible {
+      border-color: var(--navy);
+      background: #e3f0f7;
+      outline: none;
+    }
+    .status-button {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .catalog-page {
+      display: none;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      padding: 22px;
+      background: #f4f6f8;
+    }
+    .app.catalog-open .shell { display: none; }
+    .app.catalog-open .catalog-page { display: block; }
+    .catalog-inner {
+      width: min(1500px, 100%);
+      margin: 0 auto;
+    }
+    .catalog-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 16px;
+    }
+    .catalog-heading h2 {
+      margin: 0 0 5px;
+      font-size: 22px;
+    }
+    .catalog-heading p {
+      max-width: 920px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .catalog-close {
+      flex: 0 0 auto;
+      min-height: 34px;
+      padding: 0 12px;
+      border: 1px solid #b9c5ce;
+      border-radius: 5px;
+      background: var(--panel);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .catalog-close:hover { border-color: var(--navy); background: #eef5f9; }
+    .catalog-summary {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(120px, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .catalog-stat {
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+    }
+    .catalog-stat strong {
+      display: block;
+      color: var(--navy);
+      font-size: 18px;
+    }
+    .catalog-stat span {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .catalog-controls {
+      display: grid;
+      grid-template-columns: minmax(260px, 2fr) repeat(3, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .catalog-control {
+      display: grid;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .catalog-control input,
+    .catalog-control select {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid #c3ccd3;
+      border-radius: 5px;
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-weight: 400;
+    }
+    .catalog-result-bar {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 8px 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .catalog-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+    }
+    .catalog-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 12px;
+    }
+    .catalog-table th,
+    .catalog-table td {
+      padding: 9px 10px;
+      border-bottom: 1px solid #e4e8eb;
+      text-align: left;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+    .catalog-table th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: #eaf0f4;
+      color: #334654;
+      font-size: 10px;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .catalog-table tr:last-child td { border-bottom: 0; }
+    .catalog-table tbody tr:hover { background: #f5f9fb; }
+    .catalog-col-kind { width: 78px; }
+    .catalog-col-name { width: 22%; }
+    .catalog-col-meaning { width: 31%; }
+    .catalog-col-detail { width: 27%; }
+    .catalog-col-source { width: 18%; }
+    .catalog-kind {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: #e8f1f6;
+      color: #24547a;
+      font-size: 10px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .catalog-kind.parameter { background: #fff1d6; color: #79510a; }
+    .catalog-kind.class { background: #eaf5ee; color: #2f6542; }
+    .catalog-detail {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.45;
+    }
+    .catalog-empty {
+      padding: 28px !important;
+      color: var(--muted);
+      text-align: center !important;
     }
 
     .shell {
@@ -387,6 +560,11 @@
       .search-wrap { order: 2; width: calc(100% - 82px); }
       .search-status { order: 2; margin-left: 0; }
       .inspector { max-height: 44vh; }
+      .catalog-page { padding: 14px 10px; }
+      .catalog-heading { align-items: center; }
+      .catalog-summary { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
+      .catalog-controls { grid-template-columns: 1fr; }
+      .catalog-table { min-width: 920px; }
     }
 
     @media print {
@@ -396,6 +574,11 @@
       .shell, .workspace { display: block; }
       .canvas-wrap { overflow: visible; background: white; }
       #diagram { transform: none !important; width: 100%; height: auto; }
+      .app.catalog-open .catalog-page { display: block; overflow: visible; padding: 0; }
+      .app.catalog-open .shell { display: none; }
+      .catalog-controls, .catalog-close { display: none; }
+      .catalog-table-wrap { overflow: visible; }
+      .catalog-table th { position: static; }
     }
   </style>
 </head>
@@ -403,15 +586,85 @@
   <div class="app">
     <header class="topbar">
       <div class="title-block">
-        <h1 class="title" id="page-title">RGB-D 障碍占用与主动视角详细流程图</h1>
-        <div class="subtitle" id="page-subtitle">RGB-D Occupancy &amp; Active-View Decision Flow · 点击节点查看函数、输入、条件与输出</div>
+        <h1 class="title" id="page-title">RGB-D 主动视角、清障与抓取完整任务流程图</h1>
+        <div class="subtitle" id="page-subtitle">Scan → Active View → Clear → Rescan → Grasp → Audit · 点击节点查看真实函数、输入、条件与输出</div>
       </div>
       <div class="topbar-meta">
-        <span class="status-chip" id="stage-chip">7 个阶段</span>
+        <a class="status-chip status-link" href="BEGINNER_TASK_WALKTHROUGH_ZH.html">新手导览</a>
+        <button class="status-chip status-link status-button" id="catalog-toggle" type="button" aria-pressed="false">函数与参数</button>
+        <span class="status-chip" id="stage-chip">11 个阶段</span>
         <span class="status-chip" id="decision-total">0 个判断</span>
         <span class="status-chip" id="observation-chip">仅使用机器人可观测信息</span>
       </div>
     </header>
+
+    <section class="catalog-page" id="catalog-page" aria-labelledby="catalog-title" hidden>
+      <div class="catalog-inner">
+        <header class="catalog-heading">
+          <div>
+            <h2 id="catalog-title">项目函数与参数总览</h2>
+            <p>覆盖 07 的全部 Python 源码，包括运行时、场景、工具和测试。变量行说明数据来源、物理意义和可确认的单位；函数行说明输入、动作和直接输出。</p>
+          </div>
+          <button class="catalog-close" id="catalog-close" type="button">返回流程图</button>
+        </header>
+
+        <div class="catalog-summary" aria-label="项目符号统计">
+          <div class="catalog-stat"><strong id="catalog-total">0</strong><span>全部条目</span></div>
+          <div class="catalog-stat"><strong id="catalog-functions">0</strong><span>函数与方法</span></div>
+          <div class="catalog-stat"><strong id="catalog-parameters">0</strong><span>参数与常量</span></div>
+          <div class="catalog-stat"><strong id="catalog-classes">0</strong><span>数据类型</span></div>
+          <div class="catalog-stat"><strong id="catalog-files">0</strong><span>Python 文件</span></div>
+        </div>
+
+        <div class="catalog-controls">
+          <label class="catalog-control" for="catalog-search">搜索名称、意义、签名或来源
+            <input id="catalog-search" type="search" placeholder="例如 active_view、工作区、--case…">
+          </label>
+          <label class="catalog-control" for="catalog-kind">类别
+            <select id="catalog-kind">
+              <option value="">全部类别</option>
+              <option value="parameter">参数与常量</option>
+              <option value="function">函数与方法</option>
+              <option value="class">数据类型</option>
+            </select>
+          </label>
+          <label class="catalog-control" for="catalog-scope">范围
+            <select id="catalog-scope">
+              <option value="">全部范围</option>
+              <option value="运行时">运行时</option>
+              <option value="场景">场景</option>
+              <option value="工具">工具</option>
+              <option value="测试">测试</option>
+            </select>
+          </label>
+          <label class="catalog-control" for="catalog-module">源码模块
+            <select id="catalog-module">
+              <option value="">全部模块</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="catalog-result-bar">
+          <span id="catalog-result-count">准备索引…</span>
+          <span>变量说明来源、流程作用和可确认的单位；函数说明输入依据、执行动作和直接结果。</span>
+        </div>
+
+        <div class="catalog-table-wrap">
+          <table class="catalog-table">
+            <thead>
+              <tr>
+                <th class="catalog-col-kind">类别</th>
+                <th class="catalog-col-name">名称</th>
+                <th class="catalog-col-meaning">来源与物理意义 / 函数作用</th>
+                <th class="catalog-col-detail">默认值 / 函数签名</th>
+                <th class="catalog-col-source">来源</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
 
     <div class="shell">
       <nav class="sidebar" aria-label="流程图章节">
@@ -443,6 +696,7 @@
             <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
           </button>
           <button class="tool-button language-button" id="language-toggle" type="button" title="Switch node details to English" aria-label="Switch node details to English">EN</button>
+          <button class="tool-button language-button" id="catalog-toolbar-toggle" type="button" title="查看全部函数与参数" aria-label="查看全部函数与参数">总览</button>
           <span class="zoom-label" id="zoom-label">100%</span>
           <div class="search-wrap">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
@@ -452,7 +706,7 @@
         </div>
 
         <div class="canvas-wrap" id="canvas-wrap">
-          <svg id="diagram" role="img" aria-label="RGB-D 障碍占用与主动视角详细流程图"></svg>
+          <svg id="diagram" role="img" aria-label="RGB-D 主动视角、清障与抓取完整任务流程图"></svg>
         </div>
       </main>
 
@@ -460,12 +714,13 @@
         <div class="empty-inspector">
           <strong>节点详细信息</strong>
           <span>点击中间流程图的任意节点。判断节点会说明实际条件，并列出“是”与“否”分支的去向。</span>
-          <span>文档对应 <code>workflow.py</code>、<code>core/clutter_perception.py</code>、<code>core/observed_occupancy.py</code> 和 <code>core/active_view_planning.py</code>。</span>
+          <span>文档对应 <code>workflow.py</code> 及 <code>core/</code> 中的感知、主动视角、清障、抓取与安全模块。</span>
         </div>
       </aside>
     </div>
   </div>
 
+  <script src="PROJECT_SYMBOL_CATALOG.js"></script>
   <script>
     "use strict";
 
@@ -480,21 +735,21 @@
         english: "RGB-D To World Point Cloud",
         source: "workflow.py + core/clutter_perception.py",
         nodes: [
-          n("s1_start", 2, 0, "start", "开始单视角感知", "perceive_current_view()", "输入 MuJoCo model/data 和 wrist_cam，准备采集一组对齐的 RGB-D/segmentation。", "model, data, camera_name, width, height", "单视角观测字典"),
+          n("s1_start", 2, 0, "start", "进入场景感知入口", "perceive_easy_scene()", "先根据命令行感知模式决定是否进入完整 RGB-D/障碍占用管线。", "model, data, args", "RGB-D 或兼容观测"),
           n("s1_rgbd", 2, 1, "decision", "perception == rgbd?", "perceive_easy_scene()", "命令行感知模式是否为 RGB-D。这是完整点云管线的入口分支。", "args.perception", "是：进入 RGB-D；否：使用 shape_runner 兼容路径", "args.perception == 'rgbd'"),
           n("s1_fallback", 0, 2, "end", "返回非 RGB-D 观测", "shape_runner.perceive_target()", "保留兼容路径，不建立障碍 occupancy，不执行本图后续流程。", "model, data, args", "target_points, views; clutter=[]"),
           n("s1_render", 2, 2, "process", "渲染三张对齐图像", "render_wrist_rgbd_segmentation()", "在同一个相机和相同尺寸下依次得到 RGB、深度和 geom-id segmentation。", "wrist_cam, width, height", "rgb[H,W,3], depth[H,W], seg[H,W]"),
-          n("s1_depth", 2, 3, "decision", "深度有效且有限?", "perceive_current_view()", "每个像素必须有正的、有限的深度，否则不能反投影为三维点。", "depth[v,u]", "是：反投影；否：丢弃像素", "isfinite(depth) && depth > 0"),
+          n("s1_depth", 2, 3, "decision", "深度在 0.04–1.0 m?", "perceive_current_view()", "代码用深度上下界过滤；NaN/Inf 也会因比较失败而被排除。", "depth[v,u]", "是：反投影；否：丢弃像素", "0.04 < depth < 1.0"),
           n("s1_drop_depth", 0, 4, "warning", "丢弃无效深度像素", "valid_depth mask", "无效像素不进入目标或障碍点云。", "invalid pixel", "无输出点"),
           n("s1_backproject", 2, 4, "process", "针孔模型反投影", "depth_to_world_points()", "用相机内参把 (u,v,depth) 转为相机坐标点，再用 cam_xmat/cam_xpos 转到世界坐标。", "depth, cam_fovy, cam_xmat, cam_xpos", "world_points[H,W,3]"),
-          n("s1_workspace", 2, 5, "decision", "点在工作空间内?", "perceive_current_view()", "删除平台外、地面下或距离过远的点，避免背景干扰占用。", "world point xyz", "是：保留；否：丢弃", "workspace bounds and z limits"),
-          n("s1_drop_space", 0, 6, "warning", "丢弃工作区外点", "workspace mask", "该点不参与后续融合、占用或视角评分。", "out-of-bounds point", "无输出点"),
-          n("s1_target", 2, 6, "decision", "seg 标签属于目标?", "target_geom_ids()", "使用 segmentation 的 geom id 区分目标和其他物体。", "seg[v,u], target geom ids", "是：目标点；否：检查障碍标签", "geom_id in target_ids"),
+          n("s1_workspace", 2, 5, "decision", "世界 Z 高于平台下限?", "perceive_current_view()", "当前有效掩码只检查世界坐标 Z 下限；它不对 X/Y 做工作区裁剪。", "world point z", "是：进入目标/障碍分类；否：丢弃", "world_z > PLAT_TOP - 0.01"),
+          n("s1_drop_space", 0, 6, "warning", "丢弃平台下方点", "valid mask", "低于平台容差的点不进入后续融合、占用或视角评分。", "point below min_z", "无输出点"),
+          n("s1_target", 2, 6, "decision", "RGB 满足洋红色阈值?", "magenta_target_mask()", "目标不使用 segmentation geom id，而是使用 R>150、G<110、B>150 的颜色阈值。", "rgb[v,u]", "是：目标点；否：检查障碍 segmentation", "R > 150 && G < 110 && B > 150"),
           n("s1_add_target", 4, 7, "process", "加入 target_points", "ObjectCloud(target)", "将该世界坐标点归入目标可见点云。", "world point", "target_points += point"),
           n("s1_clutter", 2, 7, "decision", "seg 标签属于 clutter_*?", "clutter_geom_ids()", "不是目标的点，还要确认是否属于可观测障碍物。", "seg[v,u], clutter geom map", "是：按物体分组；否：忽略", "geom_id in clutter_ids"),
           n("s1_add_clutter", 4, 8, "process", "加入对应 object_cloud", "ObjectCloud(clutter)", "根据障碍名称将点分开保存，不把所有障碍混成一个物体。", "world point + object name", "object_clouds[name] += point"),
           n("s1_ignore", 1, 8, "warning", "忽略平台/机器人/背景", "segmentation filter", "与目标抓取和障碍规划无关的 geom 不进入物体点云。", "unclassified geom point", "无物体点"),
-          n("s1_more", 2, 9, "decision", "还有未处理像素?", "pixel mask iteration", "对画面中所有有效 segmentation/depth 像素重复上述分类。", "pixel index", "是：回到深度检查；否：组装视角输出", "pixel_index < H*W"),
+          n("s1_more", 2, 9, "process", "完成向量化掩码分类", "perceive_current_view()", "NumPy 布尔掩码一次性分类整张图，不存在 Python 逐像素循环。", "target_mask + per-clutter masks", "分类后的目标点与各障碍点"),
           n("s1_output", 2, 10, "io", "输出单视角点云", "perceive_current_view()", "保存目标点、每个障碍的点、相机信息和工作区覆盖证据。", "classified world points", "target_points, clutter, object_clouds, workspace_cells")
         ],
         edges: [
@@ -503,7 +758,7 @@
           e("s1_drop_depth", "s1_more"), e("s1_backproject", "s1_workspace"), e("s1_workspace", "s1_target", "是 / Yes", "yes"), e("s1_workspace", "s1_drop_space", "否 / No", "no"),
           e("s1_drop_space", "s1_more"), e("s1_target", "s1_add_target", "是 / Yes", "yes"), e("s1_target", "s1_clutter", "否 / No", "no"),
           e("s1_add_target", "s1_more"), e("s1_clutter", "s1_add_clutter", "是 / Yes", "yes"), e("s1_clutter", "s1_ignore", "否 / No", "no"),
-          e("s1_add_clutter", "s1_more"), e("s1_ignore", "s1_more"), e("s1_more", "s1_depth", "是 / Yes", "yes"), e("s1_more", "s1_output", "否 / No", "no")
+          e("s1_add_clutter", "s1_more"), e("s1_ignore", "s1_more"), e("s1_more", "s1_output")
         ]
       },
       {
@@ -549,8 +804,8 @@
         source: "core/observed_occupancy.py",
         nodes: [
           n("s3_start", 2, 0, "start", "输入每个物体的融合点云", "build_observed_occupancy()", "按物体名称分别构建 occupancy，不将相邻障碍合并成一个大 AABB。", "object_clouds, voxel_size=0.004", "dict[name, ObservedOccupancy]"),
-          n("s3_points", 2, 1, "decision", "有至少 3 个有限点?", "_finite_points()", "点太少时无法稳定估计边界和主方向。", "object points", "是：计算边界；否：无效 occupancy", "len(finite_points) >= 3"),
-          n("s3_invalid", 0, 2, "warning", "返回无效占用", "build_occupancy()", "保留物体名称和失败语义，不伪造可规划体积。", "insufficient points", "valid=False / omitted occupancy"),
+          n("s3_points", 2, 1, "decision", "有限点云是否非空?", "_finite_points()", "只有零点物体会被跳过或使 build_occupancy 抛错；1–2 个点仍进入保守回退。", "object points", "是：计算边界；否：跳过该物体", "len(finite_points) > 0"),
+          n("s3_invalid", 0, 2, "warning", "跳过空物体点云", "build_observed_occupancy()", "上层不会为零点物体调用 build_occupancy；直接调用则抛出 ValueError。", "empty finite point cloud", "该名称无 occupancy"),
           n("s3_raw", 2, 2, "process", "计算 raw min/max", "build_occupancy()", "原始极值保留作为诊断与保守高度证据，不直接作为所有决策边界。", "finite points", "raw_mins, raw_maxs"),
           n("s3_quantile", 2, 3, "process", "计算 5%/95% 稳健边界", "np.quantile()", "用分位数抑制少量深度飞点对占用尺寸的过度膨胀。", "finite points", "robust_mins, robust_maxs"),
           n("s3_voxel", 2, 4, "process", "4 mm 体素降采样", "voxel_downsample()", "把同一小方格内的多个点合并，使不同相机距离下的点密度更可比。", "points, voxel_size", "voxel_points, voxel_indices"),
@@ -558,9 +813,9 @@
           n("s3_pca", 4, 6, "process", "计算 XY PCA-OBB", "_xy_obb()", "先求中心和协方差主轴，再把点投影到主轴坐标系中求半尺寸。", "XY points", "obb_center, obb_axes, obb_half_extent"),
           n("s3_axis", 0, 6, "process", "使用轴对齐保守回退", "_xy_obb() fallback", "方向证据不足时不伪造旋转角，使用稳健 XY 边界。", "robust XY bounds", "axis-aligned OBB proxy"),
           n("s3_views", 2, 7, "decision", "是否有多个来源视角?", "build_occupancy()", "多视角时可检查各视角物体中心是否相互一致。", "source_views", "是：检查中心离散；否：单视角低信心", "view_count > 1"),
-          n("s3_spread", 2, 8, "decision", "多视角中心离散 > 15 mm?", "build_occupancy()", "如果同一分割物体在不同视角中的中心相差太大，不继续盲目合并极值。", "per-view centers", "是：occupancy_uncertain；否：增加信心", "center_spread > 0.015"),
-          n("s3_uncertain", 0, 9, "warning", "标记 occupancy_uncertain", "ObservedOccupancy", "后续主动视角会要求一次针对该物体边界的补扫，不允许不可靠占用直接推动。", "large center spread", "uncertain=True, lower confidence"),
-          n("s3_conf", 4, 9, "process", "计算占用信心度", "build_occupancy()", "结合点数、视角数、尺寸和中心一致性生成规划信心。", "point/view consistency metrics", "confidence in [0,1]"),
+          n("s3_spread", 2, 8, "decision", "点数不足或中心离散超自适应上限?", "build_occupancy()", "上限为 max(15 mm, 0.85×XY OBB 半径)；原始点少于 40 也会标记不确定。", "raw_count, center_spread, object_radius", "是：occupancy_uncertain；否：可靠占用", "raw_count < 40 || spread > max(0.015, 0.85*radius)"),
+          n("s3_uncertain", 0, 9, "warning", "标记 occupancy_uncertain", "ObservedOccupancy", "不确定占用会请求补扫，并且不能直接用于普通物理清障。", "too few points or excessive spread", "uncertain=True"),
+          n("s3_conf", 4, 9, "process", "计算占用信心度", "build_occupancy()", "信心度为 0.7×点数置信度 + 0.3×中心一致性；视角数和尺寸只间接影响离散上限。", "raw_count + center consistency", "confidence in [0,1]"),
           n("s3_output", 2, 10, "io", "输出 ObservedOccupancy", "ObservedOccupancy", "提供体素、OBB、稳健/原始边界、高度、来源视角、信心度和不确定标记。", "processed object cloud", "occupancy used by view, grasp and clearing planners")
         ],
         edges: [
@@ -583,14 +838,14 @@
           n("s4_enough", 2, 2, "decision", "可见目标点 >= 3?", "complete_target_cloud_symmetric()", "至少需要 3 个点才能建立最基本的目标边界。", "target_points", "是：建立对称补全；否：原样返回", "len(target_points) >= 3"),
           n("s4_too_few", 4, 3, "warning", "不补全，标记证据不足", "complete_target_cloud_symmetric()", "目标完全不可见或只有极少点时，系统转入 target-search 而不猜造目标体积。", "0..2 points", "completion reason=insufficient_points"),
           n("s4_complete", 2, 3, "process", "根据可见边界生成对称补全", "complete_target_cloud_symmetric()", "围绕观测中心对称地补足可能缺失的面，并保留补全来源标记。", "visible target points", "planning_target_points + completion metadata"),
-          n("s4_faces", 2, 4, "process", "将补全盒的各个面分格", "target_surface_uncertainty()", "比较每个预期表面格子附近是否有真实可见目标点支持。", "planning bounds + visible points", "per-face coverage"),
-          n("s4_supported", 2, 5, "decision", "预期表面格子有可见点支持?", "_face_coverage()", "有足够近邻真实点的格子计为已知，否则计为未知表面。", "surface sample + visible cloud", "是：known cell；否：unknown cell", "nearby support exists"),
-          n("s4_known", 4, 6, "process", "计入已观测表面", "target_surface_uncertainty()", "该表面格不需要主动补扫。", "supported surface cell", "known_count += 1"),
-          n("s4_unknown", 0, 6, "process", "计入未观测表面", "target_surface_uncertainty()", "记录缺失面的方向、法向和权重，用于生成 NBV。", "unsupported surface cell", "unknown_count += 1; unknown face"),
-          n("s4_more", 2, 7, "decision", "还有未检查表面格?", "_face_coverage()", "遍历目标预期表面，不只看点云总数。", "surface cell index", "是：继续；否：计算比例", "remaining cells > 0"),
-          n("s4_ratio", 2, 8, "process", "计算 unknown_surface_ratio", "target_surface_uncertainty()", "未知表面格数除以全部预期表面格数，用于决定是否继续扫描。", "known/unknown counts", "unknown_surface_ratio in [0,1]"),
-          n("s4_blocker", 2, 9, "decision", "存在与抓取通道相交的障碍?", "blockers_for_grasp()", "用规划目标点和每个障碍占用检查谁可能挡住抓取通道。", "planning_target_points, clutter occupancies", "是：记录 occluded_by；否：无直接遮挡物", "grasp_blockers not empty"),
-          n("s4_occluded", 4, 10, "process", "记录 occluded_by 和遮挡边界", "target_surface_uncertainty()", "将目标未知面与遮挡物相对方向绑定，后续生成从侧面或上方看过去的视角。", "blocker names + geometry", "occluded_by, boundary evidence"),
+          n("s4_faces", 2, 4, "process", "逐个检查补全盒六个面", "target_surface_uncertainty()", "代码按 X±、Y±、Z± 六个面统计附近真实点；没有建立二维表面网格。", "planning bounds + visible points", "six per-face records"),
+          n("s4_supported", 2, 5, "decision", "该面覆盖率达到 1?", "_face_coverage()", "coverage=min(1, 面附近点数/期望点数)，unknown=1-coverage。", "face-near point count", "是：完全支持；否：部分或完全未知", "coverage >= 1.0"),
+          n("s4_known", 4, 6, "process", "记录完全支持面", "target_surface_uncertainty()", "该面的 unknown 值为 0。", "coverage=1", "face.unknown=0"),
+          n("s4_unknown", 0, 6, "process", "记录部分/完全未知面", "target_surface_uncertainty()", "任何 coverage<1 的面都会进入 unknown_faces，并按 unknown 值排序。", "coverage<1", "face.unknown=1-coverage"),
+          n("s4_more", 2, 7, "decision", "还有未检查的盒面?", "_face_coverage()", "依次处理固定的六个目标盒面。", "face index", "是：继续；否：计算平均值", "remaining faces > 0"),
+          n("s4_ratio", 2, 8, "process", "计算 unknown_surface_ratio", "target_surface_uncertainty()", "对六个面的 unknown 值取算术平均，并非未知网格数量占比。", "six face unknown values", "mean(face.unknown)"),
+          n("s4_blocker", 2, 9, "decision", "目标附近存在障碍?", "blockers_for_grasp()", "用目标体素与障碍体素的 XY 最近距离及 Z 重叠筛选近邻；这里不是具体抓取候选的通道碰撞。", "planning_target_points, clutter occupancies", "是：记录近邻 blocker；否：无 grasp_blockers", "distance <= CLUTTER_GRASP_CLEARANCE"),
+          n("s4_occluded", 4, 10, "process", "记录最近障碍", "target_surface_uncertainty()", "按障碍中心到目标中心的 XY 距离选择 occluded_by，供主动视角生成使用。", "nearest observed clutter", "occluded_by"),
           n("s4_output", 2, 11, "io", "输出不确定性状态", "complete_scan()", "包括真实可见点、规划补全点、unknown ratio、缺失面和遮挡物。", "completed scan evidence", "target_uncertainty + grasp_blockers")
         ],
         edges: [
@@ -607,25 +862,25 @@
         english: "Computing The Next Scan Pose",
         source: "core/active_view_planning.py",
         nodes: [
-          n("s5_start", 2, 0, "start", "进入动态 NBV 候选生成", "rank_active_view_candidates()", "输入当前 scan、已访问关节位姿、失败视角和被抑制的低收益表面。", "model, data, scan, visited, failures", "ranked ActiveViewCandidate list"),
-          n("s5_visible", 2, 1, "decision", "目标点数达到最低可见要求?", "target_surface_uncertainty()", "区分“补齐已看到目标的缺失面”和“在遮挡空间里搜索完全不可见目标”。", "len(target_points), min_target_points", "是：部分可见模式；否：隐藏目标模式", "target_points >= minimum"),
+          n("s5_start", 2, 0, "start", "进入动态 NBV 候选生成", "rank_active_view_candidates()", "输入当前 scan、已访问关节位姿、已访问名称和被抑制的低收益表面。", "model, data, scan, visited, failures", "ranked ActiveViewCandidate list"),
+          n("s5_visible", 2, 1, "decision", "不确定性记录是否 enabled?", "target_surface_uncertainty()", "代码以能否建立目标表面不确定性区分已见目标模式和隐藏目标搜索模式。", "uncertainty.enabled", "是：已见目标；否：隐藏目标搜索", "target points >= 3 and completion bounds available"),
           n("s5_partial", 4, 2, "process", "从未知面和遮挡方向生成方向", "_candidate_directions()", "优先目标背面、目标-障碍接触侧和抓取通道附近的缺失面。", "unknown faces, occluded_by", "direction + weight + reason"),
           n("s5_hidden", 0, 2, "process", "构建隐藏目标空间假设", "target_search_hypotheses()", "从每个已观测障碍的后方阴影中提出可能的目标搜索区，不读取目标真值。", "clutter occupancies, camera position", "search hypotheses"),
-          n("s5_survey", 0, 3, "decision", "广域普查覆盖和独立视角足够?", "environment_survey", "普查未达标时，先扩大工作区观测，不能将一个障碍正面当成完整环境。", "coverage_met, successful_views", "是：针对阴影；否：广域候选", "survey sufficient"),
-          n("s5_env", 0, 4, "process", "生成广角环境覆盖候选", "environment_qposes()", "选择能覆盖最多未观测工作区网格的安全位姿。", "workspace_cells, robot limits", "environment candidate qposes"),
+          n("s5_survey", 0, 3, "decision", "存在障碍阴影假设?", "target_search_hypotheses()", "广域环境普查已在进入 NBV 前独立完成；这里若没有阴影假设就直接返回空候选。", "observed clutter", "是：生成阴影视角；否：无搜索候选", "len(hypotheses) > 0"),
+          n("s5_env", 0, 4, "warning", "返回空候选", "_rank_target_search_candidates()", "没有观测障碍就无法从传感器证据推断目标搜索阴影。", "no hypotheses", "[] + target_cloud_too_small"),
           n("s5_union", 2, 4, "decision", "多个障碍阴影存在可共同观测区?", "target_search_union_vantage()", "如果一个视角能同时检查多个未探索阴影，优先用联合视点减少扫描次数。", "search hypotheses", "是：union look-at；否：单阴影 look-at", "shared vantage exists"),
-          n("s5_look", 2, 5, "process", "生成 camera position + look-at", "known_target_vantage_specs()", "部分可见时面向缺失面；完全隐藏时面向阴影或联合搜索区。", "direction/hypothesis + target/blocker geometry", "camera pose specification"),
+          n("s5_look", 2, 5, "process", "生成关节模板或显式相机位姿", "_qposes_from_direction() / known_target_vantage_specs()", "普通方向使用 HOME 加关节偏移；部分遮挡和联合阴影另生成显式 camera position + look-at。", "direction/hypothesis + observed geometry", "candidate joint seed or camera pose"),
           n("s5_repeat", 2, 6, "decision", "与已访问/失败视角过近?", "rank_active_view_candidates()", "比较视角名称和关节距离，避免反复执行几乎相同的低收益视角。", "candidate, visited_qposes/names", "是：丢弃或重罚；否：IK", "duplicate or too close"),
           n("s5_drop_repeat", 0, 7, "warning", "丢弃重复候选", "candidate filter", "已失败的名称或过近关节位姿不再执行。", "repeat candidate", "masked candidate"),
-          n("s5_ik", 2, 7, "process", "多种子求解相机 IK", "camera_pose_ik() / camera_look_at_ik()", "从当前关节、HOME、中点及肩/肘偏置种子求解，并比较相机位置/看向误差。", "camera position, look-at, deterministic seeds", "candidate qpos + IK errors"),
-          n("s5_ik_ok", 2, 8, "decision", "IK 误差和关节限制合格?", "camera_pose_ik()", "视角方向合理仍不代表机器人真的能到达。", "qpos, position_error, look_at_error", "是：保留候选；否：丢弃", "within joint and IK limits"),
+          n("s5_ik", 2, 7, "process", "按候选类型校正", "camera_pose_ik() / camera_look_at_ik() / joint clipping", "显式相机位姿用 HOME 与当前状态两个种子；隐藏搜索模板做 look-at 方向优化；普通模板只裁剪关节范围。", "candidate type + seed", "candidate qpos + optional errors"),
+          n("s5_ik_ok", 2, 8, "decision", "该候选类型的门限合格?", "candidate-specific filter", "显式位姿检查位置和角度误差；look-at 模板只检查角度；普通方向模板没有相机 IK 门限。", "candidate qpos and available errors", "是：保留候选；否：丢弃", "type-specific acceptance"),
           n("s5_drop_ik", 0, 9, "warning", "丢弃不可达候选", "candidate mask", "不放宽 IK 门限，不将不可达位姿交给实机运动。", "failed IK", "masked candidate"),
           n("s5_more", 2, 9, "decision", "还有未生成的方向/假设?", "candidate generation loop", "遍历所有有信息意义的方向，但只保留可达且不重复的候选。", "direction/hypothesis index", "是：继续；否：可见性评分", "remaining specs > 0"),
-          n("s5_output", 2, 10, "io", "输出可达的动态视角池", "ActiveViewCandidate", "每个候选包含名称、关节位姿、面方向、生成理由、IK 误差与后续评分字段。", "valid candidate qposes", "candidate list for visibility scoring")
+          n("s5_output", 2, 10, "io", "输出候选动态视角池", "ActiveViewCandidate", "每个候选包含名称、关节位姿、面方向和生成理由；路径安全尚未在此阶段检查。", "accepted candidate qposes", "candidate list for visibility scoring")
         ],
         edges: [
           e("s5_start", "s5_visible"), e("s5_visible", "s5_partial", "是 / Yes", "yes"), e("s5_visible", "s5_hidden", "否 / No", "no"), e("s5_partial", "s5_look"), e("s5_hidden", "s5_survey"),
-          e("s5_survey", "s5_union", "是 / Yes", "yes"), e("s5_survey", "s5_env", "否 / No", "no"), e("s5_env", "s5_look"), e("s5_union", "s5_look", "是：union", "yes"), e("s5_union", "s5_look", "否：单阴影", "no"),
+          e("s5_survey", "s5_union", "是 / Yes", "yes"), e("s5_survey", "s5_env", "否 / No", "no"), e("s5_env", "s5_output"), e("s5_union", "s5_look", "是：union", "yes"), e("s5_union", "s5_look", "否：单阴影", "no"),
           e("s5_look", "s5_repeat"), e("s5_repeat", "s5_drop_repeat", "是 / Yes", "yes"), e("s5_repeat", "s5_ik", "否 / No", "no"), e("s5_drop_repeat", "s5_more"), e("s5_ik", "s5_ik_ok"),
           e("s5_ik_ok", "s5_more", "是：保留", "yes"), e("s5_ik_ok", "s5_drop_ik", "否 / No", "no"), e("s5_drop_ik", "s5_more"), e("s5_more", "s5_look", "是 / Yes", "yes"), e("s5_more", "s5_output", "否 / No", "no")
         ]
@@ -635,30 +890,25 @@
         number: 6,
         title: "候选可见性与排序",
         english: "Candidate Visibility And Ranking",
-        source: "core/active_view_planning.py + core/observed_path_safety.py",
+        source: "core/active_view_planning.py + workflow.py",
         nodes: [
-          n("s6_start", 2, 0, "start", "输入一个可达候选", "rank_active_view_candidates()", "对每个已通过 IK 的候选做虚拟相机位姿、视锥、视线和路径安全评估。", "candidate + scan occupancies", "candidate metrics and mask"),
+          n("s6_start", 2, 0, "start", "输入一个候选", "rank_active_view_candidates()", "对候选做虚拟相机位姿、视锥和视线评分；本阶段不检查机器人到达路径。", "candidate + scan occupancies", "candidate visibility metrics"),
           n("s6_scratch", 2, 1, "process", "在 scratch data 中做 FK", "mujoco.mj_forward()", "候选预测不移动真实 model/data，只在副本状态中计算相机位姿。", "candidate qpos", "predicted cam_xpos/cam_xmat"),
-          n("s6_frustum", 2, 2, "process", "计算目标和边界视锥重叠", "_camera_frustum_mask()", "将目标补全表面与目标-障碍边界样本投入候选相机。", "camera pose, fovy, surface samples", "frustum_target_overlap, frustum_boundary_overlap"),
-          n("s6_overlap", 2, 3, "decision", "视锥覆盖目标或遮挡边界?", "_overlap_ratio()", "如果相机朝向看不到任何有用区域，即使“方向启发式”得分高也不应执行。", "frustum overlaps", "是：检查 LOS；否：降权/遮罩", "target_overlap > 0 || boundary_overlap > 0"),
-          n("s6_mask_frustum", 0, 4, "warning", "视锥不覆盖：降权或遮罩", "visibility filter", "记录 visibility_score 为低值和不可见原因，避免高 expected_gain 却实际 points=0。", "zero overlap", "candidate rejected/downweighted"),
-          n("s6_voxels", 2, 4, "process", "建立障碍体素视线网格", "_build_voxel_occlusion_grid()", "用观测障碍体素和必要的对称补全构建视线遮挡检查网格。", "blocker occupancies", "VoxelOcclusionGrid"),
-          n("s6_los", 2, 5, "process", "沿相机到表面样本检查视线", "_candidate_target_visibility()", "对视锥内样本发射线段，检查是否穿过障碍体素/AABB。", "camera position, target samples, voxel grid", "line_of_sight_score, visible surface ratio"),
-          n("s6_los_ok", 2, 6, "decision", "有足够样本视线通畅?", "_candidate_target_visibility()", "仅在相机真的有机会看到新目标表面时才继续计算信息收益。", "LOS score and visible sample count", "是：计算收益；否：降权/遮罩", "line_of_sight_score above floor"),
-          n("s6_mask_los", 0, 7, "warning", "视线被挡：降权或遮罩", "visibility filter", "不把“相机大致朝向目标”误当成“相机能看到目标”。", "blocked rays", "candidate rejected/downweighted"),
-          n("s6_gain", 2, 7, "process", "计算不确定性收益 × 可见性", "rank_active_view_candidates()", "部分可见模式结合新表面、边界区分和抓取通道；隐藏模式结合未探索阴影和目标发现概率。", "uncertainty, visibility, boundary metrics", "expected_gain"),
-          n("s6_repeat", 2, 8, "decision", "候选靠近已访问视角?", "repeat penalty", "相似视角会被扣分，已证实低收益的面方向会被抑制。", "candidate vs visited/failed faces", "是：扣 repeat_penalty；否：保留原分", "view distance below threshold"),
-          n("s6_path", 2, 9, "decision", "从当前关节到候选的路径安全?", "check_observed_joint_path()", "沿关节插值对机器人链路与观测 occupancy 做距离/相交检查。", "current q, candidate q, occupancies", "是：保留；否：遮罩", "path_check.safe"),
-          n("s6_mask_path", 0, 10, "warning", "路径不安全：遮罩候选", "candidate mask", "视角再有信息也不允许以碰撞目标或障碍为代价到达。", "unsafe path", "candidate removed"),
-          n("s6_more", 2, 10, "decision", "还有未评分候选?", "ranking loop", "对每个候选执行相同的视锥、LOS、重复和路径检查。", "candidate index", "是：处理下一个；否：排序", "remaining candidates > 0"),
+          n("s6_frustum", 2, 2, "process", "计算视锥与工作区重叠", "camera_workspace_cells() / _camera_frustum_mask()", "计算工作区新增覆盖，并检查目标表面或阴影样本进入视锥的比例。", "camera pose, fovy, samples", "workspace_gain + frustum ratios"),
+          n("s6_voxels", 2, 3, "process", "准备 AABB 或体素遮挡模型", "_build_voxel_occlusion_grid()", "遮挡几何由配置选择 AABB 或具名体素；体素模式会对观测障碍做保守补全。", "observed blockers + config", "occlusion geometry"),
+          n("s6_los", 2, 4, "process", "沿相机到样本检查视线", "_candidate_target_visibility()", "只对视锥内样本计算障碍遮挡，得到 LOS 和可见表面比例。", "camera position, samples, blockers", "frustum ratio + LOS + visible ratio"),
+          n("s6_los_ok", 2, 5, "decision", "可见性过滤门限通过?", "rank_active_view_candidates()", "启用过滤时，同时要求表面进入视锥比例和 LOS 比例达到配置下限。", "frustum ratio + LOS ratio", "是：使用 visible_ratio；否：visibility_score=0", "ratios above configured floors"),
+          n("s6_mask_los", 0, 6, "warning", "可见性得分归零", "visibility filter", "候选仍可写入列表，但 expected_gain 通常变为 0；不是在这里删除路径不安全候选。", "failed visibility floors", "visibility_score=0"),
+          n("s6_gain", 2, 6, "process", "计算启发式分数", "rank_active_view_candidates()", "已见目标模式计算不确定性收益×可见性；隐藏模式使用 0.82×可见性+0.12×阴影覆盖+0.06×新工作区。", "uncertainty, visibility, workspace metrics", "score / expected_gain"),
+          n("s6_repeat", 2, 7, "process", "保存候选评分字段", "ActiveViewCandidate", "近重复名称、关节位姿和失败面已在生成前过滤；当前 repeat_penalty 字段为 0。", "scored candidate", "serializable candidate record"),
+          n("s6_more", 2, 8, "decision", "还有未评分候选?", "ranking loop", "对每个候选重复 scratch FK、视锥、LOS 和得分计算。", "candidate index", "是：处理下一个；否：排序", "remaining candidates > 0"),
           n("s6_threshold", 2, 11, "decision", "排名最高分 >= min_view_gain?", "perceive_easy_scene()", "普通补扫要求预期收益达标；target-search 模式为避免过早停止，将门限设为 0。", "sorted scores, selection_min_gain", "是：选 top-1；否：无候选", "best.score >= selection_min_gain"),
-          n("s6_none", 0, 12, "end", "无安全且有信息的视角", "active_view_search", "设置 exhausted=True，stop_reason=no_safe_or_informative_view。", "no candidate above threshold", "active-view exhausted"),
-          n("s6_select", 2, 12, "io", "选择排名第一的候选", "heuristic_top1", "记录选中视角、expected_gain、LOS、预期表面比例和生成原因。", "ranked safe candidates", "selected ActiveViewCandidate")
+          n("s6_none", 0, 12, "end", "没有达到门限的候选", "active_view_search", "代码设置 exhausted=True 和 stop_reason=no_safe_or_informative_view；路径安全尚未在排名中验证。", "no candidate above threshold", "active-view exhausted"),
+          n("s6_select", 2, 12, "io", "选择排名第一的候选", "heuristic_top1", "记录选中视角、expected_gain、LOS、预期表面比例和生成原因，然后交给 capture_view 做路径检查。", "ranked candidates", "selected ActiveViewCandidate")
         ],
         edges: [
-          e("s6_start", "s6_scratch"), e("s6_scratch", "s6_frustum"), e("s6_frustum", "s6_overlap"), e("s6_overlap", "s6_voxels", "是 / Yes", "yes"), e("s6_overlap", "s6_mask_frustum", "否 / No", "no"),
-          e("s6_mask_frustum", "s6_more"), e("s6_voxels", "s6_los"), e("s6_los", "s6_los_ok"), e("s6_los_ok", "s6_gain", "是 / Yes", "yes"), e("s6_los_ok", "s6_mask_los", "否 / No", "no"), e("s6_mask_los", "s6_more"),
-          e("s6_gain", "s6_repeat"), e("s6_repeat", "s6_path", "是：扣分后", "yes"), e("s6_repeat", "s6_path", "否：原分", "no"), e("s6_path", "s6_more", "是：保留", "yes"), e("s6_path", "s6_mask_path", "否 / No", "no"), e("s6_mask_path", "s6_more"),
+          e("s6_start", "s6_scratch"), e("s6_scratch", "s6_frustum"), e("s6_frustum", "s6_voxels"), e("s6_voxels", "s6_los"), e("s6_los", "s6_los_ok"),
+          e("s6_los_ok", "s6_gain", "是 / Yes", "yes"), e("s6_los_ok", "s6_mask_los", "否 / No", "no"), e("s6_mask_los", "s6_gain"), e("s6_gain", "s6_repeat"), e("s6_repeat", "s6_more"),
           e("s6_more", "s6_scratch", "是 / Yes", "yes"), e("s6_more", "s6_threshold", "否 / No", "no"), e("s6_threshold", "s6_select", "是 / Yes", "yes"), e("s6_threshold", "s6_none", "否 / No", "no")
         ]
       },
@@ -701,6 +951,119 @@
           e("s7_reveal_enabled", "s7_exhausted", "是 / Yes", "yes"), e("s7_reveal_enabled", "s7_no_reveal", "否 / No", "no"), e("s7_exhausted", "s7_occluder", "是 / Yes", "yes"), e("s7_exhausted", "s7_no_reveal", "否 / No", "no"),
           e("s7_occluder", "s7_missing", "是 / Yes", "yes"), e("s7_occluder", "s7_no_reveal", "否 / No", "no"), e("s7_missing", "s7_reveal", "是 / Yes", "yes"), e("s7_missing", "s7_no_reveal", "否 / No", "no")
         ]
+      },
+      {
+        id: "clear",
+        number: 8,
+        title: "尺寸感知清障决策与执行",
+        english: "Size-Aware Clearing Decision And Execution",
+        source: "workflow.py + core/blocker_action_policy.py + core/push_clearance.py + core/blocker_relocation*.py",
+        nodes: [
+          n("s8_start", 2, 0, "start", "进入清障编排", "execute_size_aware_clear()", "根据当前目标可见性、揭露搜索状态和可选 preferred blocker 选择候选障碍集合。", "latest scan + args + preferred names", "acted + clear_info"),
+          n("s8_rank", 2, 1, "process", "按观测证据排序障碍", "rank_blocker_actions()", "优先 likely_occluders，再偏好确定、高信心和大占地障碍；没有 occupancy 的物体被跳过。", "observed blockers + occupancies", "ranked blocker assessments"),
+          n("s8_available", 2, 2, "decision", "存在可评估障碍?", "execute_size_aware_clear()", "若没有具备观测 occupancy 的候选，清障安全失败。", "ranked blockers", "是：检查首选障碍；否：不可用", "len(ranked) > 0"),
+          n("s8_none", 0, 3, "end", "清障不可用", "execute_size_aware_clear()", "返回 clear_action_unavailable，不伪造障碍尺寸或动作。", "empty ranking", "acted=False"),
+          n("s8_uncertain", 2, 3, "decision", "首选 occupancy 不确定?", "hidden_target_conservative_push_readiness()", "普通不确定占用不能直接清障；仅隐藏目标且广域普查充分时可用 raw RGB-D 边界做严格保守推动回退。", "blocker occupancy + survey audit", "可靠、保守可推或拒绝", "occupancy.uncertain"),
+          n("s8_reject", 0, 4, "end", "拒绝不确定障碍清理", "execute_size_aware_clear()", "保守门控未通过时返回 blocker_occupancy_uncertain。", "uncertain occupancy", "acted=False"),
+          n("s8_order", 2, 4, "process", "生成动作尝试顺序", "assess_blocker_action()", "紧凑可夹障碍优先 relocate；宽底大障碍优先 push；配置、目标工作区和保守搜索回退可调整顺序。", "size/support/gripper assessment", "[preferred, optional fallback]"),
+          n("s8_action", 2, 5, "decision", "当前动作是 push?", "execute_size_aware_clear()", "依次尝试动作列表中的推动或搬移。", "next action", "是：推动；否：搬移", "action == 'push'"),
+          n("s8_push", 4, 6, "process", "规划并执行受保护推动", "execute_local_clear()", "生成平台内、避开目标阴影与其他障碍、IK 可达且整机几何安全的推动；执行时用接触和努力量反馈守卫。", "scan + selected blocker", "push result + telemetry"),
+          n("s8_relocate", 0, 6, "process", "规划并执行障碍搬移", "execute_blocker_relocation()", "为障碍生成抓取、放置和受保护执行路径；需要时延迟加载 ThinkGrasp。", "blocker cloud + occupancy", "relocation result"),
+          n("s8_acted", 2, 7, "decision", "动作成功执行?", "execute_size_aware_clear()", "成功即返回；失败时若存在兼容回退动作则尝试下一项。", "action result", "是：记录清障；否：回退或失败", "acted"),
+          n("s8_fallback", 2, 8, "decision", "还有回退动作?", "execute_size_aware_clear()", "动作列表有剩余项时继续，否则汇总失败原因。", "actions + failures", "是：继续；否：清障失败", "remaining actions > 0"),
+          n("s8_failed", 0, 9, "end", "清障失败", "execute_size_aware_clear()", "返回首选障碍、assessment、已发生的动作记录和逐项失败原因。", "all action failures", "acted=False + clear_info"),
+          n("s8_success", 4, 9, "end", "记录 pending_clear 并重扫", "workflow.run()", "保存动作类型、障碍、目标动作前摘要和放置中心；下一轮必须重新调用 perceive_easy_scene。", "successful clear result", "pending_clear + next cycle")
+        ],
+        edges: [
+          e("s8_start", "s8_rank"), e("s8_rank", "s8_available"), e("s8_available", "s8_uncertain", "是 / Yes", "yes"), e("s8_available", "s8_none", "否 / No", "no"),
+          e("s8_uncertain", "s8_order", "否或保守可推", "yes"), e("s8_uncertain", "s8_reject", "是且门控失败", "no"), e("s8_order", "s8_action"),
+          e("s8_action", "s8_push", "是 / Push", "yes"), e("s8_action", "s8_relocate", "否 / Relocate", "no"), e("s8_push", "s8_acted"), e("s8_relocate", "s8_acted"),
+          e("s8_acted", "s8_success", "是 / Yes", "yes"), e("s8_acted", "s8_fallback", "否 / No", "no"), e("s8_fallback", "s8_action", "是 / Yes", "yes"), e("s8_fallback", "s8_failed", "否 / No", "no")
+        ]
+      },
+      {
+        id: "rescan",
+        number: 9,
+        title: "清障后重扫验证与目标工作区门控",
+        english: "Post-Clear Rescan Verification And Target Workspace Gate",
+        source: "workflow.py + core/push_clearance.py",
+        nodes: [
+          n("s9_start", 2, 0, "start", "开始下一编排周期", "workflow.run()", "每次清障后重新执行完整 RGB-D、主动视角、占用和不确定性流程，不复用旧抓取候选。", "pending_clear + live scene", "fresh scan"),
+          n("s9_search", 2, 1, "decision", "是搜索清障?", "workflow.run()", "search_push/search_relocation 主要验证目标是否出现；普通清障还要验证目标观测是否被意外改变。", "pending_clear.kind", "搜索验证或普通验证", "kind startswith 'search_'"),
+          n("s9_search_reloc", 4, 2, "decision", "搜索搬移验证通过?", "relocation_verification_metrics()", "search_push 直接通过本门；search_relocation 必须在新 RGB-D 中找到障碍且 XY 放置误差不超过 30 mm。", "kind + expected/observed center", "是：继续；否：失败", "kind != search_relocation || (finite error && error <= 0.030)"),
+          n("s9_target_change", 0, 2, "decision", "目标观测变化可接受?", "observed_target_change()", "普通清障比较目标中心漂移、点数比例和 XY 重叠，防止把目标一起推走。", "target before/after summaries", "是：继续；否：失败", "change.accepted"),
+          n("s9_verify_fail", 0, 3, "end", "清障或验证失败", "workflow.run()", "返回 relocation_verification_failed、local_clear_changed_target_observed、预算耗尽或具体 clear action 失败原因。", "failed clear/verification", "episode failure"),
+          n("s9_ready", 2, 3, "decision", "目标点达到最低要求且无需 reveal?", "workflow.run()", "目标仍缺失或揭露空间仍未解决时，在动作预算内再次进入尺寸感知清障。", "fresh target points + space_search", "是：工作区门控；否：再次搜索清障", "target_ready && !reveal_required"),
+          n("s9_search_again", 0, 4, "process", "再次执行搜索清障", "execute_size_aware_clear()", "在功能和动作预算门控后优先 likely_occluders；返回实际执行结果。", "fresh scan + action budget", "acted + clear_info"),
+          n("s9_search_ok", 0, 5, "decision", "搜索清障执行成功?", "workflow.run()", "成功后设置 pending_clear 并再次完整扫描；不可用或预算耗尽则失败。", "search clear result", "是：重扫；否：失败", "acted"),
+          n("s9_workspace", 2, 4, "process", "查找目标能力球内障碍", "target_workspace_blockers()", "以规划目标点云中心和配置半径筛选观测障碍，确保抓取前目标周围工作区可用。", "planning target + clutter", "workspace_intruders"),
+          n("s9_intruder", 2, 5, "decision", "目标工作区仍有障碍?", "workflow.run()", "有障碍时优先把它推出能力球；无障碍时才进入 GraspNet。", "workspace_intruders", "是：清障；否：抓取", "len(intruders) > 0"),
+          n("s9_budget", 4, 6, "decision", "场景动作预算足够?", "workflow.run()", "disable_easy_clear 或 max_scene_actions 耗尽会以 target_workspace_not_clear 失败。", "action count + flags", "是：清理；否：失败", "clear enabled && count < max"),
+          n("s9_clear", 4, 7, "process", "清理目标工作区", "execute_size_aware_clear()", "传入 intruder_names，并按配置优先推动；返回实际执行结果。", "intruders + current scan", "acted + clear_info"),
+          n("s9_clear_ok", 4, 8, "decision", "目标工作区清障成功?", "workflow.run()", "成功后设置 pending_clear 并完整重扫；失败则保留具体原因并结束。", "workspace clear result", "是：重扫；否：失败", "acted"),
+          n("s9_grasp", 2, 7, "end", "进入抓取候选阶段", "workflow.run()", "只有目标可用、无需 reveal 且目标工作区无入侵障碍时才生成抓取候选。", "verified scan", "grasp planning state")
+        ],
+        edges: [
+          e("s9_start", "s9_search"), e("s9_search", "s9_search_reloc", "是 / Yes", "yes"), e("s9_search", "s9_target_change", "否 / No", "no"),
+          e("s9_search_reloc", "s9_ready", "是 / Yes", "yes"), e("s9_search_reloc", "s9_verify_fail", "否 / No", "no"), e("s9_target_change", "s9_ready", "是 / Yes", "yes"), e("s9_target_change", "s9_verify_fail", "否 / No", "no"),
+          e("s9_ready", "s9_workspace", "是 / Yes", "yes"), e("s9_ready", "s9_search_again", "否 / No", "no"), e("s9_search_again", "s9_search_ok"), e("s9_search_ok", "s9_start", "是：重扫", "loop"), e("s9_search_ok", "s9_verify_fail", "否 / No", "no"),
+          e("s9_workspace", "s9_intruder"), e("s9_intruder", "s9_budget", "是 / Yes", "yes"), e("s9_intruder", "s9_grasp", "否 / No", "no"), e("s9_budget", "s9_clear", "是 / Yes", "yes"), e("s9_budget", "s9_verify_fail", "否 / No", "no"), e("s9_clear", "s9_clear_ok"), e("s9_clear_ok", "s9_start", "是：重扫", "loop"), e("s9_clear_ok", "s9_verify_fail", "否 / No", "no")
+        ]
+      },
+      {
+        id: "grasp",
+        number: 10,
+        title: "抓取候选、物理执行与反应式恢复",
+        english: "Grasp Candidates, Physical Execution, And Reactive Recovery",
+        source: "workflow.py + core/evaluate_grasp_shapes.py + core/grasp_execution.py",
+        nodes: [
+          n("s10_start", 2, 0, "start", "用真实可见点云生成抓取", "graspnet_candidates()", "GraspNet 输入 scan.cloud，即真实 RGB-D 目标点；对称补全点不进入网络。模型按需延迟加载。", "visible target cloud + target pose", "raw grasp poses"),
+          n("s10_inference", 2, 1, "decision", "GraspNet 正常返回候选?", "workflow.run()", "可恢复的 PointNet2 CPU 后端错误或空结果会进入几何轴回退；其他 RuntimeError 继续抛出。", "inference result", "是：筛选；否：可选回退", "len(poses) > 0"),
+          n("s10_fallback", 0, 2, "process", "生成几何轴回退候选", "geometric_axis_fallback_choices()", "仅 geometric selection 且开关允许时，从目标点云主轴构造候选。", "planning target points", "fallback choices or none"),
+          n("s10_select", 2, 2, "process", "应用观测式候选筛选", "select_candidate_with_easy_constraints()", "用规划目标点、障碍占用、IK、张开路径和预计双侧闭合筛选；排除本回合已失败签名。", "poses + planning scan", "best choice or None"),
+          n("s10_choice", 2, 3, "decision", "存在合格候选?", "workflow.run()", "没有候选时可先主动重扫一次，再在场景动作预算内进入反应式清障。", "selected choice", "是：执行；否：恢复", "choice is not None"),
+          n("s10_attempt", 4, 4, "process", "执行受保护抓取和抬升", "attempt_candidate_with_easy_constraints()", "执行预抓取、张开路径、闭合、接触和抬升；记录非目标接触、位移、夹指接触和抬升高度。", "choice pose + jaw + guards", "ok + attempt info"),
+          n("s10_ok", 4, 5, "decision", "抓取任务成功?", "workflow.run()", "成功后退出编排循环；最终仍需通过全回合安全审计。", "attempt result", "是：审计；否：分类失败", "ok"),
+          n("s10_success", 4, 6, "end", "进入全回合审计", "workflow.run()", "暂存成功状态和全部尝试记录。", "successful grasp", "provisional success"),
+          n("s10_retry", 2, 5, "decision", "可换候选重试?", "workflow.run()", "掉落、未抬起、无接触或预闭合碰撞会排除当前签名；受 max_grasp_attempts 和 postclose 预算约束。", "failure reason + budgets", "是：重新规划抓取；否：恢复", "bounded retry allowed"),
+          n("s10_rescan", 2, 6, "decision", "还可做一次反应式主动重扫?", "workflow.run()", "可清障失败先允许一次完整主动重扫，避免在新观测前立即移动障碍。", "reason + reactive rescan count", "是：重扫；否：反应式清障", "active view enabled && rescans < 1"),
+          n("s10_clear", 2, 7, "decision", "反应式清障预算足够?", "can_reactive_clear()", "仅配置允许的失败原因且场景动作预算未耗尽时清理一个 grasp blocker。", "attempt info + action count", "是：清障；否：任务失败", "recoverable reason && budget"),
+          n("s10_reactive", 4, 8, "process", "执行反应式尺寸感知清障", "execute_size_aware_clear()", "整理一个阻挡物，设置 pending_clear，随后回到完整 RGB-D 重扫和重新规划。", "latest scan + blockers", "pending_clear"),
+          n("s10_reactive_ok", 4, 9, "decision", "反应式清障成功?", "workflow.run()", "失败时保存 clear_info 并结束；成功时才设置 pending_clear。", "reactive clear result", "是：重扫；否：失败", "acted"),
+          n("s10_rescan_loop", 0, 8, "end", "回到完整感知循环", "workflow.run()", "不清障，直接开始下一 cycle，重新执行 RGB-D 与主动视角。", "reactive rescan request", "next orchestration cycle"),
+          n("s10_clear_loop", 4, 10, "end", "清障后回到完整感知循环", "workflow.run()", "pending_clear 保留动作前证据，下一 cycle 重扫并验证。", "successful reactive clear", "next orchestration cycle"),
+          n("s10_fail", 0, 10, "end", "抓取任务失败", "workflow.run()", "保存最终原因、全部抓取尝试、推动和搬移记录。", "unrecoverable or exhausted state", "provisional failure")
+        ],
+        edges: [
+          e("s10_start", "s10_inference"), e("s10_inference", "s10_select", "是 / Yes", "yes"), e("s10_inference", "s10_fallback", "否 / No", "no"), e("s10_fallback", "s10_select"),
+          e("s10_select", "s10_choice"), e("s10_choice", "s10_attempt", "是 / Yes", "yes"), e("s10_choice", "s10_rescan", "否 / No", "no"), e("s10_attempt", "s10_ok"),
+          e("s10_ok", "s10_success", "是 / Yes", "yes"), e("s10_ok", "s10_retry", "否 / No", "no"), e("s10_retry", "s10_rescan_loop", "是：下一 cycle 重扫", "loop"), e("s10_retry", "s10_rescan", "否 / No", "no"),
+          e("s10_rescan", "s10_rescan_loop", "是：完整重扫", "loop"), e("s10_rescan", "s10_clear", "否 / No", "no"), e("s10_clear", "s10_reactive", "是 / Yes", "yes"), e("s10_clear", "s10_fail", "否 / No", "no"), e("s10_reactive", "s10_reactive_ok"), e("s10_reactive_ok", "s10_clear_loop", "是 / Yes", "yes"), e("s10_reactive_ok", "s10_fail", "否 / No", "no")
+        ]
+      },
+      {
+        id: "audit",
+        number: 11,
+        title: "全回合安全审计与结果输出",
+        english: "Whole-Episode Safety Audit And Result Output",
+        source: "workflow.py",
+        nodes: [
+          n("s11_start", 2, 0, "start", "编排循环结束", "workflow.run()", "抓取成功、任务失败、动作预算耗尽或用户中断都会离开主循环。", "provisional ok/info + episode records", "finalization"),
+          n("s11_interrupt", 2, 1, "decision", "用户中断?", "KeyboardInterrupt", "中断时关闭 viewer/recorder、记录时序并返回 130。", "interrupted flag", "是：130；否：安全审计", "interrupted"),
+          n("s11_130", 0, 2, "end", "返回退出码 130", "workflow.run()", "不继续将中断解释为普通任务失败。", "interrupted episode", "130"),
+          n("s11_audit", 2, 2, "process", "汇总所有抓取尝试安全记录", "episode_safety_summary()", "审计整个回合，而不是只看最后一次尝试；聚合非目标接触、位移、抬升和 close 次数。", "episode_attempts", "episode safety summary"),
+          n("s11_safe", 2, 3, "decision", "暂定成功但存在非目标安全失败?", "workflow.run()", "任何不可容忍的非目标接触或运动都会把成功改写为 episode_non_target_contact_or_motion。", "ok + safety summary", "是：改为失败；否：保留结果", "ok && safety violations"),
+          n("s11_override", 0, 4, "process", "将回合改判失败", "workflow.run()", "保留 raw_reason，并写入全回合安全失败原因。", "provisional success + violation", "ok=False"),
+          n("s11_metrics", 2, 4, "process", "写入最终指标", "workflow.run()", "记录 one_shot_grasp、整回合时序、动作历史、尝试详情和最终 reason。", "final ok/info", "JSON-safe result"),
+          n("s11_json", 2, 5, "decision", "配置 result_json?", "workflow.run()", "提供路径时写机器可读 JSON；录像或 viewer 已在 finally 中安全关闭。", "args.result_json", "是：写文件；否：仅终端摘要", "result_json is not None"),
+          n("s11_write", 4, 6, "process", "写入结果 JSON", "Path.write_text()", "输出 case、XML、success 和完整 result 审计对象。", "serialized result", "result file"),
+          n("s11_exit", 2, 7, "end", "返回最终退出码", "workflow.run()", "任务成功返回 0，任务失败返回 1。", "final ok", "0 if success else 1")
+        ],
+        edges: [
+          e("s11_start", "s11_interrupt"), e("s11_interrupt", "s11_130", "是 / Yes", "yes"), e("s11_interrupt", "s11_audit", "否 / No", "no"), e("s11_audit", "s11_safe"),
+          e("s11_safe", "s11_override", "是 / Yes", "yes"), e("s11_safe", "s11_metrics", "否 / No", "no"), e("s11_override", "s11_metrics"), e("s11_metrics", "s11_json"),
+          e("s11_json", "s11_write", "是 / Yes", "yes"), e("s11_json", "s11_exit", "否 / No", "no"), e("s11_write", "s11_exit")
+        ]
       }
     ];
 
@@ -708,21 +1071,21 @@
     // adds function, source, and branch sentences around these summaries.
     // 每个节点都有对应的英文逻辑摘要；详情面板会再补充函数、源文件和分支去向。
     const englishLogicByNode = Object.freeze({
-      s1_start: "This node initializes one wrist-camera observation and prepares aligned color, depth, and segmentation capture.",
+      s1_start: "The scene-perception entry first selects RGB-D or the compatibility perception branch.",
       s1_rgbd: "This gate selects the full RGB-D perception pipeline or the compatibility-only non-RGB-D path.",
       s1_fallback: "This terminal calls the legacy target-perception path and returns no observed clutter occupancy.",
       s1_render: "The renderer captures RGB, metric depth, and geom-id segmentation with the same camera and image dimensions.",
-      s1_depth: "Each pixel is accepted only when its depth is finite and strictly positive.",
+      s1_depth: "The valid mask accepts depth strictly between 0.04 and 1.0 metres; non-finite values fail these comparisons.",
       s1_drop_depth: "Invalid depth samples are discarded before they can create false target or obstacle points.",
       s1_backproject: "The pinhole camera model converts a depth pixel into camera coordinates, then camera extrinsics transform it into world coordinates.",
-      s1_workspace: "This gate rejects points outside the configured tabletop workspace and vertical limits.",
-      s1_drop_space: "A point outside the workspace is removed from all later fusion, occupancy, and view-planning calculations.",
-      s1_target: "The segmentation geom id is compared with the target geom-id set to identify observed target points.",
+      s1_workspace: "The current mask checks only that world Z is above the platform tolerance; it does not crop X and Y.",
+      s1_drop_space: "A point below the platform-height tolerance is removed from later planning data.",
+      s1_target: "Target pixels are identified by the magenta RGB threshold, while geom-id segmentation is reserved for clutter.",
       s1_add_target: "The accepted world point is appended to the real visible target cloud.",
       s1_clutter: "A non-target geom id is checked against the named clutter-geometry map.",
       s1_add_clutter: "The point is appended to the cloud of its specific clutter object instead of a scene-wide obstacle cloud.",
       s1_ignore: "Robot, platform, and background geometry is excluded from object-cloud planning data.",
-      s1_more: "The pixel loop continues until every valid depth and segmentation sample has been classified.",
+      s1_more: "NumPy boolean masks classify the whole image at once; there is no Python per-pixel loop.",
       s1_output: "The function packages target points, per-object clutter clouds, camera evidence, and covered workspace cells for fusion.",
 
       s2_start: "The scene-perception entry point initializes view history, failed-view history, fused points, and active-view audit state.",
@@ -744,8 +1107,8 @@
       s2_ready: "The latest fused scan and environment-survey audit are returned to occupancy, completion, and active-view planning.",
 
       s3_start: "Observed occupancy is built independently for each named object cloud to preserve separation between adjacent blockers.",
-      s3_points: "At least three finite points are required before stable geometric bounds can be estimated.",
-      s3_invalid: "An undersampled object is marked invalid instead of receiving a fabricated planning volume.",
+      s3_points: "Any non-empty finite cloud is accepted; one or two points use conservative geometric fallback behavior.",
+      s3_invalid: "Empty clouds are skipped by the collection builder, while direct empty occupancy construction raises ValueError.",
       s3_raw: "Raw coordinate extrema are retained for diagnostics and conservative vertical evidence, not as the only planning bounds.",
       s3_quantile: "Five-percent and ninety-five-percent quantiles suppress isolated depth outliers when estimating object extent.",
       s3_voxel: "Four-millimeter voxel downsampling makes point density more consistent across camera distances and views.",
@@ -753,9 +1116,9 @@
       s3_pca: "PCA estimates planar object axes, then projected point extents produce the oriented bounding box center and half sizes.",
       s3_axis: "When orientation evidence is weak, robust axis-aligned bounds provide a conservative fallback box.",
       s3_views: "Multiple source views enable a consistency check between independently observed object centers.",
-      s3_spread: "Center disagreement above fifteen millimeters indicates that the fused occupancy may be geometrically unreliable.",
+      s3_spread: "Occupancy is uncertain when raw count is below forty or spread exceeds max(15 mm, 0.85 times object XY radius).",
       s3_uncertain: "An uncertain occupancy requests boundary-focused rescanning and is not trusted directly for physical clearing.",
-      s3_conf: "Point count, view count, object extent, and center agreement are combined into an observation confidence score.",
+      s3_conf: "Confidence is 0.7 times point-count confidence plus 0.3 times cross-view center consistency.",
       s3_output: "The result exposes voxels, oriented and robust bounds, height evidence, view provenance, confidence, and uncertainty.",
 
       s4_start: "After every fusion update, the scan is enriched with planning points, grasp blockers, and target-surface uncertainty.",
@@ -764,49 +1127,45 @@
       s4_enough: "Symmetry completion requires at least three target points to establish a minimal observed extent.",
       s4_too_few: "With fewer than three points, the system records insufficient evidence and enters target-search behavior instead of inventing shape.",
       s4_complete: "Observed target bounds are reflected around their estimated center to represent potentially missing symmetric surfaces for planning only.",
-      s4_faces: "The completed target box is sampled by face so visible support can be measured spatially rather than by total point count alone.",
-      s4_supported: "A surface cell is known only when nearby real target points support its expected location.",
-      s4_known: "A supported cell contributes to observed surface coverage and needs no dedicated rescan.",
-      s4_unknown: "An unsupported cell contributes to unknown surface ratio and stores a face direction for next-view generation.",
-      s4_more: "The surface-coverage loop continues until all expected face cells have been tested.",
-      s4_ratio: "Unknown surface ratio is the unsupported expected-surface count divided by the total sampled surface count.",
-      s4_blocker: "Observed clutter occupancy is tested for intersection with the target grasp corridor.",
-      s4_occluded: "Direct blockers and their target-relative boundary directions are recorded for blocker-aware next-view generation.",
+      s4_faces: "The estimator checks six axis-aligned box faces and counts nearby visible target points; it does not build a surface grid.",
+      s4_supported: "Per-face coverage is min(1, nearby point count divided by expected points), with unknown equal to one minus coverage.",
+      s4_known: "A fully supported face records zero unknown contribution.",
+      s4_unknown: "Any face below full coverage enters unknown_faces with its continuous unknown weight.",
+      s4_more: "The loop continues across the fixed six target-box faces.",
+      s4_ratio: "Unknown surface ratio is the arithmetic mean of the six per-face unknown values.",
+      s4_blocker: "Grasp blockers are proximity-filtered by target-to-occupancy XY distance and vertical overlap, not a candidate-specific grasp corridor.",
+      s4_occluded: "The nearest observed clutter center is recorded as occluded_by for next-view generation.",
       s4_output: "The completed scan keeps visible points separate from planning points and reports unknown faces, blockers, and uncertainty.",
 
       s5_start: "Dynamic next-best-view generation starts from the current scan, visited poses, failed views, and suppressed low-gain faces.",
-      s5_visible: "Target point count selects between missing-surface completion and fully hidden target-space search.",
+      s5_visible: "An enabled target-surface uncertainty record selects known-target mode; otherwise the hidden-target ranker runs.",
       s5_partial: "For a partially visible target, candidate directions are derived from unknown faces, contact-side occlusion, and grasp-corridor uncertainty.",
       s5_hidden: "For a fully hidden target, observed blocker shadows define search hypotheses without reading simulator target pose truth.",
-      s5_survey: "Shadow-focused search is delayed until wide-survey coverage and independent-view evidence are sufficient.",
-      s5_env: "If survey evidence is insufficient, wide-angle poses are proposed to maximize new workspace coverage.",
+      s5_survey: "The hidden-target ranker requires at least one shadow hypothesis; wide survey has already run before this stage.",
+      s5_env: "Without observed clutter shadows, hidden-target ranking returns an empty candidate list.",
       s5_union: "Compatible blocker shadows are combined when one camera vantage can inspect several unexplored regions at once.",
-      s5_look: "A camera position and look-at point are generated from an unknown face, a single shadow, or a union search region.",
+      s5_look: "Candidate families include direct HOME-relative joint templates and explicit camera-position/look-at specifications.",
       s5_repeat: "Candidate names and joint distances are compared with visited or failed views to avoid repeating equivalent scans.",
       s5_drop_repeat: "A duplicate or previously failed candidate is masked before inverse kinematics and execution.",
-      s5_ik: "Deterministic seeds solve wrist-camera inverse kinematics and measure camera-position and look-at errors.",
-      s5_ik_ok: "A candidate is retained only when its joints and camera-pose errors satisfy the configured limits.",
+      s5_ik: "Explicit camera poses use HOME and current seeds, hidden templates refine look direction, and ordinary templates only clip joint limits.",
+      s5_ik_ok: "Acceptance is candidate-specific: pose IK checks position and angle, look-at refinement checks angle, and ordinary templates have no camera-IK gate.",
       s5_drop_ik: "An unreachable view is removed without relaxing real-robot-oriented inverse-kinematics thresholds.",
       s5_more: "Candidate generation continues across all informative face directions and search hypotheses.",
-      s5_output: "The output is a pool of reachable, nonduplicate camera candidates with reasons, face labels, joint commands, and IK metrics.",
+      s5_output: "The output candidate pool has not yet passed observed joint-path safety; that guard runs in capture_view.",
 
-      s6_start: "Each reachable camera candidate enters the same frustum, line-of-sight, repeat, and path-safety evaluation.",
+      s6_start: "Each candidate enters scratch forward kinematics, frustum, line-of-sight, and heuristic scoring; no path check occurs here.",
       s6_scratch: "Candidate forward kinematics runs in scratch simulation data so scoring never moves the live scene.",
-      s6_frustum: "Target-surface and target-blocker-boundary samples are projected into the predicted candidate camera frustum.",
-      s6_overlap: "A candidate must frame at least part of the target estimate or an informative occlusion boundary.",
-      s6_mask_frustum: "A camera pose that frames no useful region is rejected or strongly downweighted despite its directional heuristic score.",
-      s6_voxels: "Observed blocker voxels form the occlusion grid used for camera-to-surface visibility rays.",
+      s6_frustum: "The scorer measures workspace gain and the fraction of target or shadow samples in the predicted frustum.",
+      s6_voxels: "Configured AABB or named voxel geometry provides observed line-of-sight occlusion evidence.",
       s6_los: "Rays from the predicted camera position to candidate target samples are tested against observed blocker occupancy.",
-      s6_los_ok: "Enough rays must remain clear before the candidate can claim useful target visibility.",
-      s6_mask_los: "A directionally correct but geometrically blocked camera view is rejected or strongly downweighted.",
-      s6_gain: "Expected gain combines uncertainty reduction, visible target surface, boundary separation, and search-space discovery with visibility.",
-      s6_repeat: "Near-duplicate poses and faces with measured low gain receive a repeat penalty.",
-      s6_path: "Observed joint-path safety checks the robot links against occupancy from the current pose to the candidate pose.",
-      s6_mask_path: "A view is masked when reaching it would violate observed collision clearance, regardless of predicted information gain.",
-      s6_more: "The scorer repeats the complete visibility and safety calculation for every candidate.",
+      s6_los_ok: "When filtering is enabled, both frustum and clear-line ratios must meet their configured floors.",
+      s6_mask_los: "A failed visibility floor sets visibility score to zero but does not perform a robot path check.",
+      s6_gain: "Known-target and hidden-target modes use their actual separate heuristic score formulas.",
+      s6_repeat: "Visited names, nearby joint poses, and failed faces were filtered earlier; the stored repeat penalty is currently zero.",
+      s6_more: "The scorer repeats scratch FK, frustum, line-of-sight, and score calculation for each candidate.",
       s6_threshold: "The best ranked score must exceed the normal gain floor, while target-search mode uses a zero floor to avoid premature stopping.",
-      s6_none: "If no safe informative view survives, active-view search is marked exhausted with an explicit stop reason.",
-      s6_select: "The highest-ranked safe candidate is selected and its gain, visibility, geometry, and reason are logged.",
+      s6_none: "If no candidate clears the score threshold, the code records no_safe_or_informative_view even though path safety is checked later.",
+      s6_select: "The top-scored candidate is logged and then passed to capture_view for observed-path and live-contact guards.",
 
       s7_start: "A completed scan action is treated as new evidence, not as proof that the predicted information gain was correct.",
       s7_merge: "All successful observations are fused again, then occupancy, planning completion, blockers, and uncertainty are rebuilt from scratch.",
@@ -819,7 +1178,7 @@
       s7_budget_end: "When no view budget remains, the search is marked exhausted and passes its evidence to the final reveal-space decision.",
       s7_rank: "Every loop iteration ranks views from the newly fused state rather than reusing stale occupancy or uncertainty.",
       s7_candidate: "The current gain threshold determines whether a ranked candidate is informative enough to execute.",
-      s7_no_candidate: "No surviving candidate ends safe active search with a no-safe-or-informative-view reason.",
+      s7_no_candidate: "No candidate above the current score floor ends active search with the code's no_safe_or_informative_view reason.",
       s7_capture: "The selected view is executed under pre-motion occupancy guarding and live contact guarding, then its actual new points are counted.",
       s7_low_gain: "Actual target-point gain is compared with the minimum face-evidence threshold after the camera reaches the pose.",
       s7_suppress: "A low-gain view and its target face are suppressed so the next iteration explores a different direction.",
@@ -829,27 +1188,85 @@
       s7_occluder: "Reveal clearing requires at least one observed likely occluder derived from uncertainty, search hypotheses, or visible clutter.",
       s7_missing: "Reveal is requested when the target is missing, or when target evidence is sparse and unknown surface remains excessive.",
       s7_no_reveal: "A failed reveal predicate returns an explicit reason and leaves physical reveal clearing disabled for this state.",
-      s7_reveal: "A passed reveal predicate produces likely occluders and hidden-space hypotheses for clearing, followed by mandatory RGB-D rescanning."
+      s7_reveal: "A passed reveal predicate produces likely occluders and hidden-space hypotheses for clearing, followed by mandatory RGB-D rescanning.",
+
+      s8_start: "Size-aware clearing receives the latest observation state and optional preferred blocker names.",
+      s8_rank: "Observed blockers are ranked by search implication, certainty, confidence, footprint, and deterministic name order.",
+      s8_available: "At least one blocker must expose observed occupancy before a physical clear action can be assessed.",
+      s8_none: "No observed occupancy produces a fail-closed clear_action_unavailable result.",
+      s8_uncertain: "Uncertain occupancy is rejected unless the hidden-target survey enables the strict raw-bounds push fallback.",
+      s8_reject: "A blocker that fails the uncertainty gate is not physically manipulated.",
+      s8_order: "Observed size, gripper fit, support ratio, configuration, and search mode determine preferred and fallback actions.",
+      s8_action: "The orchestrator dispatches the next planned clear action as push or relocation.",
+      s8_push: "Protected pushing plans contact, platform containment, shadow retreat, obstacle clearance, IK, and whole-robot geometry before guarded execution.",
+      s8_relocate: "Relocation plans blocker grasp, transport, placement, and guarded execution from observed geometry.",
+      s8_acted: "A successful action returns immediately; a failed action may advance to a capability-compatible fallback.",
+      s8_fallback: "The action list is exhausted only after every allowed fallback has been attempted.",
+      s8_failed: "Failure preserves assessment, partial action records, and per-action failure details.",
+      s8_success: "Successful clearing creates pending_clear and requires a fresh perception cycle.",
+
+      s9_start: "Every post-clear cycle reruns the full RGB-D and active-view pipeline rather than reusing old grasp candidates.",
+      s9_search: "Search clears and ordinary clears use different post-action verification gates.",
+      s9_search_reloc: "Search relocation must be re-observed within thirty millimetres of the planned XY placement.",
+      s9_target_change: "Ordinary clear verification checks target center shift, point retention, and XY overlap.",
+      s9_verify_fail: "A failed relocation or target-change check ends the episode with an explicit reason.",
+      s9_ready: "Target evidence must be usable and reveal-space clearing must no longer be required.",
+      s9_search_again: "An unresolved target may trigger another size-aware search clear while action budget remains.",
+      s9_search_ok: "Only an executed search clear creates pending state and proceeds to another full scan.",
+      s9_workspace: "The target-centred capability region is checked against observed blocker occupancy before grasp planning.",
+      s9_intruder: "Any observed intruder in the target workspace must be cleared before GraspNet runs.",
+      s9_budget: "Workspace clearing is allowed only while easy clearing is enabled and scene action budget remains.",
+      s9_clear: "A successful workspace clear records pending evidence and loops through a complete rescan.",
+      s9_clear_ok: "A failed target-workspace clear ends the task instead of pretending the capability region is free.",
+      s9_grasp: "A verified target and clear capability region advance to grasp candidate generation.",
+
+      s10_start: "GraspNet consumes only the real visible target cloud; planning completion never enters network inference.",
+      s10_inference: "Normal candidates proceed to selection, while an empty or recoverable backend result may use geometric fallback.",
+      s10_fallback: "Geometric selection can derive fallback candidates from observed target cloud axes.",
+      s10_select: "Candidate selection applies observation-based clutter constraints, IK, open-path preflight, bilateral closure prediction, and failed-signature exclusion.",
+      s10_choice: "A missing acceptable choice enters bounded observation and clearing recovery.",
+      s10_attempt: "Physical execution records protected approach, closure, contacts, non-target motion, and lift evidence.",
+      s10_ok: "A successful grasp is provisional until whole-episode safety audit passes.",
+      s10_success: "Successful grasp execution exits the orchestration loop for final audit.",
+      s10_retry: "Selected failure reasons exclude the current signature and permit bounded alternative-candidate retries.",
+      s10_rescan: "At most one reactive active rescan is attempted before moving a blocker.",
+      s10_clear: "Only configured recoverable failures and remaining scene-action budget allow reactive clearing.",
+      s10_reactive: "Reactive clearing sets pending_clear and invalidates all pre-clear grasp planning state.",
+      s10_reactive_ok: "Only a successfully executed reactive clear may return to post-clear perception and verification.",
+      s10_rescan_loop: "The next orchestration cycle begins with complete perception and active-view reconstruction.",
+      s10_clear_loop: "The next cycle rescans and verifies the reactive clear before grasping again.",
+      s10_fail: "Unrecoverable or budget-exhausted grasp state becomes the provisional task failure.",
+
+      s11_start: "Finalization begins after success, failure, budget exhaustion, or interruption leaves the main loop.",
+      s11_interrupt: "Keyboard interruption closes visual resources and returns the dedicated interruption status.",
+      s11_130: "Interrupted execution returns process status 130.",
+      s11_audit: "All grasp attempts contribute to episode-wide non-target contact and motion safety metrics.",
+      s11_safe: "A provisional success is revoked when the episode contains intolerable non-target contact or motion.",
+      s11_override: "Safety override preserves the raw result reason and records the episode-level failure reason.",
+      s11_metrics: "Final result includes one-shot status, timings, attempts, clear actions, and stable failure evidence.",
+      s11_json: "Machine-readable output is optional and does not change the task result.",
+      s11_write: "The result file contains case, XML path, success, and the complete JSON-safe audit object.",
+      s11_exit: "The complete task returns zero on success and one on ordinary failure."
     });
 
     // Short labels used inside the SVG when English mode is active.
     // 英文模式下 SVG 节点使用的简短标题。
     const englishTitleByNode = Object.freeze({
-      s1_start: "Start Single-View Perception",
+      s1_start: "Enter Scene Perception",
       s1_rgbd: "Use RGB-D Perception?",
       s1_fallback: "Return Non-RGB-D Observation",
       s1_render: "Render Aligned Images",
-      s1_depth: "Depth Valid and Finite?",
+      s1_depth: "Depth Between 0.04 and 1.0 m?",
       s1_drop_depth: "Discard Invalid Depth Pixel",
       s1_backproject: "Back-Project With Pinhole Model",
-      s1_workspace: "Point Inside Workspace?",
-      s1_drop_space: "Discard Outside Point",
-      s1_target: "Target Segmentation Label?",
+      s1_workspace: "World Z Above Platform Limit?",
+      s1_drop_space: "Discard Point Below Platform",
+      s1_target: "Magenta RGB Target Pixel?",
       s1_add_target: "Append Target Point",
       s1_clutter: "Clutter Segmentation Label?",
       s1_add_clutter: "Append Object Point",
       s1_ignore: "Ignore Robot / Platform / Background",
-      s1_more: "More Pixels To Process?",
+      s1_more: "Complete Vectorized Mask Classification",
       s1_output: "Output Single-View Cloud",
 
       s2_start: "Enter Scene Perception",
@@ -871,8 +1288,8 @@
       s2_ready: "Output Latest Fused Scan",
 
       s3_start: "Input Per-Object Fused Clouds",
-      s3_points: "At Least Three Finite Points?",
-      s3_invalid: "Return Invalid Occupancy",
+      s3_points: "Finite Cloud Nonempty?",
+      s3_invalid: "Skip Empty Object Cloud",
       s3_raw: "Compute Raw Bounds",
       s3_quantile: "Compute Robust 5% / 95% Bounds",
       s3_voxel: "Downsample to 4 mm Voxels",
@@ -880,7 +1297,7 @@
       s3_pca: "Compute XY PCA-OBB",
       s3_axis: "Use Axis-Aligned Fallback",
       s3_views: "Multiple Source Views?",
-      s3_spread: "Center Spread Above 15 mm?",
+      s3_spread: "Too Few Points or Adaptive Spread Exceeded?",
       s3_uncertain: "Mark Occupancy Uncertain",
       s3_conf: "Compute Occupancy Confidence",
       s3_output: "Output Observed Occupancy",
@@ -891,48 +1308,44 @@
       s4_enough: "At Least Three Target Points?",
       s4_too_few: "Record Insufficient Evidence",
       s4_complete: "Generate Symmetric Completion",
-      s4_faces: "Sample Completed Target Faces",
-      s4_supported: "Surface Cell Supported?",
-      s4_known: "Count Known Surface Cell",
-      s4_unknown: "Count Unknown Surface Cell",
-      s4_more: "More Surface Cells?",
+      s4_faces: "Check Six Completed-Box Faces",
+      s4_supported: "Face Coverage Reaches One?",
+      s4_known: "Record Fully Supported Face",
+      s4_unknown: "Record Partly or Fully Unknown Face",
+      s4_more: "More Box Faces?",
       s4_ratio: "Compute Unknown Surface Ratio",
-      s4_blocker: "Grasp-Corridor Blocker Present?",
-      s4_occluded: "Record Occluder and Boundary",
+      s4_blocker: "Nearby Target Blocker Present?",
+      s4_occluded: "Record Nearest Occluder",
       s4_output: "Output Target Uncertainty",
 
       s5_start: "Start Dynamic NBV Generation",
-      s5_visible: "Target Sufficiently Visible?",
+      s5_visible: "Target Uncertainty Enabled?",
       s5_partial: "Generate Missing-Face Directions",
       s5_hidden: "Build Hidden-Target Hypotheses",
-      s5_survey: "Wide Survey Sufficient?",
-      s5_env: "Generate Wide-Area Views",
+      s5_survey: "Any Shadow Hypotheses?",
+      s5_env: "Return Empty Candidate List",
       s5_union: "Shared Shadow Vantage Exists?",
-      s5_look: "Generate Camera Look-At Pose",
+      s5_look: "Generate Joint Template or Camera Pose",
       s5_repeat: "Candidate Repeats Prior View?",
       s5_drop_repeat: "Discard Repeated Candidate",
-      s5_ik: "Solve Camera IK From Multiple Seeds",
-      s5_ik_ok: "IK and Joint Limits Valid?",
+      s5_ik: "Apply Candidate-Specific Refinement",
+      s5_ik_ok: "Candidate-Specific Gate Passed?",
       s5_drop_ik: "Discard Unreachable Candidate",
       s5_more: "More Directions or Hypotheses?",
-      s5_output: "Output Reachable View Pool",
+      s5_output: "Output Candidate View Pool",
 
-      s6_start: "Input Reachable Candidate",
+      s6_start: "Input Candidate",
       s6_scratch: "Run FK in Scratch State",
-      s6_frustum: "Compute Frustum Overlap",
-      s6_overlap: "Target or Boundary in Frustum?",
-      s6_mask_frustum: "Reject No-Overlap Candidate",
-      s6_voxels: "Build Occlusion Voxel Grid",
+      s6_frustum: "Compute Frustum and Workspace Coverage",
+      s6_voxels: "Prepare AABB or Voxel Occlusion",
       s6_los: "Trace Camera-to-Surface Rays",
-      s6_los_ok: "Enough Clear Rays?",
-      s6_mask_los: "Reject Blocked Candidate",
-      s6_gain: "Compute Visibility-Weighted Gain",
-      s6_repeat: "Near a Visited View?",
-      s6_path: "Joint Path Safe?",
-      s6_mask_path: "Mask Unsafe-Path Candidate",
+      s6_los_ok: "Visibility Floors Passed?",
+      s6_mask_los: "Set Visibility Score to Zero",
+      s6_gain: "Compute Mode-Specific Heuristic Score",
+      s6_repeat: "Store Candidate Score Fields",
       s6_more: "More Candidates To Score?",
       s6_threshold: "Best Score Above Gain Floor?",
-      s6_none: "No Safe Informative View",
+      s6_none: "No Candidate Above Score Floor",
       s6_select: "Select Highest-Ranked Candidate",
 
       s7_start: "Complete a New Scan",
@@ -946,7 +1359,7 @@
       s7_budget_end: "Stop: View Budget Exhausted",
       s7_rank: "Generate and Rank Fresh Candidates",
       s7_candidate: "Candidate Above Gain Floor?",
-      s7_no_candidate: "Stop: No Safe Informative View",
+      s7_no_candidate: "Stop: No Candidate Above Floor",
       s7_capture: "Execute Candidate and Measure Gain",
       s7_low_gain: "Actual Gain Below Minimum?",
       s7_suppress: "Suppress Low-Gain View and Face",
@@ -956,7 +1369,65 @@
       s7_occluder: "Observed Occluder Available?",
       s7_missing: "Target Missing or Still Unresolved?",
       s7_no_reveal: "Do Not Request Physical Reveal",
-      s7_reveal: "Request Reveal-Space Clearing"
+      s7_reveal: "Request Reveal-Space Clearing",
+
+      s8_start: "Enter Size-Aware Clearing",
+      s8_rank: "Rank Blockers From Observations",
+      s8_available: "Assessable Blocker Available?",
+      s8_none: "Clear Action Unavailable",
+      s8_uncertain: "Preferred Occupancy Uncertain?",
+      s8_reject: "Reject Uncertain Physical Clear",
+      s8_order: "Build Action Attempt Order",
+      s8_action: "Current Action Is Push?",
+      s8_push: "Plan and Execute Guarded Push",
+      s8_relocate: "Plan and Execute Relocation",
+      s8_acted: "Action Executed Successfully?",
+      s8_fallback: "Fallback Action Remaining?",
+      s8_failed: "Clear Action Failed",
+      s8_success: "Record Pending Clear and Rescan",
+
+      s9_start: "Begin Next Orchestration Cycle",
+      s9_search: "Search Clear?",
+      s9_search_reloc: "Search Relocation Within 30 mm?",
+      s9_target_change: "Target Change Acceptable?",
+      s9_verify_fail: "Post-Clear Verification Failed",
+      s9_ready: "Target Ready and Reveal Resolved?",
+      s9_search_again: "Run Another Search Clear",
+      s9_search_ok: "Search Clear Succeeded?",
+      s9_workspace: "Find Target-Workspace Blockers",
+      s9_intruder: "Target Workspace Blocked?",
+      s9_budget: "Scene Action Budget Available?",
+      s9_clear: "Clear Target Workspace",
+      s9_clear_ok: "Workspace Clear Succeeded?",
+      s9_grasp: "Advance to Grasp Planning",
+
+      s10_start: "Generate Grasps From Visible Cloud",
+      s10_inference: "GraspNet Returned Candidates?",
+      s10_fallback: "Generate Geometric-Axis Fallback",
+      s10_select: "Apply Observation-Based Candidate Selection",
+      s10_choice: "Acceptable Candidate Available?",
+      s10_attempt: "Execute Guarded Grasp and Lift",
+      s10_ok: "Grasp Task Succeeded?",
+      s10_success: "Advance to Whole-Episode Audit",
+      s10_retry: "Retry Another Candidate?",
+      s10_rescan: "Reactive Active Rescan Available?",
+      s10_clear: "Reactive Clear Allowed?",
+      s10_reactive: "Execute Reactive Size-Aware Clear",
+      s10_reactive_ok: "Reactive Clear Succeeded?",
+      s10_rescan_loop: "Return to Full Perception Loop",
+      s10_clear_loop: "Rescan After Reactive Clear",
+      s10_fail: "Grasp Task Failed",
+
+      s11_start: "Orchestration Loop Finished",
+      s11_interrupt: "User Interrupted?",
+      s11_130: "Return Exit Code 130",
+      s11_audit: "Aggregate Whole-Episode Safety",
+      s11_safe: "Provisional Success Has Safety Failure?",
+      s11_override: "Override Episode to Failure",
+      s11_metrics: "Write Final Metrics",
+      s11_json: "Result JSON Configured?",
+      s11_write: "Write Result JSON",
+      s11_exit: "Return Final Exit Code"
     });
 
     function n(id, col, row, kind, title, fn, summary, input, output, condition = "") {
@@ -975,6 +1446,16 @@
     const search = document.getElementById("search");
     const searchStatus = document.getElementById("search-status");
     const zoomLabel = document.getElementById("zoom-label");
+    const appRoot = document.querySelector(".app");
+    const catalogPage = document.getElementById("catalog-page");
+    const catalogBody = document.getElementById("catalog-body");
+    const catalogSearch = document.getElementById("catalog-search");
+    const catalogKind = document.getElementById("catalog-kind");
+    const catalogScope = document.getElementById("catalog-scope");
+    const catalogModule = document.getElementById("catalog-module");
+    const catalogResultCount = document.getElementById("catalog-result-count");
+    const catalogPayload = window.PROJECT_SYMBOL_CATALOG || { meta: {}, entries: [] };
+    const catalogEntries = Array.isArray(catalogPayload.entries) ? catalogPayload.entries : [];
 
     let activeSection = flowData[0];
     let selectedNode = null;
@@ -986,6 +1467,332 @@
     const rowGap = 116;
     const padX = 90;
     const padY = 70;
+
+    function catalogGroup(kind) {
+      if (kind === "cli" || kind === "constant") return "parameter";
+      if (kind === "class") return "class";
+      return "function";
+    }
+
+    function catalogKindLabel(kind) {
+      return ({
+        cli: "CLI 参数",
+        constant: "常量",
+        class: "类型",
+        function: "函数",
+        method: "方法",
+        nested: "内部函数"
+      })[kind] || kind;
+    }
+
+    const catalogWordMeanings = Object.freeze({
+      active: "主动", view: "视角", views: "视角", max: "最大", min: "最小",
+      target: "目标", surface: "表面", unknown: "未知", uncertainty: "不确定性",
+      workspace: "工作区", plane: "平面", coverage: "覆盖", gain: "增益",
+      case: "场景案例", scene: "场景", seed: "随机种子", model: "模型", scan: "扫描",
+      path: "路径", safety: "安全", safe: "安全", guard: "守卫",
+      camera: "相机", rgbd: "RGB-D", depth: "深度", point: "点", points: "点数",
+      cloud: "点云", grasp: "抓取", blocker: "障碍物", clutter: "障碍物",
+      occupancy: "占用", push: "推动", relocate: "搬移", relocation: "搬移",
+      distance: "距离", angle: "角度", threshold: "阈值", limit: "限制",
+      enabled: "是否启用", mode: "模式", count: "数量", size: "尺寸",
+      width: "宽度", height: "高度", radius: "半径", extent: "范围",
+      grid: "网格", voxel: "体素", resolution: "分辨率", tolerance: "容差",
+      contact: "接触", action: "动作", retry: "重试", attempts: "尝试次数",
+      result: "结果", output: "输出", input: "输入", file: "文件", dir: "目录",
+      record: "记录", recording: "录制", debug: "调试", json: "JSON",
+      randomize: "随机化", generated: "生成", default: "默认", home: "初始位姿",
+      observation: "观测", environment: "环境", search: "搜索", hidden: "隐藏",
+      frustum: "视锥", visibility: "可见性", line: "视线", los: "视线",
+      object: "物体", objects: "物体", geometry: "几何", clearance: "安全间距",
+      score: "评分", policy: "策略", candidate: "候选", candidates: "候选项",
+      steps: "步数", time: "时间", seconds: "秒", frame: "帧", frames: "帧数",
+      save: "保存", load: "加载", use: "使用", disable: "禁用", enable: "启用",
+      offsets: "关节偏移集合", supplemental: "补充", fovy: "垂直视场角",
+      friction: "摩擦参数", range: "取值范围", ratio: "比例", fraction: "比例",
+      probability: "概率", prob: "概率", margin: "裕量", err: "误差",
+      error: "误差", samples: "采样数", hold: "保持",
+      close: "闭合", open: "张开", approach: "接近", lift: "抬升",
+      dz: "竖直位移", bias: "偏置", rgba: "颜色", azimuth: "方位角",
+      elevation: "俯仰角", far: "远裁剪距离", session: "会话", cache: "缓存",
+      symmetric: "对称", completion: "补全", filter: "过滤", endpoint: "端点",
+      reveal: "揭露隐藏空间", survey: "环境普查", required: "是否必需",
+      bounds: "边界", face: "表面", faces: "各个表面", transform: "坐标变换",
+      pose: "位姿", poses: "位姿集合", joint: "关节", joints: "关节集合",
+      command: "控制指令", commands: "控制指令", mask: "像素掩码",
+      label: "类别标签", labels: "类别标签", metric: "评价指标",
+      normal: "法向量", normals: "法向量集合", world: "世界坐标",
+      local: "局部坐标", map: "映射", state: "状态", status: "状态"
+    });
+
+    const catalogExactMeanings = Object.freeze({
+      HOME: "机器人整体的默认位姿，六个值依次控制底座、肩、肘、腕、腕部滚转和夹爪；它是启动观察、逆运动学求解和安全回撤共同使用的姿态基准。",
+      PLAT_TOP: "平台顶面在世界坐标系中的高度，用于过滤平台下方深度点、锚定目标补全和限定工作空间。",
+      PLATFORM_X_RANGE: "平台在世界坐标 X 方向上的有效范围，用于生成场景和限定可操作区域。",
+      PLATFORM_Y_RANGE: "平台在世界坐标 Y 方向上的有效范围，用于生成场景和限定可操作区域。",
+      PLATFORM_FRICTION: "平台接触面的摩擦参数，用于决定仿真中的物体支撑、推动阻力和滑动行为。",
+      OBSERVATION_OFFSETS: "相对于 HOME 的常规腕部相机扫描关节偏移表；每组六维偏移生成一个实际的启动观察位姿。",
+      ENVIRONMENT_SCAN_FOVY: "环境普查扫描临时采用的腕部相机垂直视场角，用较低的目标点密度换取更大的平台覆盖。",
+      WORKSPACE_SCAN_GRID_RESOLUTION: "把工作平面离散成覆盖网格时，每个网格单元的边长。",
+      WORKSPACE_SCAN_MIN_PLANE_COVERAGE: "环境普查允许结束前，视角集合至少需要覆盖的工作平面比例。",
+      WORKSPACE_SCAN_MAX_EXTRA_VIEWS: "基础环境普查仍未达到覆盖要求时，最多允许追加尝试的补充扫描视角数。",
+      HIDDEN_TARGET_ENVIRONMENT_SURVEY_ENABLED: "控制常规启动扫描看不到足够目标点时，是否执行面向整个平台的广角环境普查。",
+      ENVIRONMENT_SCAN_MIN_VIEWS: "环境普查判定完成所要求的最少成功独立视角数，用于避免只从同一方向观察障碍。",
+      ENVIRONMENT_OBSERVATION_OFFSETS: "相对于 HOME 的基础环境普查关节偏移表，提供广角平台扫描的初始候选池。",
+      ENVIRONMENT_SUPPLEMENTAL_OFFSETS: "基础普查覆盖不足时使用的补充关节偏移表，用来填补平台边缘和高侧区域。",
+      RGBD_WIDTH: "腕部 RGB-D 图像的水平像素数量，参与相机投影、点云反投影和视锥计算。",
+      RGBD_HEIGHT: "腕部 RGB-D 图像的垂直像素数量，参与相机投影、点云反投影和视锥计算。",
+      PERCEPTION_MODE: "感知管线的默认输入模式，决定使用 RGB-D 观测流程还是兼容的特权感知路径。",
+      OBSERVATION_MODE: "扫描流程的默认运行模式，决定只使用单一启动视角还是启用多视角与主动补扫。",
+      MIN_TARGET_POINTS: "融合目标点云被认为具有基本可用证据时所需的最少真实目标点数。",
+      TARGET_SYMMETRIC_COMPLETION_ENABLED: "控制是否根据真实可见目标点生成仅供规划使用的对称目标补全。",
+      TARGET_SYMMETRIC_COMPLETION_MIN_EXTENT: "目标补全盒在 X、Y、Z 三个方向上允许采用的最小物理尺寸。",
+      TARGET_SYMMETRIC_COMPLETION_GRID: "目标补全盒在 X、Y、Z 三个方向上的采样数量，决定生成多少规划补全点。",
+      TARGET_SYMMETRIC_COMPLETION_Z_ANCHOR: "目标补全盒底面采用的世界坐标高度，通常锚定在平台顶面。",
+      ACTIVE_VIEW_PLANNING_ENABLED: "控制是否根据当前 RGB-D 证据动态生成和选择下一最佳观察视角。",
+      ACTIVE_VIEW_MAX_VIEWS: "一次感知回合最多允许执行的动态主动补扫视角数。",
+      ACTIVE_VIEW_MIN_GAIN: "普通目标主动视角被允许执行时所需的最低预期信息增益。",
+      ACTIVE_VIEW_MAX_UNKNOWN_SURFACE_RATIO: "允许停止目标补扫的最大未知表面比例；超过该值会继续寻找新视角。",
+      ACTIVE_VIEW_MIN_FACE_POINTS: "一次视角或一个目标表面被认为获得有效观测证据时所需的最低目标点数。"
+    });
+
+    function catalogHasChinese(value) {
+      return /[\u3400-\u9fff]/.test(String(value || ""));
+    }
+
+    function catalogTokens(name) {
+      return String(name || "")
+        .replace(/^--?/, "")
+        .replace(/[().,]/g, "_")
+        .split(/[_\-.]+/)
+        .filter(Boolean);
+    }
+
+    function catalogNaturalLabel(name, omit = new Set()) {
+      const translated = catalogTokens(name)
+        .filter((token) => !omit.has(token.toLowerCase()))
+        .map((token) => catalogWordMeanings[token.toLowerCase()] || "")
+        .filter(Boolean)
+        .join("");
+      return translated || "对应数据";
+    }
+
+    function catalogUnit(name) {
+      const upper = String(name || "").toUpperCase();
+      if (upper.includes("RGBA")) return "数值是归一化 RGBA 颜色分量";
+      if (upper.includes("RGBD_WIDTH") || upper.includes("RGBD_HEIGHT")) return "单位是像素";
+      if (upper.includes("GRID_RESOLUTION")) return "空间单位是米";
+      if (upper.includes("FOVY") || upper.includes("_DEG") || upper.includes("DEGREES") || upper.includes("AZIMUTH") || upper.includes("ELEVATION")) return "角度单位是度";
+      if (upper.includes("SECONDS") || upper.includes("HOLD_SECONDS")) return "时间单位是秒";
+      if (/(RATIO|FRACTION|PROB|WEIGHT|COS|COVERAGE|CONFIDENCE)/.test(upper)) return "它是无量纲比例或权重";
+      if (/(POINTS|SAMPLES|VIEWS|STEPS|CANDIDATES|OBJECTS|ATTEMPTS|SHOVES)$/.test(upper)) return "它表示离散数量";
+      if (/(DISTANCE|MARGIN|CLEARANCE|RADIUS|GAP|_DZ|HEIGHT|WIDTH|EXTENT|LIFT|TRAVEL|ADVANCE|OVERSHOOT|KEEP_OUT|TOLERANCE)$/.test(upper)) return "空间单位是米";
+      return "";
+    }
+
+    function catalogParameterMeaning(entry) {
+      const name = String(entry.name || "");
+      const upper = name.toUpperCase();
+      const detail = String(entry.detail || "");
+      const isCli = entry.kind === "cli";
+      const origin = isCli
+        ? "由操作员通过命令行提供；省略时采用右侧所示默认配置"
+        : detail.startsWith("cfg.")
+          ? `从核心配置 ${detail} 引用`
+          : entry.source === "core/config.py"
+            ? "由 core/config.py 人工配置"
+            : `由 ${entry.source} 在模块加载时定义`;
+
+      const sourceMeaning = String(entry.meaning || "");
+      let physical = "";
+      if (catalogExactMeanings[name]) {
+        physical = catalogExactMeanings[name];
+      } else if (catalogHasChinese(sourceMeaning) && !sourceMeaning.startsWith("按名称直接表示：")) {
+        physical = sourceMeaning.replace(/^中文[:：]\s*/, "");
+      } else if (upper.includes("ENABLED") || detail === "True" || detail === "False") {
+        physical = `它决定${catalogNaturalLabel(name, new Set(["enabled"]))}是否启用`;
+      } else if (upper.includes("_MAX_") || upper.startsWith("MAX_")) {
+        physical = `它规定${catalogNaturalLabel(name, new Set(["max"]))}允许的最大值`;
+      } else if (upper.includes("_MIN_") || upper.startsWith("MIN_")) {
+        physical = `它规定${catalogNaturalLabel(name, new Set(["min"]))}必须达到的最小值`;
+      } else if (upper.endsWith("_RANGE")) {
+        physical = `它规定${catalogNaturalLabel(name, new Set(["range"]))}允许采用的上下界`;
+      } else if (upper.endsWith("_OFFSETS")) {
+        physical = `它保存${catalogNaturalLabel(name, new Set(["offsets"]))}相对于基准位姿的关节偏移集合`;
+      } else if (upper.endsWith("_RATIO") || upper.endsWith("_FRACTION")) {
+        physical = `它表示${catalogNaturalLabel(name, new Set(["ratio", "fraction"]))}在整体中的比例`;
+      } else if (upper.endsWith("_MARGIN") || upper.endsWith("_CLEARANCE")) {
+        physical = `它规定${catalogNaturalLabel(name, new Set(["margin", "clearance"]))}使用的安全余量`;
+      } else if (upper.endsWith("_STEPS") || upper.endsWith("_SAMPLES") || upper.endsWith("_VIEWS")) {
+        physical = `它规定${catalogNaturalLabel(name, new Set(["steps", "samples", "views"]))}需要使用的离散数量`;
+      } else {
+        physical = `它控制或描述${catalogNaturalLabel(name)}在当前流程中的取值`;
+      }
+
+      const unit = catalogUnit(name);
+      const cleanPhysical = physical.replace(/[。；;]+$/, "");
+      return `${origin}；物理意义：${cleanPhysical}${unit ? `；${unit}` : ""}。`;
+    }
+
+    function catalogFunctionMeaning(entry) {
+      const sourceMeaning = String(entry.meaning || "");
+      if (catalogHasChinese(sourceMeaning) && !sourceMeaning.startsWith("按名称直接表示：")) {
+        return `作用：${sourceMeaning.replace(/^中文[:：]\s*/, "")}`;
+      }
+
+      const tokens = catalogTokens(entry.name);
+      const verb = (tokens[0] || "").toLowerCase();
+      const actionVerbs = new Set([
+        "get", "set", "build", "make", "create", "generate", "rank", "choose",
+        "select", "check", "validate", "compute", "calculate", "capture", "render",
+        "perceive", "merge", "execute", "run", "write", "load", "save"
+      ]);
+      const object = catalogNaturalLabel((actionVerbs.has(verb) ? tokens.slice(1) : tokens).join("_"));
+      const templates = {
+        get: `从输入或当前状态中获取${object}并返回`,
+        set: `把${object}更新到指定状态`,
+        build: `根据输入证据构建${object}并返回结构化结果`,
+        make: `根据输入创建${object}`,
+        create: `根据输入创建${object}`,
+        generate: `根据输入生成${object}候选或数据`,
+        rank: `根据当前证据为${object}计算评分并返回排序结果`,
+        choose: `根据约束从输入中选择${object}`,
+        select: `根据约束从输入中选择${object}`,
+        check: `检查${object}是否满足条件并返回判断结果`,
+        validate: `验证${object}是否有效并报告原因`,
+        compute: `根据输入计算${object}并返回数值结果`,
+        calculate: `根据输入计算${object}并返回数值结果`,
+        capture: `控制传感器采集${object}并返回真实观测`,
+        render: `根据当前相机状态渲染${object}并返回图像数据`,
+        perceive: `从传感器输入中提取${object}并返回观测结果`,
+        merge: `把多个输入来源的${object}融合为统一结果`,
+        execute: `执行${object}动作并返回执行结果与安全记录`,
+        run: `运行${object}完整步骤并返回结果`,
+        write: `把${object}写入指定输出位置`,
+        load: `从外部位置加载${object}`,
+        save: `把${object}保存到指定位置`
+      };
+      return `${templates[verb] || `根据右侧签名提供的输入，处理${object}并返回计算结果`}；输入来源和默认值见右侧函数签名。`;
+    }
+
+    function catalogMeaning(entry) {
+      if (catalogGroup(entry.kind) === "parameter") return catalogParameterMeaning(entry);
+      if (entry.kind === "class") {
+        const sourceMeaning = String(entry.meaning || "");
+        if (catalogHasChinese(sourceMeaning) && !sourceMeaning.startsWith("按名称直接表示：")) {
+          return `数据意义：${sourceMeaning}`;
+        }
+        return `数据意义：用于集中保存${catalogNaturalLabel(entry.name)}相关状态，字段和默认结构见右侧定义。`;
+      }
+      return catalogFunctionMeaning(entry);
+    }
+
+    function appendCatalogCell(row, text, className = "") {
+      const cell = document.createElement("td");
+      if (className) cell.className = className;
+      cell.textContent = String(text ?? "");
+      row.appendChild(cell);
+      return cell;
+    }
+
+    function renderCatalog() {
+      const query = catalogSearch.value.trim().toLowerCase();
+      const selectedKind = catalogKind.value;
+      const selectedScope = catalogScope.value;
+      const selectedModule = catalogModule.value;
+      const filtered = catalogEntries.filter((entry) => {
+        if (selectedKind && catalogGroup(entry.kind) !== selectedKind) return false;
+        if (selectedScope && entry.scope !== selectedScope) return false;
+        if (selectedModule && entry.source !== selectedModule) return false;
+        if (!query) return true;
+        return [
+          entry.name,
+          entry.meaning,
+          entry.detail,
+          entry.source,
+          entry.scope,
+          catalogKindLabel(entry.kind)
+        ].join(" ").toLowerCase().includes(query);
+      });
+
+      const fragment = document.createDocumentFragment();
+      if (!filtered.length) {
+        const row = document.createElement("tr");
+        const cell = appendCatalogCell(row, "没有符合当前条件的条目。", "catalog-empty");
+        cell.colSpan = 5;
+        fragment.appendChild(row);
+      } else {
+        filtered.forEach((entry) => {
+          const row = document.createElement("tr");
+
+          const kindCell = document.createElement("td");
+          const badge = document.createElement("span");
+          badge.className = `catalog-kind ${catalogGroup(entry.kind)}`;
+          badge.textContent = catalogKindLabel(entry.kind);
+          kindCell.appendChild(badge);
+          row.appendChild(kindCell);
+
+          const nameCell = document.createElement("td");
+          const nameCode = document.createElement("code");
+          nameCode.textContent = entry.name;
+          nameCell.appendChild(nameCode);
+          const scope = document.createElement("div");
+          scope.className = "catalog-detail";
+          scope.textContent = entry.scope;
+          nameCell.appendChild(scope);
+          row.appendChild(nameCell);
+
+          appendCatalogCell(row, catalogMeaning(entry));
+
+          const detailCell = document.createElement("td");
+          const detailCode = document.createElement("code");
+          detailCode.textContent = entry.detail || "—";
+          detailCell.appendChild(detailCode);
+          row.appendChild(detailCell);
+
+          const sourceCell = document.createElement("td");
+          const sourceCode = document.createElement("code");
+          sourceCode.textContent = `${entry.source}:${entry.line}`;
+          sourceCell.appendChild(sourceCode);
+          row.appendChild(sourceCell);
+
+          fragment.appendChild(row);
+        });
+      }
+
+      catalogBody.replaceChildren(fragment);
+      catalogResultCount.textContent = `显示 ${filtered.length} / ${catalogEntries.length} 项`;
+    }
+
+    function initializeCatalog() {
+      const meta = catalogPayload.meta || {};
+      document.getElementById("catalog-total").textContent = String(meta.entries || catalogEntries.length);
+      document.getElementById("catalog-functions").textContent = String(meta.functions || 0);
+      document.getElementById("catalog-parameters").textContent = String((meta.constants || 0) + (meta.cli || 0));
+      document.getElementById("catalog-classes").textContent = String(meta.classes || 0);
+      document.getElementById("catalog-files").textContent = String(meta.pythonFiles || 0);
+
+      [...new Set(catalogEntries.map((entry) => entry.source))].sort().forEach((source) => {
+        const option = document.createElement("option");
+        option.value = source;
+        option.textContent = source;
+        catalogModule.appendChild(option);
+      });
+
+      renderCatalog();
+    }
+
+    function setCatalogOpen(open) {
+      appRoot.classList.toggle("catalog-open", open);
+      catalogPage.hidden = !open;
+      document.getElementById("catalog-toggle").setAttribute("aria-pressed", String(open));
+      if (open) {
+        renderCatalog();
+        requestAnimationFrame(() => catalogSearch.focus());
+      } else {
+        requestAnimationFrame(fitDiagram);
+      }
+    }
 
     function svgElement(name, attrs = {}) {
       const element = document.createElementNS(NS, name);
@@ -1299,12 +2106,16 @@
       const english = detailLanguage === "en";
       const decisionCount = flowData.reduce((sum, section) => sum + section.nodes.filter((node) => node.kind === "decision").length, 0);
       document.documentElement.lang = english ? "en" : "zh-CN";
-      document.title = english ? "RGB-D Occupancy and Active-View Detailed Flowchart" : "RGB-D 障碍占用与主动视角详细流程图";
-      document.getElementById("page-title").textContent = english ? "RGB-D Occupancy and Active-View Detailed Flowchart" : "RGB-D 障碍占用与主动视角详细流程图";
-      document.getElementById("page-subtitle").textContent = english ? "Select any node to inspect its function, inputs, condition, outputs, and branches" : "RGB-D Occupancy & Active-View Decision Flow · 点击节点查看函数、输入、条件与输出";
-      document.getElementById("stage-chip").textContent = english ? "7 stages" : "7 个阶段";
+      document.title = english ? "Complete RGB-D Active-View, Clearing, and Grasp Task Flow" : "RGB-D 主动视角、清障与抓取完整任务流程图";
+      document.getElementById("page-title").textContent = english ? "Complete RGB-D Active-View, Clearing, and Grasp Task Flow" : "RGB-D 主动视角、清障与抓取完整任务流程图";
+      document.getElementById("page-subtitle").textContent = english ? "Scan → Active View → Clear → Rescan → Grasp → Audit · Select a node for exact code logic" : "Scan → Active View → Clear → Rescan → Grasp → Audit · 点击节点查看真实函数、输入、条件与输出";
+      document.getElementById("stage-chip").textContent = english ? `${flowData.length} stages` : `${flowData.length} 个阶段`;
       document.getElementById("decision-total").textContent = english ? `${decisionCount} decisions` : `${decisionCount} 个判断`;
       document.getElementById("observation-chip").textContent = english ? "Robot-observable information only" : "仅使用机器人可观测信息";
+      document.getElementById("catalog-toggle").textContent = english ? "Functions & parameters" : "函数与参数";
+      document.getElementById("catalog-toolbar-toggle").textContent = english ? "Index" : "总览";
+      document.getElementById("catalog-toolbar-toggle").title = english ? "View all functions and parameters" : "查看全部函数与参数";
+      document.getElementById("catalog-toolbar-toggle").setAttribute("aria-label", document.getElementById("catalog-toolbar-toggle").title);
       document.getElementById("pipeline-heading").textContent = english ? "Pipeline stages" : "Pipeline / 流程阶段";
       document.getElementById("legend-heading").textContent = english ? "Legend" : "Legend / 图例";
       document.getElementById("legend-process-text").textContent = english ? "Process function" : "处理函数 / Process";
@@ -1315,7 +2126,7 @@
       document.getElementById("legend-no-text").textContent = english ? "No" : "否 / No";
       search.placeholder = english ? "Search functions, conditions, or outputs..." : "搜索函数、条件或输出…";
       search.setAttribute("aria-label", english ? "Search flowchart nodes" : "搜索流程节点");
-      diagram.setAttribute("aria-label", english ? "RGB-D occupancy and active-view detailed flowchart" : "RGB-D 障碍占用与主动视角详细流程图");
+      diagram.setAttribute("aria-label", english ? "Complete RGB-D active-view, clearing, and grasp task flow" : "RGB-D 主动视角、清障与抓取完整任务流程图");
       const toggle = document.getElementById("language-toggle");
       toggle.textContent = english ? "中" : "EN";
       toggle.title = english ? "切换整个流程图为中文" : "Switch the entire flowchart to English";
@@ -1348,6 +2159,19 @@
     document.getElementById("zoom-out").addEventListener("click", () => setZoom(zoom - 0.1));
     document.getElementById("fit").addEventListener("click", fitDiagram);
     document.getElementById("print").addEventListener("click", () => window.print());
+    document.getElementById("catalog-toggle").addEventListener("click", () => {
+      setCatalogOpen(!appRoot.classList.contains("catalog-open"));
+    });
+    document.getElementById("catalog-toolbar-toggle").addEventListener("click", () => setCatalogOpen(true));
+    document.getElementById("catalog-close").addEventListener("click", () => setCatalogOpen(false));
+    [catalogSearch, catalogKind, catalogScope, catalogModule].forEach((control) => {
+      control.addEventListener(control === catalogSearch ? "input" : "change", renderCatalog);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && appRoot.classList.contains("catalog-open")) {
+        setCatalogOpen(false);
+      }
+    });
     document.getElementById("language-toggle").addEventListener("click", () => {
       detailLanguage = detailLanguage === "zh" ? "en" : "zh";
       renderLanguageUI();
@@ -1382,6 +2206,7 @@
     canvas.addEventListener("pointerup", () => { drag = null; canvas.classList.remove("dragging"); });
     canvas.addEventListener("pointercancel", () => { drag = null; canvas.classList.remove("dragging"); });
 
+    initializeCatalog();
     renderLanguageUI();
     renderChapterList();
     renderDiagram();
