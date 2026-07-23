@@ -1,0 +1,983 @@
+"""Dynamic next-best-view planning for unexplored workplane regions.
+
+Inputs / 输入:
+    A merged RGB-D scan from ``clutter_perception.merge_views()``, current
+    robot state, and previously executed scan qposes.
+    输入为融合后的 RGB-D 扫描、机器人当前状态和已访问扫描姿态。
+
+Outputs / 输出:
+    ``WorkspaceCoverageState`` describes measured/accounted/unknown platform
+    cells. ``plan_next_workspace_view()`` returns one online-generated camera
+    action plus a JSON-safe audit. No case name, fixed env pose, object qpos, or
+    simulator body pose is consumed.
+    输出真实覆盖状态和一个在线生成的相机动作；不读取场景名或物体真值。
+
+Program flow / 程序流程:
+    measured plane cells -> unknown connected frontiers -> camera look-at specs
+    -> coarse gain ordering -> robot-only IK -> frustum/voxel LOS
+    -> observed-occupancy guard -> unknown-workplane hard guard -> best view.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+from typing import Iterable
+
+import numpy as np
+
+import active_view_planning
+import clutter_perception
+import config as cfg
+import observed_path_safety
+import robot_observation
+
+
+@dataclass(frozen=True)
+class WorkspaceFrontier:
+    """One connected unexplored region on the measured workplane grid."""
+
+    frontier_id: str
+    cells: frozenset[int]
+    boundary_cells: frozenset[int]
+    center_xy: np.ndarray
+    known_side_direction: np.ndarray
+    area: float
+
+    def to_json(self) -> dict[str, object]:
+        """Implement the module's to json operation.
+
+        实现本模块的`to``json`功能。
+
+        English contract / 英文契约:
+            Purpose: ``WorkspaceFrontier.to_json`` implements the to json step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``len``, ``np.round(self.center_xy, 5).tolist``, ``np.round``, ``np.round(self.known_side_direction, 5).tolist``, ``float``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``WorkspaceFrontier.to_json`` 实现`to``json`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``len``、``np.round(self.center_xy, 5).tolist``、``np.round``、``np.round(self.known_side_direction, 5).tolist``、``float``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return {
+            "frontier_id": self.frontier_id,
+            "cell_count": len(self.cells),
+            "boundary_cell_count": len(self.boundary_cells),
+            "center_xy": np.round(self.center_xy, 5).tolist(),
+            "known_side_direction": np.round(self.known_side_direction, 5).tolist(),
+            "area": float(self.area),
+        }
+
+
+@dataclass(frozen=True)
+class WorkspaceCoverageState:
+    """Immutable coverage snapshot valid for one physical scene epoch."""
+
+    scene_epoch: int
+    resolution: float
+    shape: tuple[int, int]
+    observed_plane_cells: frozenset[int]
+    obstacle_footprint_cells: frozenset[int]
+    accounted_cells: frozenset[int]
+    unknown_cells: frozenset[int]
+    plane_coverage_ratio: float
+    accounted_coverage_ratio: float
+    frontiers: tuple[WorkspaceFrontier, ...]
+    successful_distinct_views: int
+
+    def to_json(self) -> dict[str, object]:
+        """Implement the module's to json operation.
+
+        实现本模块的`to``json`功能。
+
+        English contract / 英文契约:
+            Purpose: ``WorkspaceCoverageState.to_json`` implements the to json step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``list``, ``len``, ``item.to_json``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``WorkspaceCoverageState.to_json`` 实现`to``json`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``list``、``len``、``item.to_json``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return {
+            "scene_epoch": self.scene_epoch,
+            "resolution": self.resolution,
+            "shape": list(self.shape),
+            "observed_plane_cells": len(self.observed_plane_cells),
+            "obstacle_footprint_cells": len(self.obstacle_footprint_cells),
+            "accounted_cells": len(self.accounted_cells),
+            "unknown_cells": len(self.unknown_cells),
+            "plane_coverage_ratio": self.plane_coverage_ratio,
+            "accounted_coverage_ratio": self.accounted_coverage_ratio,
+            "successful_distinct_views": self.successful_distinct_views,
+            "frontiers": [item.to_json() for item in self.frontiers],
+        }
+
+
+@dataclass(frozen=True)
+class WorkspaceViewCandidate:
+    """One dynamically generated, reachable, and guarded camera action."""
+
+    name: str
+    qpos: np.ndarray
+    frontier_id: str
+    camera_position: np.ndarray
+    look_at: np.ndarray
+    score: float
+    expected_gain: float
+    predicted_new_cells: frozenset[int]
+    predicted_frontier_cells: int
+    motion_cost: float
+    position_error: float
+    angular_error: float
+
+    def to_json(self) -> dict[str, object]:
+        """Implement the module's to json operation.
+
+        实现本模块的`to``json`功能。
+
+        English contract / 英文契约:
+            Purpose: ``WorkspaceViewCandidate.to_json`` implements the to json step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``np.round(self.qpos, 5).tolist``, ``np.round``, ``np.round(self.camera_position, 5).tolist``, ``np.round(self.look_at, 5).tolist``, ``float``, ``len``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``WorkspaceViewCandidate.to_json`` 实现`to``json`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``np.round(self.qpos, 5).tolist``、``np.round``、``np.round(self.camera_position, 5).tolist``、``np.round(self.look_at, 5).tolist``、``float``、``len``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return {
+            "name": self.name,
+            "qpos": np.round(self.qpos, 5).tolist(),
+            "frontier_id": self.frontier_id,
+            "camera_position": np.round(self.camera_position, 5).tolist(),
+            "look_at": np.round(self.look_at, 5).tolist(),
+            "score": float(self.score),
+            "expected_gain": float(self.expected_gain),
+            "predicted_new_cells": len(self.predicted_new_cells),
+            "predicted_frontier_cells": self.predicted_frontier_cells,
+            "motion_cost": self.motion_cost,
+            "position_error": self.position_error,
+            "angular_error": self.angular_error,
+        }
+
+
+@dataclass(frozen=True)
+class WorkspaceViewDecision:
+    """Selected action and complete planner audit for one NBV iteration."""
+
+    selected: WorkspaceViewCandidate | None
+    candidates: tuple[WorkspaceViewCandidate, ...]
+    rejected: tuple[dict[str, object], ...]
+    planning_time_s: float
+    stop_reason: str
+
+    def to_json(self) -> dict[str, object]:
+        """Implement the module's to json operation.
+
+        实现本模块的`to``json`功能。
+
+        English contract / 英文契约:
+            Purpose: ``WorkspaceViewDecision.to_json`` implements the to json step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``self.selected.to_json``, ``item.to_json``, ``list``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``WorkspaceViewDecision.to_json`` 实现`to``json`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``self.selected.to_json``、``item.to_json``、``list``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return {
+            "selected": None if self.selected is None else self.selected.to_json(),
+            "candidates": [item.to_json() for item in self.candidates],
+            "rejected": list(self.rejected),
+            "planning_time_s": self.planning_time_s,
+            "stop_reason": self.stop_reason,
+        }
+
+
+@dataclass(frozen=True)
+class _VantageSpec:
+    name: str
+    frontier: WorkspaceFrontier
+    camera_position: np.ndarray
+    look_at: np.ndarray
+    coarse_score: float
+
+
+def _cell_neighbors(cell: int, shape: tuple[int, int]) -> tuple[int, ...]:
+    """Implement the module's cell neighbors operation.
+
+    实现本模块的`cell``neighbors`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_cell_neighbors`` implements the cell neighbors step.
+        Inputs: ``cell``, ``shape``.
+        Output: Returns ``tuple[int, ...]``.
+        Flow: directly calls ``divmod``, ``int``, ``result.append``, ``tuple``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_cell_neighbors`` 实现`cell``neighbors`步骤。
+        输入：``cell``、``shape``。
+        输出：返回 ``tuple[int, ...]``。
+        流程：直接调用 ``divmod``、``int``、``result.append``、``tuple``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+    rows, cols = shape
+    y, x = divmod(int(cell), cols)
+    result = []
+    for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        ny, nx = y + dy, x + dx
+        if 0 <= ny < rows and 0 <= nx < cols:
+            result.append(ny * cols + nx)
+    return tuple(result)
+
+
+def _cell_centers(cells: Iterable[int], shape: tuple[int, int], resolution: float) -> np.ndarray:
+    """Implement the module's cell centers operation.
+
+    实现本模块的`cell``centers`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_cell_centers`` implements the cell centers step.
+        Inputs: ``cells``, ``shape``, ``resolution``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``sorted``, ``set``, ``int``, ``len``, ``np.empty``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_cell_centers`` 实现`cell``centers`步骤。
+        输入：``cells``、``shape``、``resolution``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``sorted``、``set``、``int``、``len``、``np.empty``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
+    ids = np.asarray(sorted(set(int(cell) for cell in cells)), dtype=np.int64)
+    if len(ids) == 0:
+        return np.empty((0, 2), dtype=np.float64)
+    _, cols = shape
+    y, x = np.divmod(ids, cols)
+    return np.column_stack(
+        [
+            float(cfg.PLATFORM_X_RANGE[0]) + (x + 0.5) * resolution,
+            float(cfg.PLATFORM_Y_RANGE[0]) + (y + 0.5) * resolution,
+        ]
+    )
+
+
+def build_workspace_frontiers(
+    unknown_cells: Iterable[int],
+    shape: tuple[int, int],
+    resolution: float,
+    accounted_cells: Iterable[int] = (),
+) -> tuple[WorkspaceFrontier, ...]:
+    """Build connected known/unknown boundaries without case-specific labels.
+
+    English contract / 英文契约:
+        Purpose: ``build_workspace_frontiers`` implements the build workspace frontiers step.
+        Inputs: ``unknown_cells``, ``shape``, ``resolution``, ``accounted_cells``.
+        Output: Returns ``tuple[WorkspaceFrontier, ...]``.
+        Flow: directly calls ``int``, ``any``, ``_cell_neighbors``, ``min``, ``remaining.remove``, ``stack.pop``; contains 7 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``build_workspace_frontiers`` 实现建立工作区`frontiers`步骤。
+        输入：``unknown_cells``、``shape``、``resolution``、``accounted_cells``。
+        输出：返回 ``tuple[WorkspaceFrontier, ...]``。
+        流程：直接调用 ``int``、``any``、``_cell_neighbors``、``min``、``remaining.remove``、``stack.pop``；包含 7 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+
+    unknown = {int(cell) for cell in unknown_cells}
+    accounted = {int(cell) for cell in accounted_cells}
+    frontier_cells = {
+        cell
+        for cell in unknown
+        if any(neighbor in accounted for neighbor in _cell_neighbors(cell, shape))
+    }
+    remaining = frontier_cells or unknown
+    components: list[set[int]] = []
+    while remaining:
+        seed = min(remaining)
+        remaining.remove(seed)
+        component = {seed}
+        stack = [seed]
+        while stack:
+            current = stack.pop()
+            for neighbor in _cell_neighbors(current, shape):
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    component.add(neighbor)
+                    stack.append(neighbor)
+        if len(component) >= int(cfg.GLOBAL_FRONTIER_MIN_CELLS):
+            components.append(component)
+    components.sort(key=lambda cells: (-len(cells), min(cells)))
+    frontiers = []
+    for index, cells in enumerate(components):
+        boundary = {
+            cell
+            for cell in cells
+            if any(neighbor not in cells for neighbor in _cell_neighbors(cell, shape))
+        }
+        centers = _cell_centers(cells, shape, resolution)
+        center_xy = np.mean(centers, axis=0)
+        known_centers = _cell_centers(accounted, shape, resolution)
+        if len(known_centers):
+            nearest_known = known_centers[
+                int(np.argmin(np.linalg.norm(known_centers - center_xy, axis=1)))
+            ]
+            known_direction = nearest_known - center_xy
+            known_direction /= max(float(np.linalg.norm(known_direction)), 1e-9)
+        else:
+            known_direction = np.array([-1.0, 0.0], dtype=np.float64)
+        frontiers.append(
+            WorkspaceFrontier(
+                frontier_id=f"frontier_{index:02d}",
+                cells=frozenset(cells),
+                boundary_cells=frozenset(boundary),
+                center_xy=center_xy,
+                known_side_direction=known_direction,
+                area=float(len(cells) * resolution * resolution),
+            )
+        )
+    return tuple(frontiers)
+
+
+def build_workspace_coverage(
+    scan: dict[str, object],
+    *,
+    scene_epoch: int = 0,
+) -> WorkspaceCoverageState:
+    """Build a coverage snapshot from measured RGB-D fields only.
+
+    English contract / 英文契约:
+        Purpose: ``build_workspace_coverage`` implements the build workspace coverage step.
+        Inputs: ``scan``, ``scene_epoch``.
+        Output: Returns ``WorkspaceCoverageState``.
+        Flow: directly calls ``clutter_perception.workplane_grid``, ``max``, ``frozenset``, ``int``, ``scan.get``, ``set``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``build_workspace_coverage`` 实现建立工作区`coverage`步骤。
+        输入：``scan``、``scene_epoch``。
+        输出：返回 ``WorkspaceCoverageState``。
+        流程：直接调用 ``clutter_perception.workplane_grid``、``max``、``frozenset``、``int``、``scan.get``、``set``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
+
+    _, shape = clutter_perception.workplane_grid()
+    total = max(1, shape[0] * shape[1])
+    observed = frozenset(int(cell) for cell in scan.get("observed_plane_cells", set()))
+    footprints = frozenset(
+        int(cell) for cell in scan.get("confident_obstacle_footprint_cells", set())
+    )
+    accounted = observed | footprints
+    unknown = frozenset(set(range(total)) - set(accounted))
+    source_views = scan.get("coverage_source_views", {})
+    successful_views = len(
+        {
+            str(view)
+            for names in source_views.values()
+            for view in names
+        }
+    )
+    resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
+    return WorkspaceCoverageState(
+        scene_epoch=int(scene_epoch),
+        resolution=resolution,
+        shape=shape,
+        observed_plane_cells=observed,
+        obstacle_footprint_cells=footprints,
+        accounted_cells=frozenset(accounted),
+        unknown_cells=unknown,
+        plane_coverage_ratio=float(len(observed) / total),
+        accounted_coverage_ratio=float(len(accounted) / total),
+        frontiers=build_workspace_frontiers(unknown, shape, resolution, accounted),
+        successful_distinct_views=successful_views,
+    )
+
+
+def global_exploration_required(scan: dict[str, object], min_target_points: int) -> bool:
+    """Skip global exploration when bootstrap already provides target evidence.
+
+    English contract / 英文契约:
+        Purpose: ``global_exploration_required`` implements the global exploration required step.
+        Inputs: ``scan``, ``min_target_points``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``np.asarray``, ``scan.get``, ``np.empty``, ``len``, ``int``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``global_exploration_required`` 实现`global``exploration``required`步骤。
+        输入：``scan``、``min_target_points``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``np.asarray``、``scan.get``、``np.empty``、``len``、``int``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
+
+    points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
+    return len(points) < int(min_target_points)
+
+
+def _vantage_specs(state: WorkspaceCoverageState) -> list[_VantageSpec]:
+    """Generate camera positions from current frontier geometry, not named views.
+
+    English contract / 英文契约:
+        Purpose: ``_vantage_specs`` implements the vantage specs step.
+        Inputs: ``state``.
+        Output: Returns ``list[_VantageSpec]``.
+        Flow: directly calls ``np.array``, ``np.mean``, ``max``, ``int``, ``float``, ``np.linalg.norm``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_vantage_specs`` 实现`vantage``specs`步骤。
+        输入：``state``。
+        输出：返回 ``list[_VantageSpec]``。
+        流程：直接调用 ``np.array``、``np.mean``、``max``、``int``、``float``、``np.linalg.norm``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+
+    work_center = np.array(
+        [
+            np.mean(cfg.PLATFORM_X_RANGE),
+            np.mean(cfg.PLATFORM_Y_RANGE),
+        ],
+        dtype=np.float64,
+    )
+    specs: list[_VantageSpec] = []
+    frontier_limit = max(1, int(cfg.GLOBAL_CANDIDATE_MAX_FRONTIERS))
+    for frontier in state.frontiers[:frontier_limit]:
+        radial = frontier.center_xy - work_center
+        if float(np.linalg.norm(radial)) < 1e-6:
+            radial = np.array([1.0, 0.0], dtype=np.float64)
+        radial /= max(float(np.linalg.norm(radial)), 1e-9)
+        tangent = np.array([-radial[1], radial[0]], dtype=np.float64)
+        # First look from already observed free workplane toward the frontier.
+        # The remaining side variants are still derived from this frontier.
+        camera_directions = (
+            frontier.known_side_direction,
+            0.75 * frontier.known_side_direction + 0.25 * tangent,
+            0.75 * frontier.known_side_direction - 0.25 * tangent,
+            -radial,
+        )
+        look_at = np.array(
+            [frontier.center_xy[0], frontier.center_xy[1], float(cfg.PLAT_TOP)],
+            dtype=np.float64,
+        )
+        for direction_index, camera_direction in enumerate(camera_directions):
+            camera_direction = camera_direction / max(
+                float(np.linalg.norm(camera_direction)),
+                1e-9,
+            )
+            distance = 0.075 if direction_index < 2 else 0.095
+            xy = frontier.center_xy + camera_direction * distance
+            xy[0] = np.clip(xy[0], cfg.PLATFORM_X_RANGE[0] - 0.03, cfg.PLATFORM_X_RANGE[1] + 0.03)
+            xy[1] = np.clip(xy[1], cfg.PLATFORM_Y_RANGE[0] - 0.03, cfg.PLATFORM_Y_RANGE[1] + 0.03)
+            for height_index, height in enumerate((0.225, 0.270)):
+                camera_position = np.array([xy[0], xy[1], height], dtype=np.float64)
+                coarse = float(len(frontier.cells)) + 0.2 * float(len(frontier.boundary_cells))
+                specs.append(
+                    _VantageSpec(
+                        name=(
+                            f"nbv_workspace_{frontier.frontier_id}"
+                            f"_d{direction_index}_h{height_index}"
+                        ),
+                        frontier=frontier,
+                        camera_position=camera_position,
+                        look_at=look_at,
+                        coarse_score=coarse - 0.05 * direction_index - 0.02 * height_index,
+                    )
+                )
+    specs.sort(key=lambda item: (-item.coarse_score, item.name))
+    return specs[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_IK))]
+
+
+def _frontier_joint_candidates(
+    model,
+    state: WorkspaceCoverageState,
+) -> list[tuple[str, WorkspaceFrontier, np.ndarray]]:
+    """Generate reachable joint seeds whose pan is derived from each frontier.
+
+    These are not an ordered scan script. The current frontier bearing sets pan,
+    and the observed gain/safety checks decide whether any pose is executable.
+    这些不是固定扫描序列：pan 由当前 frontier 方位计算，最终仍由实时覆盖
+    收益和安全门控决定。
+
+    English contract / 英文契约:
+        Purpose: ``_frontier_joint_candidates`` implements the frontier joint candidates step.
+        Inputs: ``model``, ``state``.
+        Output: Returns ``list[tuple[str, WorkspaceFrontier, np.ndarray]]``.
+        Flow: directly calls ``np.array``, ``max``, ``int``, ``float``, ``np.clip``, ``np.arctan2``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_frontier_joint_candidates`` 实现`frontier``joint``candidates`步骤。
+        输入：``model``、``state``。
+        输出：返回 ``list[tuple[str, WorkspaceFrontier, np.ndarray]]``。
+        流程：直接调用 ``np.array``、``max``、``int``、``float``、``np.clip``、``np.arctan2``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+
+    result: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
+    base_xy = np.array([cfg.PLATFORM_X_RANGE[0] - 0.10, 0.0], dtype=np.float64)
+    postures = (
+        (-0.12, -0.42, 0.02, 0.00),
+        (-0.18, -0.05, -0.22, 0.00),
+        (-0.25, -0.25, -0.15, 0.25),
+        (-0.25, -0.25, -0.15, -0.25),
+    )
+    for frontier in state.frontiers[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_FRONTIERS))]:
+        delta = frontier.center_xy - base_xy
+        center_pan = float(np.clip(-np.arctan2(delta[1], delta[0]), -1.0, 1.0))
+        pan_values = (
+            0.0,
+            center_pan,
+            float(np.clip(center_pan + np.sign(-center_pan or 1.0) * 0.22, -1.0, 1.0)),
+        )
+        for pan_index, pan_value in enumerate(pan_values):
+            for posture_index, (shoulder, elbow, wrist, roll) in enumerate(postures):
+                qpose = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+                qpose[:5] += np.array(
+                    [pan_value, shoulder, elbow, wrist, roll],
+                    dtype=np.float64,
+                )
+                qpose = np.clip(qpose, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
+                result.append(
+                    (
+                        (
+                            f"nbv_workspace_{frontier.frontier_id}"
+                            f"_bearing{pan_index}_posture{posture_index}"
+                        ),
+                        frontier,
+                        qpose,
+                    )
+                )
+    return result[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_IK))]
+
+
+def _candidate_visible_cells(
+    model,
+    camera_id: int,
+    camera_position: np.ndarray,
+    camera_matrix: np.ndarray,
+    state: WorkspaceCoverageState,
+) -> set[int]:
+    """Implement the module's candidate visible cells operation.
+
+    实现本模块的候选`visible``cells`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_candidate_visible_cells`` implements the candidate visible cells step.
+        Inputs: ``model``, ``camera_id``, ``camera_position``, ``camera_matrix``, ``state``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``clutter_perception.workplane_grid``, ``np.column_stack``, ``np.full``, ``len``, ``float``, ``np.deg2rad``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_candidate_visible_cells`` 实现候选`visible``cells`步骤。
+        输入：``model``、``camera_id``、``camera_position``、``camera_matrix``、``state``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``clutter_perception.workplane_grid``、``np.column_stack``、``np.full``、``len``、``float``、``np.deg2rad``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
+    centers, _ = clutter_perception.workplane_grid()
+    points = np.column_stack(
+        [centers, np.full(len(centers), float(cfg.PLAT_TOP), dtype=np.float64)]
+    )
+    local = (points - camera_position) @ camera_matrix
+    depth = -local[:, 2]
+    fovy = np.deg2rad(float(cfg.ENVIRONMENT_SCAN_FOVY))
+    focal = 0.5 * cfg.RGBD_HEIGHT / np.tan(fovy / 2.0)
+    x_px = local[:, 0] / np.maximum(depth, 1e-9) * focal + cfg.RGBD_WIDTH / 2.0
+    y_px = -local[:, 1] / np.maximum(depth, 1e-9) * focal + cfg.RGBD_HEIGHT / 2.0
+    mask = (
+        (depth > 0.0)
+        & (depth < 1.0)
+        & (x_px >= 0.0)
+        & (x_px < cfg.RGBD_WIDTH)
+        & (y_px >= 0.0)
+        & (y_px < cfg.RGBD_HEIGHT)
+    )
+    return {int(index) for index in np.flatnonzero(mask)} & set(state.unknown_cells)
+
+
+def _voxel_keys(scan: dict[str, object]) -> tuple[float, set[tuple[int, int, int]]]:
+    """Implement the module's voxel keys operation.
+
+    实现本模块的体素`keys`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_voxel_keys`` implements the voxel keys step.
+        Inputs: ``scan``.
+        Output: Returns ``tuple[float, set[tuple[int, int, int]]]``.
+        Flow: directly calls ``float``, ``set``, ``scan.get('occupancies', {}).items``, ``scan.get``, ``str``, ``np.asarray``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_voxel_keys`` 实现体素`keys`步骤。
+        输入：``scan``。
+        输出：返回 ``tuple[float, set[tuple[int, int, int]]]``。
+        流程：直接调用 ``float``、``set``、``scan.get('occupancies', {}).items``、``scan.get``、``str``、``np.asarray``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+    voxel_size = float(cfg.ACTIVE_VIEW_OCCLUSION_VOXEL_SIZE)
+    keys: set[tuple[int, int, int]] = set()
+    for name, occupancy in scan.get("occupancies", {}).items():
+        if str(name) == "target_body":
+            continue
+        points = np.asarray(getattr(occupancy, "voxel_points", np.empty((0, 3))), dtype=np.float64)
+        if len(points):
+            indices = np.floor(points / voxel_size).astype(np.int64)
+            keys.update((int(item[0]), int(item[1]), int(item[2])) for item in indices)
+    return voxel_size, keys
+
+
+def _ray_blocked(
+    origin: np.ndarray,
+    endpoint: np.ndarray,
+    voxel_size: float,
+    occupied: set[tuple[int, int, int]],
+) -> bool:
+    """Implement the module's ray blocked operation.
+
+    实现本模块的`ray``blocked`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_ray_blocked`` implements the ray blocked step.
+        Inputs: ``origin``, ``endpoint``, ``voxel_size``, ``occupied``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``np.asarray``, ``float``, ``np.linalg.norm``, ``max``, ``int``, ``np.ceil``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_ray_blocked`` 实现`ray``blocked`步骤。
+        输入：``origin``、``endpoint``、``voxel_size``、``occupied``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``np.asarray``、``float``、``np.linalg.norm``、``max``、``int``、``np.ceil``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
+    vector = np.asarray(endpoint, dtype=np.float64) - np.asarray(origin, dtype=np.float64)
+    distance = float(np.linalg.norm(vector))
+    if distance <= 1e-8 or not occupied:
+        return False
+    usable = max(0.0, distance - float(cfg.ACTIVE_VIEW_OCCLUSION_ENDPOINT_CLEARANCE))
+    count = max(2, int(np.ceil(usable / max(voxel_size * 0.5, 1e-4))) + 1)
+    fractions = np.linspace(0.0, usable / distance, count)
+    points = np.asarray(origin, dtype=np.float64)[None, :] + fractions[:, None] * vector[None, :]
+    return any(
+        (int(key[0]), int(key[1]), int(key[2])) in occupied
+        for key in np.floor(points / voxel_size).astype(np.int64)
+    )
+
+
+def _visible_after_los(
+    camera_position: np.ndarray,
+    cells: set[int],
+    state: WorkspaceCoverageState,
+    voxel_size: float,
+    occupied: set[tuple[int, int, int]],
+) -> set[int]:
+    """Implement the module's visible after los operation.
+
+    实现本模块的`visible``after``los`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_visible_after_los`` implements the visible after los step.
+        Inputs: ``camera_position``, ``cells``, ``state``, ``voxel_size``, ``occupied``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``_cell_centers``, ``set``, ``zip``, ``sorted``, ``np.array``, ``float``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_visible_after_los`` 实现`visible``after``los`步骤。
+        输入：``camera_position``、``cells``、``state``、``voxel_size``、``occupied``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``_cell_centers``、``set``、``zip``、``sorted``、``np.array``、``float``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+    centers = _cell_centers(cells, state.shape, state.resolution)
+    result: set[int] = set()
+    for cell, xy in zip(sorted(cells), centers, strict=True):
+        endpoint = np.array([xy[0], xy[1], float(cfg.PLAT_TOP)], dtype=np.float64)
+        if not _ray_blocked(camera_position, endpoint, voxel_size, occupied):
+            result.add(int(cell))
+    return result
+
+
+def plan_next_workspace_view(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    state: WorkspaceCoverageState,
+    visited_qposes: list[np.ndarray],
+    visited_names: set[str],
+) -> WorkspaceViewDecision:
+    """Generate, guard, and rank one online workspace NBV action.
+
+    English contract / 英文契约:
+        Purpose: ``plan_next_workspace_view`` implements the plan next workspace view step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``state``, ``visited_qposes``, ``visited_names``.
+        Output: Returns ``WorkspaceViewDecision``.
+        Flow: directly calls ``time.monotonic``, ``WorkspaceViewDecision``, ``mujoco.mj_name2id``, ``_voxel_keys``, ``max``, ``np.asarray``; contains 20 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``plan_next_workspace_view`` 实现规划`next`工作区视角步骤。
+        输入：``mujoco``、``model``、``data``、``scan``、``state``、``visited_qposes``、``visited_names``。
+        输出：返回 ``WorkspaceViewDecision``。
+        流程：直接调用 ``time.monotonic``、``WorkspaceViewDecision``、``mujoco.mj_name2id``、``_voxel_keys``、``max``、``np.asarray``；包含 20 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+
+    started = time.monotonic()
+    rejected: list[dict[str, object]] = []
+    ranked: list[WorkspaceViewCandidate] = []
+    if not state.frontiers:
+        return WorkspaceViewDecision(None, (), (), 0.0, "workspace_accounted")
+    camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
+    if camera_id < 0:
+        return WorkspaceViewDecision(None, (), (), 0.0, "wrist_camera_missing")
+    voxel_size, occupied = _voxel_keys(scan)
+    total_cells = max(1, state.shape[0] * state.shape[1])
+    seeds = (
+        np.asarray(data.qpos[:6], dtype=np.float64),
+        np.asarray(robot_observation.HOME, dtype=np.float64),
+    )
+    for spec in _vantage_specs(state):
+        if time.monotonic() - started > float(cfg.GLOBAL_VIEW_PLANNING_TIME_BUDGET):
+            rejected.append({"name": spec.name, "reason": "planning_time_budget"})
+            break
+        if spec.name in visited_names:
+            rejected.append({"name": spec.name, "reason": "visited_name"})
+            continue
+        solutions = [
+            active_view_planning.camera_pose_ik(
+                mujoco,
+                model,
+                data,
+                camera_id,
+                spec.camera_position,
+                spec.look_at,
+                seed,
+                iters=180,
+            )
+            for seed in seeds
+        ]
+        qpose, position_error, angular_error = min(
+            solutions,
+            key=lambda item: float(item[1]) + 0.08 * float(item[2]),
+        )
+        if (
+            position_error > float(cfg.GLOBAL_VIEW_IK_POSITION_ERROR)
+            or angular_error > float(cfg.GLOBAL_VIEW_IK_ANGULAR_ERROR)
+        ):
+            rejected.append({"name": spec.name, "reason": "ik_error"})
+            continue
+        if any(
+            float(np.linalg.norm(qpose[:5] - old[:5]))
+            < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+            for old in visited_qposes
+        ):
+            rejected.append({"name": spec.name, "reason": "repeat_qpose"})
+            continue
+        occupancy_check = observed_path_safety.check_observed_joint_path(
+            mujoco,
+            model,
+            data,
+            qpose,
+            scan.get("occupancies", {}).values(),
+        )
+        if not occupancy_check.safe:
+            rejected.append(
+                {"name": spec.name, "reason": occupancy_check.reason, **occupancy_check.to_log()}
+            )
+            continue
+        unknown_check = observed_path_safety.check_known_free_joint_path(
+            mujoco,
+            model,
+            data,
+            qpose,
+            state.observed_plane_cells,
+        )
+        if not unknown_check.safe:
+            rejected.append(
+                {"name": spec.name, "reason": unknown_check.reason, **unknown_check.to_log()}
+            )
+            continue
+        scratch = mujoco.MjData(model)
+        active_view_planning.set_robot_only_state(mujoco, model, scratch, qpose)
+        camera_position = scratch.cam_xpos[camera_id].copy()
+        camera_matrix = scratch.cam_xmat[camera_id].reshape(3, 3).copy()
+        frustum_cells = _candidate_visible_cells(
+            model,
+            camera_id,
+            camera_position,
+            camera_matrix,
+            state,
+        )
+        visible_cells = _visible_after_los(
+            camera_position,
+            frustum_cells,
+            state,
+            voxel_size,
+            occupied,
+        )
+        if not visible_cells:
+            rejected.append({"name": spec.name, "reason": "no_visible_unknown_cells"})
+            continue
+        expected_gain = float(len(visible_cells) / total_cells)
+        if expected_gain < float(cfg.GLOBAL_VIEW_MIN_EXPECTED_GAIN):
+            rejected.append({"name": spec.name, "reason": "expected_gain_below_threshold"})
+            continue
+        frontier_visible = len(visible_cells & set(spec.frontier.cells))
+        frontier_ratio = frontier_visible / max(1, len(spec.frontier.cells))
+        motion_cost = float(
+            np.linalg.norm(qpose[:5] - np.asarray(data.qpos[:5], dtype=np.float64))
+            / max(np.sqrt(5.0) * np.pi, 1e-6)
+        )
+        diversity = min(
+            [
+                float(np.linalg.norm(qpose[:5] - old[:5])) / max(np.sqrt(5.0) * np.pi, 1e-6)
+                for old in visited_qposes
+            ]
+            or [1.0]
+        )
+        score = (
+            expected_gain
+            + 0.25 * frontier_ratio
+            + 0.10 * diversity
+            - 0.15 * motion_cost
+        )
+        ranked.append(
+            WorkspaceViewCandidate(
+                name=spec.name,
+                qpos=qpose,
+                frontier_id=spec.frontier.frontier_id,
+                camera_position=camera_position,
+                look_at=spec.look_at,
+                score=float(score),
+                expected_gain=expected_gain,
+                predicted_new_cells=frozenset(visible_cells),
+                predicted_frontier_cells=frontier_visible,
+                motion_cost=motion_cost,
+                position_error=float(position_error),
+                angular_error=float(angular_error),
+            )
+        )
+    # A 5-DOF wrist camera cannot always realize an arbitrary Cartesian camera
+    # pose while looking down at the platform. If that deep IK family yields no
+    # safe action, evaluate a frontier-bearing joint family. It remains online:
+    # frontier geometry chooses pan and real predicted coverage chooses the pose.
+    if not ranked:
+        for name, frontier, qpose in _frontier_joint_candidates(model, state):
+            if time.monotonic() - started > float(cfg.GLOBAL_VIEW_PLANNING_TIME_BUDGET):
+                rejected.append({"name": name, "reason": "planning_time_budget"})
+                break
+            if name in visited_names:
+                continue
+            if any(
+                float(np.linalg.norm(qpose[:5] - old[:5]))
+                < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+                for old in visited_qposes
+            ):
+                rejected.append({"name": name, "reason": "repeat_qpose"})
+                continue
+            occupancy_check = observed_path_safety.check_observed_joint_path(
+                mujoco,
+                model,
+                data,
+                qpose,
+                scan.get("occupancies", {}).values(),
+            )
+            if not occupancy_check.safe:
+                rejected.append({"name": name, **occupancy_check.to_log()})
+                continue
+            unknown_check = observed_path_safety.check_known_free_joint_path(
+                mujoco,
+                model,
+                data,
+                qpose,
+                state.observed_plane_cells,
+            )
+            if not unknown_check.safe:
+                rejected.append({"name": name, **unknown_check.to_log()})
+                continue
+            scratch = mujoco.MjData(model)
+            active_view_planning.set_robot_only_state(mujoco, model, scratch, qpose)
+            camera_position = scratch.cam_xpos[camera_id].copy()
+            camera_matrix = scratch.cam_xmat[camera_id].reshape(3, 3).copy()
+            visible_cells = _visible_after_los(
+                camera_position,
+                _candidate_visible_cells(
+                    model,
+                    camera_id,
+                    camera_position,
+                    camera_matrix,
+                    state,
+                ),
+                state,
+                voxel_size,
+                occupied,
+            )
+            frontier_visible = len(visible_cells & set(frontier.cells))
+            if frontier_visible == 0:
+                rejected.append({"name": name, "reason": "frontier_not_visible"})
+                continue
+            expected_gain = float(len(visible_cells) / total_cells)
+            if expected_gain < float(cfg.GLOBAL_VIEW_MIN_EXPECTED_GAIN):
+                rejected.append({"name": name, "reason": "expected_gain_below_threshold"})
+                continue
+            frontier_ratio = frontier_visible / max(1, len(frontier.cells))
+            motion_cost = float(
+                np.linalg.norm(qpose[:5] - np.asarray(data.qpos[:5], dtype=np.float64))
+                / max(np.sqrt(5.0) * np.pi, 1e-6)
+            )
+            score = expected_gain + 0.25 * frontier_ratio - 0.15 * motion_cost
+            ranked.append(
+                WorkspaceViewCandidate(
+                    name=name,
+                    qpos=qpose,
+                    frontier_id=frontier.frontier_id,
+                    camera_position=camera_position,
+                    look_at=np.array(
+                        [frontier.center_xy[0], frontier.center_xy[1], float(cfg.PLAT_TOP)],
+                        dtype=np.float64,
+                    ),
+                    score=float(score),
+                    expected_gain=expected_gain,
+                    predicted_new_cells=frozenset(visible_cells),
+                    predicted_frontier_cells=frontier_visible,
+                    motion_cost=motion_cost,
+                    position_error=0.0,
+                    angular_error=0.0,
+                )
+            )
+    ranked.sort(key=lambda item: (-item.score, item.name))
+    selected = ranked[0] if ranked else None
+    elapsed = time.monotonic() - started
+    return WorkspaceViewDecision(
+        selected=selected,
+        candidates=tuple(ranked),
+        rejected=tuple(rejected),
+        planning_time_s=float(elapsed),
+        stop_reason="selected" if selected is not None else "no_safe_dynamic_candidate",
+    )

@@ -448,11 +448,47 @@ class ObservedOccupancyTests(unittest.TestCase):
 
         proxy = push_clearance.conservative_push_proxy(blocker)
         self.assertIsNone(proxy.occupancy)
+        self.assertEqual(proxy.planning_geometry, "conservative_raw_bounds")
         self.assertGreater(len(proxy.points), 0)
         self.assertLess(len(proxy.points), len(occupancy.raw_points))
         self.assertLessEqual(proxy.mins[2], cfg.PLAT_TOP)
         self.assertTrue(np.all(proxy.mins <= occupancy.raw_mins + 1e-9))
         self.assertTrue(np.all(proxy.maxs >= occupancy.raw_maxs - 1e-9))
+
+    def test_prevalidated_conservative_proxy_survives_group_preparation(self):
+        """已获准的 raw-bounds 代理不得在 group 层被误判为占用缺失。"""
+
+        points = box_points([0.25, 0.0, 0.10], [0.04, 0.03, 0.05], count=800, seed=144)
+        occupancy = build_occupancy(
+            "clutter_00",
+            points,
+            source_views=("env_left", "env_right", "env_high"),
+            view_centers=np.array([[0.20, 0.0, 0.10], [0.30, 0.0, 0.10], [0.25, 0.06, 0.10]]),
+            center_spread_limit=0.015,
+        )
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+            raw_mins=occupancy.raw_mins,
+            raw_maxs=occupancy.raw_maxs,
+        )
+        proxy = push_clearance.conservative_push_proxy(blocker)
+
+        prepared, reason = push_clearance._prepared_group_members(proxy, None, True)
+
+        self.assertIsNone(reason)
+        self.assertIsNotNone(prepared)
+        self.assertEqual(len(prepared), 1)
+        self.assertIs(prepared[0], proxy)
+
+        unmarked = dataclasses.replace(proxy, planning_geometry="observed_occupancy")
+        prepared, reason = push_clearance._prepared_group_members(unmarked, None, True)
+        self.assertIsNone(prepared)
+        self.assertEqual(reason, "group_occupancy_missing:clutter_00")
 
     def test_sparse_target_with_unresolved_space_requests_reveal_push(self):
         """少量目标点不得掩盖“安全视角已耗尽且遮挡空间仍未知”。"""
@@ -474,6 +510,24 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertTrue(state["reveal_required"])
         self.assertEqual(state["reason"], "sparse_target_and_unresolved_occluded_space")
         self.assertEqual(state["occluders"], ["clutter_01"])
+
+    def test_sparse_but_localized_target_uses_target_workspace_clear_geometry(self):
+        """达到基础点数后，清障应保护目标工作区而不是继续假设目标未知。"""
+
+        args = SimpleNamespace(min_target_points=80)
+        scan = {
+            "target_points": box_points(
+                [0.30, 0.0, 0.065],
+                [0.012, 0.012, 0.012],
+                count=80,
+                seed=145,
+            ),
+            "space_search": {"reveal_required": True},
+        }
+        self.assertTrue(easy_runner.target_clear_geometry_ready(scan, args))
+
+        scan["target_points"] = np.asarray(scan["target_points"])[:79]
+        self.assertFalse(easy_runner.target_clear_geometry_ready(scan, args))
 
     def test_resolved_target_does_not_request_reveal_push(self):
         """点云充足且未知面低时保持现有成功抓取路径。"""
@@ -1641,6 +1695,81 @@ class EpisodeSafetyAuditTests(unittest.TestCase):
             ]
         )
         self.assertEqual(summary["max_non_target_lift"], 0.0)
+
+
+class PostClearRevisitTests(unittest.TestCase):
+    def test_selects_diverse_high_contribution_target_views(self):
+        scan = {
+            "target_points": np.zeros((1000, 3)),
+            "views": [
+                {
+                    "name": "high",
+                    "source_view_name": "high",
+                    "visible_point_count": 500,
+                    "qpos": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    "camera_fovy": 45.0,
+                },
+                {
+                    "name": "near_duplicate",
+                    "source_view_name": "near_duplicate",
+                    "visible_point_count": 400,
+                    "qpos": [0.52, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    "camera_fovy": 45.0,
+                },
+                {
+                    "name": "left",
+                    "source_view_name": "left",
+                    "visible_point_count": 300,
+                    "qpos": [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    "camera_fovy": 60.0,
+                },
+            ],
+        }
+        selected = easy_runner.select_target_revisit_views(scan)
+        self.assertEqual(
+            [view["source_view_name"] for view in selected],
+            ["high", "left"],
+        )
+        self.assertEqual(sum(view["visible_point_count"] for view in selected), 800)
+
+    def test_matched_baseline_uses_only_selected_view_points(self):
+        scan = {
+            "target_points": np.zeros((12, 3)),
+            "views": [
+                {
+                    "name": "home",
+                    "source_view_name": "home",
+                    "visible_point_count": 8,
+                    "qpos": [0.0] * 6,
+                    "camera_fovy": 45.0,
+                },
+                {
+                    "name": "side",
+                    "source_view_name": "side",
+                    "visible_point_count": 4,
+                    "qpos": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    "camera_fovy": 45.0,
+                },
+            ],
+            "view_target_points": {
+                "home": np.array(
+                    [
+                        [0.0, 0.0, 0.0],
+                        [0.1, 0.0, 0.0],
+                        [0.0, 0.1, 0.0],
+                        [0.1, 0.1, 0.0],
+                        [0.0, 0.0, 0.1],
+                        [0.1, 0.0, 0.1],
+                        [0.0, 0.1, 0.1],
+                        [0.1, 0.1, 0.1],
+                    ]
+                ),
+                "side": np.full((4, 3), 9.0),
+            },
+        }
+        plan, baseline = easy_runner.prepare_target_revisit_verification(scan)
+        self.assertEqual([view["source_view_name"] for view in plan], ["home", "side"])
+        self.assertEqual(baseline["count"], 12)
 
 
 class GraspNetSessionTests(unittest.TestCase):

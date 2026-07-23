@@ -60,6 +60,7 @@ import graspnet_from_mujoco as bridge  # noqa: E402
 import push_clearance  # noqa: E402
 import observed_path_safety  # noqa: E402
 import robot_observation  # noqa: E402
+import workspace_nbv  # noqa: E402
 import grasp_execution as shape_runner  # noqa: E402
 from geometry_cloud import point_cloud  # noqa: E402
 from graspnet_session import get_graspnet_session  # noqa: E402
@@ -735,6 +736,106 @@ def observed_target_summary(scan: dict[str, object]) -> dict[str, object]:
     }
 
 
+def select_target_revisit_views(scan: dict[str, object]) -> list[dict[str, object]]:
+    """Select the key camera directions used for post-clear verification.
+
+    中文：按目标点贡献从高到低选择少量关键视角，并保持关节姿态多样性。
+    这些视角只来自实际执行过的 RGB-D 扫描，不使用物体真值。
+
+    Inputs / 输入:
+        scan: merged scan with per-view point counts and recorded robot qposes.
+        含逐视角点数和机器人关节姿态的融合扫描。
+
+    Outputs / 输出:
+        A JSON-safe revisit plan. Selection stops after reaching the configured
+        target-point coverage or the view-count limit.
+        可序列化的重访计划；达到目标点覆盖比例或数量上限后停止。
+    """
+
+    views = [
+        dict(view)
+        for view in scan.get("views", [])
+        if int(view.get("visible_point_count", 0)) > 0 and view.get("qpos") is not None
+    ]
+    views.sort(key=lambda view: (-int(view["visible_point_count"]), str(view.get("name", ""))))
+    total_points = max(int(len(np.asarray(scan.get("target_points", np.empty((0, 3)))))), 1)
+    target_points = float(getattr(cfg, "POST_CLEAR_REVISIT_TARGET_POINT_RATIO", 0.80)) * total_points
+    max_views = max(1, int(getattr(cfg, "POST_CLEAR_REVISIT_MAX_VIEWS", 3)))
+    min_joint_distance = float(getattr(cfg, "POST_CLEAR_REVISIT_MIN_JOINT_DISTANCE", 0.10))
+    selected: list[dict[str, object]] = []
+    selected_qposes: list[np.ndarray] = []
+    accounted_points = 0
+    for view in views:
+        qpos = np.asarray(view["qpos"], dtype=np.float64)
+        if qpos.shape != (6,) or not np.all(np.isfinite(qpos)):
+            continue
+        if any(float(np.linalg.norm(qpos[:5] - old[:5])) < min_joint_distance for old in selected_qposes):
+            continue
+        selected.append(
+            {
+                "source_view_name": str(view.get("source_view_name", view.get("name", "unknown"))),
+                "qpos": qpos.tolist(),
+                "camera_fovy": view.get("camera_fovy"),
+                "visible_point_count": int(view["visible_point_count"]),
+            }
+        )
+        selected_qposes.append(qpos)
+        accounted_points += int(view["visible_point_count"])
+        if len(selected) >= max_views or accounted_points >= target_points:
+            break
+    return selected
+
+
+def target_points_for_revisit_views(
+    scan: dict[str, object],
+    revisit_views: Sequence[dict[str, object]],
+) -> np.ndarray:
+    """Collect target points observed from the requested source directions.
+
+    中文：从融合扫描中提取指定原始视角对应的目标点，供清障前后同条件比较。
+
+    Inputs / 输入:
+        scan: merged scan containing ``view_target_points``.
+        revisit_views: output of ``select_target_revisit_views``.
+
+    Outputs / 输出:
+        Vertically stacked target points from matched source views, or an empty
+        ``(0, 3)`` array when none were observed.
+        匹配视角的目标点云；没有匹配观测时返回空数组。
+    """
+
+    per_view = scan.get("view_target_points", {})
+    chunks = []
+    for view in revisit_views:
+        name = str(view.get("source_view_name", ""))
+        points = np.asarray(per_view.get(name, np.empty((0, 3))), dtype=np.float64)
+        if len(points):
+            chunks.append(points)
+    return np.vstack(chunks) if chunks else np.empty((0, 3), dtype=np.float64)
+
+
+def observed_target_summary_from_points(points: np.ndarray) -> dict[str, object]:
+    """Build the normal observed-target summary from an explicit point set."""
+
+    return observed_target_summary({"target_points": np.asarray(points, dtype=np.float64)})
+
+
+def prepare_target_revisit_verification(
+    scan: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Prepare matched camera directions and their pre-clear target baseline.
+
+    中文：生成清障后关键视角重访计划，并用这些视角自身的点云建立清障前
+    基线。若旧扫描没有可重访元数据，则兼容回退到完整融合点云摘要。
+    """
+
+    revisit_plan = select_target_revisit_views(scan)
+    matched_points = target_points_for_revisit_views(scan, revisit_plan)
+    if len(matched_points) >= 3:
+        return revisit_plan, observed_target_summary_from_points(matched_points)
+    return [], observed_target_summary(scan)
+
+
 def occluded_space_search_state(
     scan: dict[str, object],
     args: argparse.Namespace,
@@ -810,6 +911,27 @@ def occluded_space_search_state(
         "active_views_exhausted": active_exhausted,
         "occluders": occluder_names,
     }
+
+
+def target_clear_geometry_ready(
+    scan: dict[str, object],
+    args: argparse.Namespace,
+) -> bool:
+    """Return whether observed target points safely anchor workspace clearing.
+
+    This is intentionally weaker than grasp readiness: a partial target cloud
+    may still need clearing and rescanning, but it can locate the conservative
+    60 mm target workspace. Only a completely missing or sub-threshold target
+    uses the shadow-only reveal planner.
+
+    中文：判断真实可见目标点是否足以定位清障工作区。该条件比抓取就绪更宽松：
+    部分点云仍需清障后重扫，但已能锚定保守的 60 mm 目标工作区；只有目标
+    完全缺失或点数未达到基础门限时，才使用纯阴影揭露推动。
+    """
+
+    points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
+    required = max(3, int(getattr(args, "min_target_points", 3)))
+    return bool(len(points) >= required)
 
 
 def observed_target_change(before: dict[str, object], after: dict[str, object], args: argparse.Namespace) -> dict[str, object]:
@@ -978,7 +1100,16 @@ def live_scene_overlay(mujoco, model, data, points_getter, stage: str):
     return _overlay
 
 
-def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=None) -> dict[str, object]:
+def perceive_easy_scene(
+    mujoco,
+    model,
+    data,
+    args: argparse.Namespace,
+    viewer=None,
+    *,
+    scene_epoch: int = 0,
+    revisit_views: Sequence[dict[str, object]] | None = None,
+) -> dict[str, object]:
     """Scan an easy-task scene and fuse target plus clutter point clouds.
 
     中文：执行初始视角与动态主动补扫，融合目标和障碍点云，并构建规划占用
@@ -988,7 +1119,10 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         model/data: current MuJoCo scene state.
         args: observation-mode and minimum target point settings.
         viewer: optional MuJoCo viewer for visible scan motion.
+        revisit_views: optional pre-clear camera directions to revisit before
+            post-clear target-change verification.
         当前场景、观测参数，以及可选的可视化/录制对象。
+        ``revisit_views`` 为清障前保存的关键相机方向。
 
     Outputs / 输出:
         Merged scan dict containing target cloud, target points, target pose,
@@ -1018,7 +1152,13 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         }
 
     qposes = bridge.observation_qposes(model)
-    if args.observation_mode == "single":
+    if (
+        args.observation_mode == "single"
+        or (
+            bool(getattr(cfg, "GLOBAL_COVERAGE_NBV_ENABLED", False))
+            and bool(args.active_view_planning)
+        )
+    ):
         qposes = qposes[:1]
     view_outputs: list[dict[str, object]] = []
     current_fused: np.ndarray | None = None
@@ -1125,6 +1265,7 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         reason: str,
         *,
         camera_fovy: float | None = None,
+        source_view_name: str | None = None,
     ) -> tuple[int, int]:
         """Move to one scan pose, enforce guards, and capture RGB-D points.
 
@@ -1137,6 +1278,7 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
             mode/reason: bootstrap, environment, or active mode and rationale.
             camera_fovy: optional temporary vertical field of view for this
                 observation only; the model value is restored immediately.
+            source_view_name: original pre-clear view represented by a revisit.
             视角名称、六关节命令、进度信息、扫描模式和选择原因。
 
         Outputs / 输出:
@@ -1226,7 +1368,11 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         finally:
             model.cam_fovy[camera_id] = original_fovy
         out["name"] = name
+        out["source_view_name"] = source_view_name or name
         out["view_reason"] = reason
+        out["mode"] = mode
+        out["qpos"] = np.asarray(q, dtype=np.float64).copy()
+        out["camera_fovy"] = float(camera_fovy) if camera_fovy is not None else original_fovy
         view_outputs.append(out)
         visited_qposes.append(np.asarray(q, dtype=np.float64).copy())
         merged = clutter_perception.merge_views(view_outputs)
@@ -1252,6 +1398,35 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
     for index, (name, q) in enumerate(qposes):
         capture_view(name, q, index, len(qposes), "bootstrap", "initial")
 
+    revisit_plan = list(revisit_views or [])
+    revisit_attempted: list[str] = []
+    if revisit_plan:
+        for revisit_index, record in enumerate(revisit_plan):
+            source_name = str(record.get("source_view_name", "unknown"))
+            qpos = np.asarray(record.get("qpos", np.empty(0)), dtype=np.float64)
+            if qpos.shape != (6,) or not np.all(np.isfinite(qpos)):
+                continue
+            # HOME is already captured above. Other key directions are replayed
+            # through the normal observed-occupancy and contact guards.
+            # HOME 已在上方采集；其他关键方向仍通过正常占用与接触守卫执行。
+            if any(float(np.linalg.norm(qpos[:5] - old[:5])) < 1e-6 for old in visited_qposes):
+                continue
+            revisit_attempted.append(source_name)
+            capture_view(
+                f"post_clear_revisit_{revisit_index:02d}_{source_name}",
+                qpos,
+                len(qposes) + revisit_index,
+                len(qposes) + len(revisit_plan),
+                "post_clear_revisit",
+                "match_pre_clear_target_view",
+                camera_fovy=(
+                    float(record["camera_fovy"])
+                    if record.get("camera_fovy") is not None
+                    else None
+                ),
+                source_view_name=source_name,
+            )
+
     environment_survey: dict[str, object] = {
         "enabled": False,
         "completed": False,
@@ -1276,16 +1451,11 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         """
 
         scratch = mujoco.MjData(model)
-        scratch.qpos[:] = data.qpos
-        scratch.qvel[:] = 0.0
-        scratch.ctrl[:] = data.ctrl
-        scratch.qpos[:6] = q
-        scratch.ctrl[:6] = q
         camera_id = int(model.camera(clutter_perception.WRIST_CAMERA_NAME).id)
         original_fovy = float(model.cam_fovy[camera_id])
         model.cam_fovy[camera_id] = float(cfg.ENVIRONMENT_SCAN_FOVY)
         try:
-            mujoco.mj_forward(model, scratch)
+            active_view_planning.set_robot_only_state(mujoco, model, scratch, q)
             return clutter_perception.camera_workspace_cells(mujoco, model, scratch)
         finally:
             model.cam_fovy[camera_id] = original_fovy
@@ -1428,15 +1598,173 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
         )
         return result
 
+    def run_global_coverage_nbv() -> dict[str, object]:
+        """Explore measured workplane frontiers with online camera-pose NBV.
+
+        输入 / Input:
+            The current fused RGB-D views and robot state captured by closure.
+
+        输出 / Output:
+            JSON-safe coverage audit. Every selected pose is derived from the
+            current unknown grid; fixed ``env_*`` poses are not used here.
+            返回覆盖审计；本函数选择的姿态全部来自当前未知网格。
+        """
+
+        successful_names: list[str] = []
+        decisions: list[dict[str, object]] = []
+        low_gain_count = 0
+        stop_reason = "view_budget_exhausted"
+        coverage_goal = float(cfg.GLOBAL_ACCOUNTED_COVERAGE_GOAL)
+        minimum_views = max(1, int(cfg.GLOBAL_MIN_DISTINCT_VIEWS))
+        for dynamic_index in range(max(0, int(cfg.GLOBAL_VIEW_MAX_VIEWS))):
+            merged_before = clutter_perception.merge_views(view_outputs)
+            merged_before["scene_epoch"] = int(scene_epoch)
+            state_before = workspace_nbv.build_workspace_coverage(
+                merged_before,
+                scene_epoch=scene_epoch,
+            )
+            if not workspace_nbv.global_exploration_required(
+                merged_before,
+                int(args.min_target_points),
+            ):
+                stop_reason = "target_evidence_sufficient"
+                break
+            if (
+                state_before.accounted_coverage_ratio >= coverage_goal
+                and state_before.successful_distinct_views >= minimum_views
+            ):
+                stop_reason = "accounted_coverage_reached"
+                break
+            decision = workspace_nbv.plan_next_workspace_view(
+                mujoco,
+                model,
+                data,
+                merged_before,
+                state_before,
+                visited_qposes,
+                {str(view.get("name", "")) for view in view_outputs}
+                | failed_active_view_names,
+            )
+            decision_record = {
+                "index": dynamic_index,
+                "coverage_before": state_before.to_json(),
+                **decision.to_json(),
+            }
+            decisions.append(decision_record)
+            candidate = decision.selected
+            if candidate is None:
+                stop_reason = decision.stop_reason
+                break
+            before_view_count = len(view_outputs)
+            capture_view(
+                candidate.name,
+                candidate.qpos,
+                len(qposes) + dynamic_index,
+                len(qposes) + int(cfg.GLOBAL_VIEW_MAX_VIEWS),
+                "workspace_nbv",
+                f"frontier={candidate.frontier_id}",
+                camera_fovy=float(cfg.ENVIRONMENT_SCAN_FOVY),
+            )
+            merged_after = clutter_perception.merge_views(view_outputs)
+            merged_after["scene_epoch"] = int(scene_epoch)
+            state_after = workspace_nbv.build_workspace_coverage(
+                merged_after,
+                scene_epoch=scene_epoch,
+            )
+            actual_gain = len(state_after.accounted_cells - state_before.accounted_cells)
+            decision_record["actual_new_accounted_cells"] = int(actual_gain)
+            decision_record["coverage_after"] = state_after.to_json()
+            if len(view_outputs) > before_view_count:
+                successful_names.append(candidate.name)
+            shape_runner.print_stage(
+                "workspace nbv",
+                {
+                    "view": candidate.name,
+                    "frontier": candidate.frontier_id,
+                    "expected_gain": f"{candidate.expected_gain:.3f}",
+                    "actual_cells": actual_gain,
+                    "accounted": f"{state_after.accounted_coverage_ratio:.3f}",
+                    "unknown": len(state_after.unknown_cells),
+                    "planning_s": f"{decision.planning_time_s:.3f}",
+                },
+            )
+            if actual_gain < int(cfg.GLOBAL_VIEW_MIN_REAL_CELL_GAIN):
+                low_gain_count += 1
+                failed_active_view_names.add(candidate.name)
+            else:
+                low_gain_count = 0
+            if low_gain_count >= int(cfg.GLOBAL_VIEW_LOW_GAIN_PATIENCE):
+                stop_reason = "global_view_low_gain"
+                break
+        final_scan = clutter_perception.merge_views(view_outputs)
+        final_scan["scene_epoch"] = int(scene_epoch)
+        final_state = workspace_nbv.build_workspace_coverage(
+            final_scan,
+            scene_epoch=scene_epoch,
+        )
+        target_found = not workspace_nbv.global_exploration_required(
+            final_scan,
+            int(args.min_target_points),
+        )
+        coverage_met = bool(
+            final_state.accounted_coverage_ratio >= coverage_goal
+            and final_state.successful_distinct_views >= minimum_views
+        )
+        if target_found:
+            stop_reason = "target_evidence_sufficient"
+        elif coverage_met:
+            stop_reason = "accounted_coverage_reached"
+        result = {
+            "enabled": True,
+            "mode": "dynamic_workspace_nbv",
+            "completed": True,
+            "coverage_met": coverage_met,
+            "coverage_ratio": final_state.accounted_coverage_ratio,
+            "plane_coverage_ratio": final_state.plane_coverage_ratio,
+            "successful_views": len(successful_names),
+            "attempted_views": len(decisions),
+            "view_names": successful_names,
+            "target_found": target_found,
+            "stop_reason": stop_reason,
+            "scene_epoch": int(scene_epoch),
+            "decisions": decisions,
+        }
+        shape_runner.print_stage(
+            "workspace nbv summary",
+            {
+                "coverage": f"{result['coverage_ratio']:.3f}",
+                "plane": f"{result['plane_coverage_ratio']:.3f}",
+                "target_found": target_found,
+                "views": len(successful_names),
+                "stop": stop_reason,
+            },
+        )
+        return result
+
     scan = complete_scan(clutter_perception.merge_views(view_outputs))
+    scan["scene_epoch"] = int(scene_epoch)
     if (
         bool(getattr(cfg, "HIDDEN_TARGET_ENVIRONMENT_SURVEY_ENABLED", False))
         and args.active_view_planning
         and args.observation_mode != "single"
         and len(np.asarray(scan["target_points"], dtype=np.float64)) < int(args.min_target_points)
     ):
-        environment_survey = run_hidden_target_environment_survey()
+        if bool(getattr(cfg, "GLOBAL_COVERAGE_NBV_ENABLED", False)):
+            environment_survey = run_global_coverage_nbv()
+            scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            scan["scene_epoch"] = int(scene_epoch)
+        needs_fixed_fallback = bool(
+            len(np.asarray(scan["target_points"], dtype=np.float64)) < int(args.min_target_points)
+            and not bool(environment_survey.get("coverage_met", False))
+            and bool(getattr(cfg, "GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED", True))
+        )
+        if needs_fixed_fallback:
+            dynamic_audit = environment_survey
+            environment_survey = run_hidden_target_environment_survey()
+            environment_survey["mode"] = "dynamic_then_fixed_fallback"
+            environment_survey["dynamic"] = dynamic_audit
         scan = complete_scan(clutter_perception.merge_views(view_outputs))
+        scan["scene_epoch"] = int(scene_epoch)
     scan["environment_survey"] = environment_survey
     if args.active_view_planning and args.observation_mode != "single":
         for active_idx in range(max(0, int(args.max_active_views))):
@@ -1535,6 +1863,7 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
             )
             last_active_view_low_gain = view_points < int(cfg.ACTIVE_VIEW_MIN_FACE_POINTS)
             scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            scan["scene_epoch"] = int(scene_epoch)
             scan["environment_survey"] = environment_survey
             if last_active_view_low_gain:
                 active_view_search["low_gain_views"] = int(active_view_search["low_gain_views"]) + 1
@@ -1558,6 +1887,19 @@ def perceive_easy_scene(mujoco, model, data, args: argparse.Namespace, viewer=No
     scan["active_view_debug"] = active_debug_records
     scan["active_view_search"] = active_view_search
     scan["environment_survey"] = environment_survey
+    matched_revisit_names = {
+        str(view.get("source_view_name", ""))
+        for view in view_outputs
+        if str(view.get("source_view_name", ""))
+        in {str(record.get("source_view_name", "")) for record in revisit_plan}
+    }
+    scan["post_clear_revisit"] = {
+        "requested": [str(record.get("source_view_name", "")) for record in revisit_plan],
+        "attempted": revisit_attempted,
+        "matched": sorted(matched_revisit_names),
+        "complete": bool(revisit_plan) and len(matched_revisit_names) == len(revisit_plan),
+    }
+    scan["post_clear_revisit_target_points"] = target_points_for_revisit_views(scan, revisit_plan)
 
     target_points = np.asarray(scan["target_points"], dtype=np.float64)
     space_search = occluded_space_search_state(scan, args)
@@ -2496,8 +2838,7 @@ def execute_local_clear(
         scan.get("planning_target_points", scan.get("target_points", np.empty((0, 3)))),
         dtype=np.float64,
     )
-    reveal_search = bool(scan.get("space_search", {}).get("reveal_required", False))
-    target_visible = len(target_points) >= 3 and not reveal_search
+    target_visible = target_clear_geometry_ready(scan, args)
     blockers = list(scan.get("grasp_blockers", [])) if target_visible else []
     if target_visible and preferred_blocker_names:
         preferred_set = {str(name) for name in preferred_blocker_names}
@@ -2587,7 +2928,7 @@ def execute_local_clear(
             # still use the conservative reveal planner.
             # 稀疏但非空的目标点云已经足以锚定 60 mm 工作区。整体推动应让
             # 两个占用共同退出该工作区；只有目标完全不可见时才使用阴影揭露规则。
-            group_target_located = len(target_points) >= 3
+            group_target_located = target_visible
             group_conservative = all(
                 push_clearance.blocker_push_readiness(member)[0]
                 or member.name in conservative_push_names
@@ -2682,6 +3023,8 @@ def execute_local_clear(
                 {
                     "blocker": blocker.name,
                     "attempt": f"{attempt_index + 1}/{max_attempts}",
+                    "reason": diagnostics.get("reason", "candidate_filters_exhausted"),
+                    "ik_tested": diagnostics.get("tested_ik_configurations", 0),
                     "blocked_edges": ",".join(
                         f"{edge}:{reason}" for edge, reason in diagnostics.get("blocked_edges", {}).items()
                     )
@@ -3555,7 +3898,19 @@ def run(argv: Sequence[str] | None = None) -> int:
             args.failed_candidate_signatures = failed_candidate_signatures
             perception_started_at = time.perf_counter()
             try:
-                scan = perceive_easy_scene(mujoco, model, data, args, viewer=viewer)
+                scan = perceive_easy_scene(
+                    mujoco,
+                    model,
+                    data,
+                    args,
+                    viewer=viewer,
+                    scene_epoch=cycle,
+                    revisit_views=(
+                        pending_clear.get("target_revisit_views")
+                        if pending_clear is not None
+                        else None
+                    ),
+                )
             except RuntimeError as exc:
                 record_timing(
                     timings,
@@ -3733,7 +4088,27 @@ def run(argv: Sequence[str] | None = None) -> int:
                 }
                 continue
             if pending_clear is not None:
-                change = observed_target_change(pending_clear["target_before"], observed_target_summary(scan), args)
+                revisit_plan = list(pending_clear.get("target_revisit_views", []))
+                revisit_audit = dict(scan.get("post_clear_revisit", {}))
+                matched_points = np.asarray(
+                    scan.get("post_clear_revisit_target_points", np.empty((0, 3))),
+                    dtype=np.float64,
+                )
+                matched_complete = bool(revisit_plan) and bool(revisit_audit.get("complete", False))
+                if matched_complete and len(matched_points) >= 3:
+                    target_before = pending_clear["target_before"]
+                    target_after = observed_target_summary_from_points(matched_points)
+                    comparison_mode = "matched_key_views"
+                else:
+                    target_before = pending_clear.get(
+                        "target_before_full",
+                        pending_clear["target_before"],
+                    )
+                    target_after = observed_target_summary(scan)
+                    comparison_mode = "full_scan_fallback"
+                change = observed_target_change(target_before, target_after, args)
+                change["comparison_mode"] = comparison_mode
+                change["revisit"] = revisit_audit
                 shape_runner.print_stage(
                     "rescan after clear",
                     {
@@ -3744,6 +4119,12 @@ def run(argv: Sequence[str] | None = None) -> int:
                         "target_shift": f"{change['center_shift']:.4f}" if np.isfinite(change["center_shift"]) else "inf",
                         "point_ratio": f"{change['point_ratio']:.3f}",
                         "xy_overlap": f"{change['xy_overlap_ratio']:.3f}",
+                        "comparison": comparison_mode,
+                        "revisited": (
+                            f"{len(revisit_audit.get('matched', []))}/{len(revisit_plan)}"
+                            if revisit_plan
+                            else "0/0"
+                        ),
                         "accepted": change["accepted"],
                     },
                 )
@@ -3854,7 +4235,18 @@ def run(argv: Sequence[str] | None = None) -> int:
                         "relocations": all_relocations,
                     }
                     break
-                target_before = observed_target_summary(scan)
+                target_revisit_views, target_before = prepare_target_revisit_verification(scan)
+                shape_runner.print_stage(
+                    "post-clear revisit plan",
+                    {
+                        "views": ",".join(
+                            str(view["source_view_name"]) for view in target_revisit_views
+                        )
+                        or "-",
+                        "baseline_points": int(target_before.get("count", 0)),
+                        "max_views": int(getattr(cfg, "POST_CLEAR_REVISIT_MAX_VIEWS", 3)),
+                    },
+                )
                 clear_started_at = time.perf_counter()
                 acted, clear_info = execute_size_aware_clear(
                     mujoco,
@@ -3902,6 +4294,8 @@ def run(argv: Sequence[str] | None = None) -> int:
                 pending_clear = {
                     "kind": clear_info.get("kind", "push"),
                     "target_before": target_before,
+                    "target_before_full": observed_target_summary(scan),
+                    "target_revisit_views": target_revisit_views,
                     "blocker": clear_info.get("blocker", intruder_names[0]),
                     "placement_center": clear_info.get("placement_center"),
                 }
@@ -4179,7 +4573,18 @@ def run(argv: Sequence[str] | None = None) -> int:
                     "actions": f"{len(all_pushes) + len(all_relocations)}/{args.max_scene_actions}",
                 },
             )
-            target_before = observed_target_summary(scan)
+            target_revisit_views, target_before = prepare_target_revisit_verification(scan)
+            shape_runner.print_stage(
+                "post-clear revisit plan",
+                {
+                    "views": ",".join(
+                        str(view["source_view_name"]) for view in target_revisit_views
+                    )
+                    or "-",
+                    "baseline_points": int(target_before.get("count", 0)),
+                    "max_views": int(getattr(cfg, "POST_CLEAR_REVISIT_MAX_VIEWS", 3)),
+                },
+            )
             action_count = len(all_pushes) + len(all_relocations)
             if action_count >= int(args.max_scene_actions):
                 info = {
@@ -4231,6 +4636,8 @@ def run(argv: Sequence[str] | None = None) -> int:
             pending_clear = {
                 "kind": clear_info.get("kind", "push"),
                 "target_before": target_before,
+                "target_before_full": observed_target_summary(scan),
+                "target_revisit_views": target_revisit_views,
                 "blocker": clear_info.get("blocker", blockers[0].name if blockers else "-"),
                 "placement_center": clear_info.get("placement_center"),
             }

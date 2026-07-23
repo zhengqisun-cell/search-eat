@@ -38,6 +38,43 @@ ENVIRONMENT_SCAN_FOVY = 130.0
 WORKSPACE_SCAN_GRID_RESOLUTION = 0.025
 WORKSPACE_SCAN_MIN_PLANE_COVERAGE = 0.95
 WORKSPACE_SCAN_MAX_EXTRA_VIEWS = 8
+# Real RGB-D workplane coverage uses a finer grid than the legacy theoretical
+# frustum audit above. The 24 mm default target would disappear inside one
+# 25 mm cell, so dynamic frontiers need an independent resolution.
+# 真实 RGB-D 台面覆盖使用更细网格；旧 25 mm 网格仅保留兼容诊断。
+WORKPLANE_GRID_RESOLUTION = 0.008
+WORKPLANE_Z_TOLERANCE = 0.005
+WORKPLANE_CELL_MIN_POINTS = 2
+WORKPLANE_OBJECT_MASK_DILATION = 1
+
+# Observation-driven global next-best-view exploration. Fixed env_* poses remain
+# available only as a bounded fallback when online camera-pose planning fails.
+# 基于当前未知区域在线生成全局补扫视角；固定视角只作为有界回退。
+GLOBAL_COVERAGE_NBV_ENABLED = True
+GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED = True
+GLOBAL_VIEW_MAX_VIEWS = 6
+GLOBAL_VIEW_MIN_EXPECTED_GAIN = 0.02
+GLOBAL_VIEW_MIN_REAL_CELL_GAIN = 3
+GLOBAL_VIEW_LOW_GAIN_PATIENCE = 2
+GLOBAL_ACCOUNTED_COVERAGE_GOAL = 0.95
+GLOBAL_MIN_DISTINCT_VIEWS = 3
+GLOBAL_FRONTIER_MIN_CELLS = 3
+GLOBAL_CANDIDATE_MAX_FRONTIERS = 3
+GLOBAL_CANDIDATE_MAX_IK = 12
+GLOBAL_VIEW_IK_POSITION_ERROR = 0.030
+GLOBAL_VIEW_IK_ANGULAR_ERROR = 0.22
+GLOBAL_VIEW_REPEAT_JOINT_DISTANCE = 0.10
+GLOBAL_VIEW_UNKNOWN_PATH_SAFE_Z = 0.23
+GLOBAL_VIEW_PLANNING_TIME_BUDGET = 3.0
+# After a clear action, revisit the small set of camera directions that
+# contributed most of the pre-clear target cloud. This makes target-change
+# verification compare like-for-like observations instead of a multi-view
+# cloud against one HOME frame.
+# 清障后重访清障前贡献目标点最多的少量视角，避免用多视角点云与单个 HOME
+# 帧直接比较。
+POST_CLEAR_REVISIT_MAX_VIEWS = 3
+POST_CLEAR_REVISIT_TARGET_POINT_RATIO = 0.80
+POST_CLEAR_REVISIT_MIN_JOINT_DISTANCE = 0.10
 # Run the broad survey only after the normal bootstrap cannot see enough target
 # points. Require several distinct successful views even when one wide frustum
 # already covers most platform cells, because obstacle shape confidence depends

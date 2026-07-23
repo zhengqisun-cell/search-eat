@@ -35,6 +35,24 @@ SHAPES = {
 
 
 def _target_part_specs(spec: dict[str, object]) -> list[dict[str, object]]:
+    """Implement the module's target part specs operation.
+
+    实现本模块的目标`part``specs`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_target_part_specs`` implements the target part specs step.
+        Inputs: ``spec``.
+        Output: Returns ``list[dict[str, object]]``.
+        Flow: directly calls ``dict``, ``spec.get``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_target_part_specs`` 实现目标`part``specs`步骤。
+        输入：``spec``。
+        输出：返回 ``list[dict[str, object]]``。
+        流程：直接调用 ``dict``、``spec.get``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if "parts" in spec:
         return [dict(part) for part in spec["parts"]]  # type: ignore[index]
     return [
@@ -54,6 +72,24 @@ def make_shape_xml(
     soft_grip_contact: bool = False,
     base_xml: Path = DEFAULT_XML,
 ) -> Path:
+    """Implement the module's make shape xml operation.
+
+    实现本模块的`make``shape``xml`功能。
+
+    English contract / 英文契约:
+        Purpose: ``make_shape_xml`` implements the make shape xml step.
+        Inputs: ``shape_name``, ``spec``, ``out_dir``, ``soft_grip_contact``, ``base_xml``.
+        Output: Returns ``Path``.
+        Flow: directly calls ``out_dir.mkdir``, ``ET.parse``, ``tree.getroot``, ``root.find``, ``include.set``, ``RuntimeError``; contains 18 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects; may perform file or serialization I/O.
+
+    中文契约：
+        用途：``make_shape_xml`` 实现`make``shape``xml`步骤。
+        输入：``shape_name``、``spec``、``out_dir``、``soft_grip_contact``、``base_xml``。
+        输出：返回 ``Path``。
+        流程：直接调用 ``out_dir.mkdir``、``ET.parse``、``tree.getroot``、``root.find``、``include.set``、``RuntimeError``；包含 18 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象；可能执行文件或序列化 I/O。
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     tree = ET.parse(base_xml)
     root = tree.getroot()

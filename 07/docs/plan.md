@@ -287,7 +287,10 @@ cell_y = floor((point.y - workspace_min_y) / resolution)
 cell_id = cell_y * width + cell_x
 ```
 
-第一版保持现有 2.5 cm 网格分辨率，避免一次引入过高计算量。
+第一版使用独立的 8 mm 实测工作平面网格。现有 2.5 cm 网格仅保留给
+旧版理论视锥覆盖日志，不能参与新的覆盖完成判定。默认目标宽度约
+24 mm，2.5 cm 网格会让一个目标或窄未知区落入单个网格，无法可靠表达
+frontier。8 mm 网格在当前平台范围内约有 1700 个单元，计算量仍可控。
 
 ## 7. 未知区域与 frontier 构建
 
@@ -389,6 +392,12 @@ position_error <= 0.030 m
 angular_error <= 0.22 rad
 ```
 
+SO-101 的五自由度手腕不一定能同时满足任意相机位置和 look-at。若这一
+Cartesian camera-pose family 没有安全解，可使用 `frontier_joint_family`
+回退：根据当前 frontier 方位在线计算 pan，再生成少量通用高位姿态；只有
+真实视锥覆盖该 frontier 且通过相同路径硬门控时才能执行。这仍不是固定
+扫描序列，也不能直接调用 `env_*` 具名视角。
+
 ### 8.5 去重
 
 拒绝：
@@ -416,7 +425,9 @@ and camera forward angle < 10 degrees
 - 腕部相机位置和朝向；
 - 相机 FOV。
 
-为避免严格审计质疑，建议逐步把当前完整 `data.qpos` 复制改为只依赖机器人关节的运动学计算，或者使用不含场景自由物体的独立 robot-only 模型。
+第一阶段必须使用 robot-only scratch state：只写机器人关节和控制量，
+禁止复制完整 `data.qpos`。物体自由关节即使变化，也不得改变候选 FK/IK
+和排序结果。
 
 ### 9.2 视锥过滤
 
@@ -464,7 +475,8 @@ frustum_unknown_cells
 未观测空间不能自动视为空闲。建议：
 
 - 相机光线穿越未知区可以获得信息收益，但降低置信度；
-- 机器人实体运动路径进入未知 occupancy 区则增加风险或直接拒绝；
+- 机器人实体运动路径进入未知 occupancy 区必须直接拒绝，不能用高信息
+  收益抵消；
 - 优先选择从已知自由高空区域观察未知平面的姿态；
 - 动态扫描尽量通过 `HOME` 或高位安全 waypoint 连接。
 
@@ -488,9 +500,6 @@ view_diversity =
 motion_cost =
     当前关节状态到候选关节状态的归一化距离
 
-unknown_path_risk =
-    机器人扫掠体积进入未知空间的比例或风险标记
-
 repeat_penalty =
     与历史低收益视角的相似程度
 ```
@@ -504,7 +513,6 @@ score =
 + 0.20 * boundary_gain
 + 0.10 * view_diversity
 - 0.15 * motion_cost
-- 0.30 * unknown_path_risk
 - 0.50 * repeat_penalty
 ```
 
@@ -520,6 +528,7 @@ score =
 - 自碰；
 - 目标候选姿态静态碰撞；
 - 观测 occupancy 路径安全；
+- 机器人低位扫掠体积完全位于已知自由空间；
 - 最低视锥覆盖；
 - 最低预期新增覆盖。
 
@@ -570,12 +579,16 @@ for coverage_index in range(max_global_views):
 
 ## 12. 停止条件
 
-建议第一版必须满足以下正常完成条件：
+目标仍不可见或证据不足时，第一版必须满足以下正常完成条件：
 
 ```text
 accounted_coverage_ratio >= 0.95
 and successful_distinct_views >= 3
 ```
+
+如果启动扫描已经获得足够目标点，并且目标附近的观测占用允许进入现有
+目标表面 NBV/抓取检查，则立即结束全局覆盖阶段。不能为了满足三个全局
+视角而延误原本可直接处理的简单场景。
 
 同时支持以下安全或预算停止：
 
@@ -602,7 +615,9 @@ GLOBAL_ACCOUNTED_COVERAGE_GOAL = 0.95
 GLOBAL_MIN_DISTINCT_VIEWS = 3
 GLOBAL_FRONTIER_MIN_CELLS = 3
 GLOBAL_CANDIDATE_MAX_FRONTIERS = 3
-GLOBAL_CANDIDATE_MAX_RANKED = 48
+GLOBAL_CANDIDATE_MAX_IK = 12
+WORKPLANE_GRID_RESOLUTION = 0.008
+GLOBAL_VIEW_UNKNOWN_PATH_SAFE_Z = 0.23
 ```
 
 ## 13. 与目标 NBV 的衔接
@@ -632,10 +647,13 @@ Target Surface NBV
 
 ### 13.2 推荐切换逻辑
 
-第一版采用清晰的串行切换：
+第一版采用带直接可见早停的串行切换：
 
 ```text
 HOME 实际扫描
+      ↓
+目标证据是否充分? ──是──→ 目标补全和目标表面 NBV
+      │否
       ↓
 全局覆盖 NBV
       ↓
@@ -697,19 +715,18 @@ camera_workspace_cells()
 → predicted_workspace_frustum_cells()
 ```
 
-### 14.3 `core/active_view_planning.py`
+### 14.3 `core/workspace_nbv.py`
 
-新增：
+新增一个职责完整的深模块，公开接口保持很小：
 
 ```python
-build_workspace_frontiers(...)
-generate_workspace_vantage_specs(...)
-rank_workspace_view_candidates(...)
-candidate_workspace_visibility(...)
-workspace_candidate_score(...)
+build_workspace_coverage(scan, scene_epoch=0) -> WorkspaceCoverageState
+plan_next_workspace_view(...) -> WorkspaceViewDecision
 ```
 
-尽量复用：
+模块内部负责 frontier、动态 camera pose、粗过滤、IK、视锥/LOS、未知空间
+硬路径守卫和评分。`workflow.py` 只负责调用和执行，不再继续堆叠候选生成
+细节。内部尽量复用：
 
 - `camera_pose_ik()`；
 - `_camera_frustum_mask()`；
@@ -718,27 +735,34 @@ workspace_candidate_score(...)
 - 射线遮挡检查；
 - `ActiveViewCandidate` 或抽取通用基类。
 
-如继续使用 `ActiveViewCandidate`，需要新增或明确以下字段：
+候选审计需要新增或明确以下字段：
 
 ```python
 predicted_new_plane_cells: int
 predicted_frontier_ratio: float
 predicted_boundary_ratio: float
 motion_cost: float
-unknown_path_risk: float
 coverage_before: float
 coverage_after_expected: float
 target_kind: "workspace" | "target" | "hidden_target"
 ```
 
-### 14.4 `workflow.py`
+未知路径不是评分字段；命中未知低位扫掠区域的候选在评分前直接拒绝。
+
+### 14.4 `core/active_view_planning.py`
+
+将相机 FK/IK 改为 robot-only scratch state：只写入机器人关节和控制量，
+不得从 live `data.qpos` 复制物体自由关节。工作平面 NBV 通过公开的通用
+相机 IK/视锥接口复用能力。
+
+### 14.5 `workflow.py`
 
 改造 `perceive_easy_scene()`：
 
 1. `single` 模式维持原行为；
 2. 非 `single` 模式先执行固定 `HOME`；
 3. 立即融合并建立真实平面覆盖；
-4. 进入 `run_global_coverage_nbv()`；
+4. 目标点已达到阈值时跳过全局覆盖，否则进入 `run_global_coverage_nbv()`；
 5. 每轮动态生成、排序、执行一个候选；
 6. 完成后进入现有 `complete_scan()` 和目标 NBV；
 7. 保留旧环境候选池作为 feature-flag fallback。
@@ -886,7 +910,7 @@ global_view_search = {
    - 应覆盖多个 frontier；
    - 不应只围绕第一个障碍。
 5. 目标直接可见：
-   - 全局覆盖完成后正常进入目标 NBV 和抓取。
+   - 启动扫描达到目标点阈值后跳过全局覆盖，正常进入目标 NBV 和抓取。
 6. 目标完全隐藏：
    - 全局覆盖先建立障碍证据；
    - 随后目标搜索阴影能够生成。
@@ -910,7 +934,8 @@ global_view_search = {
 - GraspNet 继续只使用真实可见目标点；
 - 目标补全仍只用于规划；
 - 现有目标表面 NBV 排名不受全局候选字段影响；
-- 清障后重扫会清空或重建正确的覆盖状态；
+- 清障、搬移或其它物理场景变化必须递增 `scene_epoch`，并从新 RGB-D
+  扫描重建覆盖状态；旧 frontier、失败视角和 coverage 不得跨 epoch 复用；
 - 失败视角抑制不会错误屏蔽不同 frontier；
 - JSON 调试输出可序列化；
 - 现有端到端安全审计仍能运行。
@@ -1110,11 +1135,13 @@ legacy_fixed
 
 ### 风险 8：全局覆盖延误直接可抓目标
 
-应对：第一版先保证流程正确；后续增加“目标已充分可见且局部工作区安全”的早停策略，并单独验收安全性。
+应对：第一版即实现“目标已充分可见且局部观测占用允许继续”的早停，
+并回归验证简单场景扫描次数不增加。
 
 ### 风险 9：仿真真值通过 scratch 状态间接泄漏
 
-应对：使用 robot-only FK 或不变性测试证明物体真值不影响候选排名。
+应对：在第一阶段先完成 robot-only FK；scratch `MjData` 只写机器人关节
+和控制量。再用不变性测试证明物体 qpos 改变不影响候选排名。
 
 ## 21. 第一版推荐范围
 
@@ -1122,16 +1149,18 @@ legacy_fixed
 
 1. 固定 `HOME`；
 2. 标定高度带提取真实工作平面；
-3. 2.5 cm 平面网格；
+3. 8 mm 实测平面网格，旧 2.5 cm 网格仅用于兼容诊断；
 4. accounted coverage；
 5. 最大三个 frontier；
 6. 高位/侧位离散 camera pose 采样；
-7. 复用现有 camera pose IK；
+7. robot-only camera pose IK；
 8. 复用体素 LOS；
 9. 最大六个动态全局视角；
 10. 固定环境候选 fallback；
-11. JSON 审计；
-12. 不改变后续目标 NBV 和抓取逻辑。
+11. 每轮粗候选后最多 12 个候选进入 IK，并记录规划耗时；
+12. JSON 审计；
+13. 场景变化以 `scene_epoch` 强制覆盖状态失效；
+14. 不改变后续目标 NBV 和抓取逻辑。
 
 第一版暂不实现：
 

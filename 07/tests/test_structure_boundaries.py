@@ -10,6 +10,7 @@ Outputs:
 
 from __future__ import annotations
 
+import ast
 import unittest
 from pathlib import Path
 import sys
@@ -23,6 +24,20 @@ import workflow
 
 
 class StructureBoundaryTests(unittest.TestCase):
+    def test_every_core_function_has_bilingual_contract(self) -> None:
+        """Require an auditable bilingual contract on every core function."""
+
+        marker = "English contract / 英文契约:"
+        missing: list[str] = []
+        for module_path in sorted((ROOT_07 / "core").glob("*.py")):
+            tree = ast.parse(module_path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if marker not in (ast.get_docstring(node, clean=False) or ""):
+                    missing.append(f"{module_path.name}:{node.lineno}:{node.name}")
+        self.assertEqual([], missing, "Missing bilingual function contracts")
+
     def test_runtime_runner_has_no_learning_dependency(self) -> None:
         source = (ROOT_07 / "workflow.py").read_text(encoding="utf-8")
         forbidden = (

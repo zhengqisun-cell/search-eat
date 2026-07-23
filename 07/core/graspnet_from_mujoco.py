@@ -31,6 +31,24 @@ from robot_observation import HOME, OBSERVATION_OFFSETS, observation_qposes, set
 
 
 def _load_scene(mujoco, xml: Path):
+    """Implement the module's load scene operation.
+
+    实现本模块的加载`scene`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_load_scene`` implements the load scene step.
+        Inputs: ``mujoco``, ``xml``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``Path.cwd``, ``os.chdir``, ``mujoco.MjModel.from_xml_path``, ``str``, ``mujoco.MjData``, ``set_home_and_settle``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_load_scene`` 实现加载`scene`步骤。
+        输入：``mujoco``、``xml``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``Path.cwd``、``os.chdir``、``mujoco.MjModel.from_xml_path``、``str``、``mujoco.MjData``、``set_home_and_settle``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     model_dir = xml.parent
     old_cwd = Path.cwd()
     try:
@@ -44,6 +62,24 @@ def _load_scene(mujoco, xml: Path):
 
 
 def _target_cloud_from_args(mujoco, model, data, args):
+    """Implement the module's target cloud from args operation.
+
+    实现本模块的目标`cloud``from``args`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_target_cloud_from_args`` implements the target cloud from args step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``args``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``rgbd_target_point_cloud``, ``np.asarray``, ``save_perception_preview``, ``args.save_perception_preview.resolve``, ``print``, ``len``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_target_cloud_from_args`` 实现目标`cloud``from``args`步骤。
+        输入：``mujoco``、``model``、``data``、``args``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``rgbd_target_point_cloud``、``np.asarray``、``save_perception_preview``、``args.save_perception_preview.resolve``、``print``、``len``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if args.perception == "rgbd":
         perceived = rgbd_target_point_cloud(mujoco, model, data)
         points = np.asarray(perceived["points"], dtype=np.float64)
@@ -69,6 +105,24 @@ def _target_cloud_from_args(mujoco, model, data, args):
 
 
 def run_graspnet(Graspnet, cloud, target_pose: np.ndarray, thinkgrasp_root: Path):
+    """Implement the module's run graspnet operation.
+
+    实现本模块的`run``graspnet`功能。
+
+    English contract / 英文契约:
+        Purpose: ``run_graspnet`` implements the run graspnet step.
+        Inputs: ``Graspnet``, ``cloud``, ``target_pose``, ``thinkgrasp_root``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``Path.cwd``, ``os.chdir``, ``Graspnet``, ``graspnet.grasp_detection``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``run_graspnet`` 实现`run``graspnet`步骤。
+        输入：``Graspnet``、``cloud``、``target_pose``、``thinkgrasp_root``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``Path.cwd``、``os.chdir``、``Graspnet``、``graspnet.grasp_detection``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     old_cwd = Path.cwd()
     try:
         os.chdir(thinkgrasp_root)

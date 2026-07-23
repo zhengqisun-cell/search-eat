@@ -37,7 +37,19 @@ results. Internal planning does not consume MuJoCo object pose truth.
 - `observed_occupancy.py`: robust voxels, percentile bounds, and XY OBBs.
 - `observed_path_safety.py`: robot path checks against observed occupancy.
 - `blocker_action_policy.py`: choose push versus pick-and-place.
-- `push_clearance.py`: guarded feedback-based blocker pushing.
+- `push_clearance.py`: stable compatibility seam for all pushing operations.
+  Callers provide observed occupancy/target points and robot state, then receive
+  a `PushPlan`, `None`, or an execution result without importing implementation
+  modules directly. / 推动功能的稳定兼容入口；调用方只通过该文件传入观测占用、
+  目标点云和机器人状态。
+- `push_planning.py`: observation-only push geometry, workspace-exit distance,
+  candidate generation, IK/path rejection, and local/reveal/edge planning.
+  It returns `PushPlan | None` and never advances simulation state or reads
+  object pose truth. / 负责仅基于观测信息的推动规划，不执行仿真。
+- `push_execution.py`: guarded approach, precontact, force-aware push, retreat,
+  and read-only video/offline telemetry. It consumes a `PushPlan` and returns
+  the legacy execution-result dictionary. / 负责带接触守卫和力反馈的推动执行，
+  并输出兼容的执行结果字典。
 - `blocker_relocation.py`, `blocker_relocation_execution.py`: placement planning
   and guarded blocker relocation.
 - `graspnet_session.py`, `graspnet_from_mujoco.py`: shared GraspNet loading and
@@ -50,6 +62,53 @@ results. Internal planning does not consume MuJoCo object pose truth.
 - `model/`: SO-101 assets and base MJCF.
 
 No file in `core/` is a public program entry point.
+
+## Core Maintainability Scan / Core 可维护性检查
+
+Checked on 2026-07-23 after the push-module and hotspot refactors. Function
+length is only a warning signal; recommendations also consider interface width
+and mixed responsibilities. / 函数长度只作为预警，还同时检查接口宽度和职责混杂。
+
+| Status | Module | Current evidence | Implemented boundary |
+| --- | --- | --- | --- |
+| Improved, monitor | `push_planning.py` | `plan_local_clear_push()` remains a long exhaustive search, but its former 21-position tuples and numeric ranking indexes are gone. | `_LocalClearCandidate` names every IK, clearance, workspace, and waypoint field and owns full/incremental ranking semantics. The public `push_clearance.py` facade is unchanged. |
+| Improved | `evaluate_grasp_shapes.py` | `_attempt_candidate_live()` is 273 lines, down from 469, and now contains the physical close/lift sequence rather than selection and audit setup. | `_select_live_grasp_option()` owns jaw/IK/preflight selection; `_GraspExecutionAudit` owns episode contact and motion evidence. |
+| Improved | `blocker_relocation_execution.py` | `execute_relocation_plan()` is now a short phase orchestrator rather than a 277-line executor. | `_prepare_relocation_runtime()`, `_execute_pickup_and_lift()`, and `_execute_transit_place_release()` have explicit phase contracts; `_relocation_failure()` standardizes failure records. |
+| Follow-up 2 | `active_view_planning.py` | Two ranking paths are 226 and 171 lines. The overall module remains observation-NBV cohesive. | Share an internal candidate-evidence record; no file split required yet. |
+| Follow-up 2 | `workspace_nbv.py` | `plan_next_workspace_view()` is 244 lines, but inputs/outputs and information boundary are already explicit. | Extract candidate evaluation inside the same module only if more guards are added. |
+| Monitor | `clutter_perception.py` | `merge_views()` is 164 lines but owns one coherent fusion operation. | Keep as-is; prefer small merge-stage helpers if metadata grows. |
+
+## Function Documentation / 函数说明
+
+Every synchronous and asynchronous function under `core/*.py` carries a
+structured bilingual contract. Each contract records:
+
+- qualified function name and purpose / 函数限定名与用途；
+- exact parameter names / 精确参数名；
+- declared return type or explicit return-path form / 返回类型或返回路径形式；
+- direct calls and decision/iteration count / 直接调用及判断、循环数量；
+- detectable mutation or I/O side effects / 可检测的状态修改或 I/O 副作用。
+
+Existing hand-written explanations remain before the generated contract.
+`tools/document_core_functions.py` audits coverage by default, adds missing
+contracts with `--write`, and refreshes generated facts with
+`--write --refresh`. `tests/test_structure_boundaries.py` enforces this
+requirement for future functions. / 原有人工说明会保留在契约之前；工具默认只
+审计，`--write` 补写遗漏，`--write --refresh` 刷新自动提取的事实，结构测试
+会阻止新函数漏写双语契约。
+
+Current push interface / 当前推动接口：
+
+```text
+push_clearance.py
+    -> push_planning.py
+    -> push_execution.py -> push_planning.py
+```
+
+The compatibility seam exports ten recommended names. Historical private
+helpers remain resolvable for old diagnostics and tests but are not part of
+`__all__`. / 兼容入口只推荐十个正式名称；历史内部函数仍可被旧工具和测试
+解析，但不属于正式接口。
 
 Grasp preflight contract / 抓取预检契约：
 
@@ -77,6 +136,8 @@ build_case_xml(case, output_directory, instance=optional_instance) -> Path
 ### `tools/`
 
 - `trace_push.py`: CSV/JSON/video telemetry for one planned push.
+- `document_core_functions.py`: audit or add per-function structured bilingual
+  contracts without changing executable statements.
 - `evaluate_end_to_end.py`: resumable multi-case acceptance evaluator.
 - `run-acceptance.sh`: evaluator wrapper.
 - `compile-thinkgrasp-extensions.sh`: CUDA extension build helper.
@@ -111,6 +172,14 @@ attribution, but it is not accepted by the view, clear-action, placement, or
 grasp-selection interfaces.
 
 ## Rollback
+
+`recycle/core_bilingual_docs_20260723-162014/` contains a compressed snapshot
+of the complete pre-documentation `core/` tree, its SHA256, and bilingual
+verification/restore commands.
+
+`recycle/core_hotspots_123_20260723-160703/` contains the exact pre-refactor
+versions of the three hotspot modules, `grasp_execution.py`, and this document,
+plus `SHA256SUMS` and copy-based restore commands in its `README.md`.
 
 `recycle/20260721-single-entry-structure/before-active.tar.gz` contains the
 complete activity tree from before this structure change. The adjacent

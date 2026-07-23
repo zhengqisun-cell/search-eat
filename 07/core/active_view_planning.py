@@ -32,6 +32,42 @@ FACE_SPECS = (
 )
 
 
+def set_robot_only_state(mujoco, model, scratch, qpose: np.ndarray) -> None:
+    """Apply only robot joints to scratch data used by view planning.
+
+    输入 / Input:
+        Fresh/scratch ``MjData`` and a six-joint robot command.
+
+    输出 / Output:
+        Updated robot FK. Live free-joint object poses are never copied into
+        planner scratch state.
+        更新机器人 FK；不会把实时物体自由关节状态复制到规划器。
+
+    English contract / 英文契约:
+        Purpose: ``set_robot_only_state`` implements the set robot only state step.
+        Inputs: ``mujoco``, ``model``, ``scratch``, ``qpose``.
+        Output: Returns ``None``.
+        Flow: directly calls ``np.asarray(qpose, dtype=np.float64).reshape``, ``np.asarray``, ``min``, ``len``, ``mujoco.mj_forward``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``set_robot_only_state`` 实现`set``robot``only``state`步骤。
+        输入：``mujoco``、``model``、``scratch``、``qpose``。
+        输出：返回 ``None``。
+        流程：直接调用 ``np.asarray(qpose, dtype=np.float64).reshape``、``np.asarray``、``min``、``len``、``mujoco.mj_forward``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+
+    q = np.asarray(qpose, dtype=np.float64).reshape(-1)
+    nq = min(6, model.nq, len(q))
+    nu = min(6, model.nu, len(q))
+    scratch.qpos[:nq] = q[:nq]
+    if nu:
+        scratch.ctrl[:nu] = q[:nu]
+    scratch.qvel[:] = 0.0
+    mujoco.mj_forward(model, scratch)
+
+
 @dataclass(frozen=True)
 class ActiveViewCandidate:
     """One robot-generated scan candidate.
@@ -65,12 +101,48 @@ class ActiveViewCandidate:
     occlusion_geometry: str
 
     def to_json(self) -> dict[str, object]:
+        """Implement the module's to json operation.
+
+        实现本模块的`to``json`功能。
+
+        English contract / 英文契约:
+            Purpose: ``ActiveViewCandidate.to_json`` implements the to json step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``asdict``, ``np.round(self.qpos, 5).tolist``, ``np.round``; contains 0 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``ActiveViewCandidate.to_json`` 实现`to``json`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``asdict``、``np.round(self.qpos, 5).tolist``、``np.round``；包含 0 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
         item = asdict(self)
         item["qpos"] = np.round(self.qpos, 5).tolist()
         return item
 
 
 def _completion_bounds(scan: dict[str, object], points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Implement the module's completion bounds operation.
+
+    实现本模块的`completion``bounds`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_completion_bounds`` implements the completion bounds step.
+        Inputs: ``scan``, ``points``.
+        Output: Returns ``tuple[np.ndarray, np.ndarray] | None``.
+        Flow: directly calls ``scan.get``, ``isinstance``, ``completion.get``, ``np.asarray``, ``len``, ``points.min``; contains 3 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_completion_bounds`` 实现`completion``bounds`步骤。
+        输入：``scan``、``points``。
+        输出：返回 ``tuple[np.ndarray, np.ndarray] | None``。
+        流程：直接调用 ``scan.get``、``isinstance``、``completion.get``、``np.asarray``、``len``、``points.min``；包含 3 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     completion = scan.get("target_completion", {})
     if isinstance(completion, dict) and completion.get("enabled"):
         try:
@@ -86,6 +158,24 @@ def _completion_bounds(scan: dict[str, object], points: np.ndarray) -> tuple[np.
 
 
 def _face_coverage(points: np.ndarray, mins: np.ndarray, maxs: np.ndarray) -> list[dict[str, object]]:
+    """Implement the module's face coverage operation.
+
+    实现本模块的`face``coverage`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_face_coverage`` implements the face coverage step.
+        Inputs: ``points``, ``mins``, ``maxs``.
+        Output: Returns ``list[dict[str, object]]``.
+        Flow: directly calls ``np.maximum``, ``max``, ``float``, ``len``, ``np.abs``, ``int``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_face_coverage`` 实现`face``coverage`步骤。
+        输入：``points``、``mins``、``maxs``。
+        输出：返回 ``list[dict[str, object]]``。
+        流程：直接调用 ``np.maximum``、``max``、``float``、``len``、``np.abs``、``int``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     extent = np.maximum(maxs - mins, 1e-6)
     expected_per_face = max(
         float(cfg.ACTIVE_VIEW_MIN_FACE_POINTS),
@@ -123,6 +213,20 @@ def target_surface_uncertainty(scan: dict[str, object]) -> dict[str, object]:
     Output:
         JSON-like uncertainty summary. `unknown_surface_ratio` is high when the
         symmetric completed target has faces with little visible point support.
+
+    English contract / 英文契约:
+        Purpose: ``target_surface_uncertainty`` implements the target surface uncertainty step.
+        Inputs: ``scan``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``np.asarray``, ``scan.get``, ``np.empty``, ``_completion_bounds``, ``len``, ``_face_coverage``; contains 3 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_surface_uncertainty`` 实现目标`surface``uncertainty`步骤。
+        输入：``scan``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``np.asarray``、``scan.get``、``np.empty``、``_completion_bounds``、``len``、``_face_coverage``；包含 3 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
@@ -179,6 +283,24 @@ def target_surface_uncertainty(scan: dict[str, object]) -> dict[str, object]:
 
 
 def _candidate_directions(scan: dict[str, object], uncertainty: dict[str, object]) -> list[tuple[str, np.ndarray, float]]:
+    """Implement the module's candidate directions operation.
+
+    实现本模块的候选`directions`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_candidate_directions`` implements the candidate directions step.
+        Inputs: ``scan``, ``uncertainty``.
+        Output: Returns ``list[tuple[str, np.ndarray, float]]``.
+        Flow: directly calls ``str``, ``_face_coverage``, ``np.asarray``, ``scan.get``, ``np.empty``, ``uncertainty.get``; contains 9 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_candidate_directions`` 实现候选`directions`步骤。
+        输入：``scan``、``uncertainty``。
+        输出：返回 ``list[tuple[str, np.ndarray, float]]``。
+        流程：直接调用 ``str``、``_face_coverage``、``np.asarray``、``scan.get``、``np.empty``、``uncertainty.get``；包含 9 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     faces_by_name = {str(face["name"]): face for face in _face_coverage(
         np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64),
         np.asarray(uncertainty["estimated_mins"], dtype=np.float64),
@@ -247,6 +369,20 @@ def _aabb_cells(mins: np.ndarray, maxs: np.ndarray, pad: float = 0.0) -> set[int
     Output:
         Set of flat workspace-grid cell ids. This uses only derived scan
         geometry, not simulator object truth.
+
+    English contract / 英文契约:
+        Purpose: ``_aabb_cells`` implements the aabb cells step.
+        Inputs: ``mins``, ``maxs``, ``pad``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``clutter_perception.workspace_grid``, ``len``, ``set``, ``np.asarray``, ``int``, ``np.flatnonzero``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_aabb_cells`` 实现`aabb``cells`步骤。
+        输入：``mins``、``maxs``、``pad``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``clutter_perception.workspace_grid``、``len``、``set``、``np.asarray``、``int``、``np.flatnonzero``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     centers, _shape = clutter_perception.workspace_grid()
@@ -266,7 +402,22 @@ def _aabb_cells(mins: np.ndarray, maxs: np.ndarray, pad: float = 0.0) -> set[int
 
 
 def _target_visibility_cells(scan: dict[str, object], uncertainty: dict[str, object]) -> set[int]:
-    """Return target-region cells that a useful active view should see."""
+    """Return target-region cells that a useful active view should see.
+
+    English contract / 英文契约:
+        Purpose: ``_target_visibility_cells`` implements the target visibility cells step.
+        Inputs: ``scan``, ``uncertainty``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``np.asarray``, ``scan.get``, ``np.empty``, ``_completion_bounds``, ``set``, ``_aabb_cells``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_target_visibility_cells`` 实现目标可见性`cells`步骤。
+        输入：``scan``、``uncertainty``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``np.asarray``、``scan.get``、``np.empty``、``_completion_bounds``、``set``、``_aabb_cells``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     try:
         mins = np.asarray(uncertainty["estimated_mins"], dtype=np.float64)
@@ -281,7 +432,22 @@ def _target_visibility_cells(scan: dict[str, object], uncertainty: dict[str, obj
 
 
 def _boundary_visibility_cells(scan: dict[str, object], uncertainty: dict[str, object]) -> set[int]:
-    """Return target-clutter boundary cells for occlusion-oriented scans."""
+    """Return target-clutter boundary cells for occlusion-oriented scans.
+
+    English contract / 英文契约:
+        Purpose: ``_boundary_visibility_cells`` implements the boundary visibility cells step.
+        Inputs: ``scan``, ``uncertainty``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``np.asarray``, ``set``, ``list``, ``scan.get``, ``getattr``, ``np.empty``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_boundary_visibility_cells`` 实现边界可见性`cells`步骤。
+        输入：``scan``、``uncertainty``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``np.asarray``、``set``、``list``、``scan.get``、``getattr``、``np.empty``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     try:
         target_mins = np.asarray(uncertainty["estimated_mins"], dtype=np.float64)
@@ -316,7 +482,22 @@ def _boundary_visibility_cells(scan: dict[str, object], uncertainty: dict[str, o
 
 
 def _overlap_ratio(visible_cells: set[int], required_cells: set[int]) -> float:
-    """Return required-cell coverage by a candidate camera footprint."""
+    """Return required-cell coverage by a candidate camera footprint.
+
+    English contract / 英文契约:
+        Purpose: ``_overlap_ratio`` implements the overlap ratio step.
+        Inputs: ``visible_cells``, ``required_cells``.
+        Output: Returns ``float``.
+        Flow: directly calls ``float``, ``len``, ``max``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_overlap_ratio`` 实现`overlap``ratio`步骤。
+        输入：``visible_cells``、``required_cells``。
+        输出：返回 ``float``。
+        流程：直接调用 ``float``、``len``、``max``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     if not required_cells:
         return 0.0
@@ -334,6 +515,20 @@ def _target_surface_samples(uncertainty: dict[str, object], samples_per_axis: in
     Output:
         Unique world-coordinate samples on all six estimated target faces.
         No simulator object pose or geometry truth is read.
+
+    English contract / 英文契约:
+        Purpose: ``_target_surface_samples`` implements the target surface samples step.
+        Inputs: ``uncertainty``, ``samples_per_axis``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``np.empty``, ``np.any``, ``max``, ``int``, ``np.linspace``; contains 6 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_target_surface_samples`` 实现目标`surface``samples`步骤。
+        输入：``uncertainty``、``samples_per_axis``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``np.empty``、``np.any``、``max``、``int``、``np.linspace``；包含 6 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     try:
@@ -369,7 +564,22 @@ def _camera_frustum_mask(
     height: int = cfg.RGBD_HEIGHT,
     far: float = 1.0,
 ) -> np.ndarray:
-    """Return which world points fall inside the candidate wrist-camera view."""
+    """Return which world points fall inside the candidate wrist-camera view.
+
+    English contract / 英文契约:
+        Purpose: ``_camera_frustum_mask`` implements the camera frustum mask step.
+        Inputs: ``camera_position``, ``camera_matrix``, ``points``, ``fovy_degrees``, ``width``, ``height``, ``far``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``len``, ``np.zeros``, ``np.asarray(camera_matrix, dtype=np.float64).reshape``, ``float``, ``np.tan``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_camera_frustum_mask`` 实现相机视锥`mask`步骤。
+        输入：``camera_position``、``camera_matrix``、``points``、``fovy_degrees``、``width``、``height``、``far``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``len``、``np.zeros``、``np.asarray(camera_matrix, dtype=np.float64).reshape``、``float``、``np.tan``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     points = np.asarray(points, dtype=np.float64)
     if points.ndim != 2 or points.shape[1] != 3 or len(points) == 0:
@@ -398,7 +608,22 @@ def _segment_intersects_aabb(
     maxs: np.ndarray,
     margin: float = 0.0,
 ) -> bool:
-    """Return whether an open camera-to-target segment enters an observed AABB."""
+    """Return whether an open camera-to-target segment enters an observed AABB.
+
+    English contract / 英文契约:
+        Purpose: ``_segment_intersects_aabb`` implements the segment intersects aabb step.
+        Inputs: ``origin``, ``endpoint``, ``mins``, ``maxs``, ``margin``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``np.asarray``, ``float``, ``range``, ``abs``, ``max``, ``min``; contains 5 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_segment_intersects_aabb`` 实现`segment``intersects``aabb`步骤。
+        输入：``origin``、``endpoint``、``mins``、``maxs``、``margin``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``np.asarray``、``float``、``range``、``abs``、``max``、``min``；包含 5 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     origin = np.asarray(origin, dtype=np.float64)
     endpoint = np.asarray(endpoint, dtype=np.float64)
@@ -446,7 +671,22 @@ class VoxelOcclusionGrid:
         endpoint: np.ndarray,
         allowed_names: set[str] | None = None,
     ) -> set[str]:
-        """Return blocker names in voxels traversed by an open line segment."""
+        """Return blocker names in voxels traversed by an open line segment.
+
+        English contract / 英文契约:
+            Purpose: ``VoxelOcclusionGrid.ray_blockers`` implements the ray blockers step.
+            Inputs: ``self``, ``origin``, ``endpoint``, ``allowed_names``.
+            Output: Returns ``set[str]``.
+            Flow: directly calls ``np.asarray``, ``float``, ``np.linalg.norm``, ``getattr``, ``max``, ``set``; contains 4 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``VoxelOcclusionGrid.ray_blockers`` 实现`ray``blockers`步骤。
+            输入：``self``、``origin``、``endpoint``、``allowed_names``。
+            输出：返回 ``set[str]``。
+            流程：直接调用 ``np.asarray``、``float``、``np.linalg.norm``、``getattr``、``max``、``set``；包含 4 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
 
         start = np.asarray(origin, dtype=np.float64)
         end = np.asarray(endpoint, dtype=np.float64)
@@ -483,6 +723,20 @@ def _symmetry_complete_obstacle_points(points: np.ndarray, mins: np.ndarray, max
     Output:
         Visible samples plus reflections about the estimated object center.
         This is an observation-side symmetry assumption, not simulator truth.
+
+    English contract / 英文契约:
+        Purpose: ``_symmetry_complete_obstacle_points`` implements the symmetry complete obstacle points step.
+        Inputs: ``points``, ``mins``, ``maxs``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``len``, ``np.empty``, ``bool``, ``getattr``, ``range``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_symmetry_complete_obstacle_points`` 实现`symmetry``complete``obstacle`点云步骤。
+        输入：``points``、``mins``、``maxs``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``len``、``np.empty``、``bool``、``getattr``、``range``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     visible = np.asarray(points, dtype=np.float64)
@@ -503,7 +757,22 @@ def _symmetry_complete_obstacle_points(points: np.ndarray, mins: np.ndarray, max
 
 
 def _build_voxel_occlusion_grid(blockers: Iterable[object]) -> VoxelOcclusionGrid:
-    """Build sparse named occupancy from visible/completed clutter point clouds."""
+    """Build sparse named occupancy from visible/completed clutter point clouds.
+
+    English contract / 英文契约:
+        Purpose: ``_build_voxel_occlusion_grid`` implements the build voxel occlusion grid step.
+        Inputs: ``blockers``.
+        Output: Returns ``VoxelOcclusionGrid``.
+        Flow: directly calls ``float``, ``getattr``, ``ValueError``, ``max``, ``int``, ``range``; contains 6 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_build_voxel_occlusion_grid`` 实现建立体素`occlusion``grid`步骤。
+        输入：``blockers``。
+        输出：返回 ``VoxelOcclusionGrid``。
+        流程：直接调用 ``float``、``getattr``、``ValueError``、``max``、``int``、``range``；包含 6 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     voxel_size = float(getattr(cfg, "ACTIVE_VIEW_OCCLUSION_VOXEL_SIZE", 0.005))
     if voxel_size <= 0.0:
@@ -554,6 +823,20 @@ def _candidate_target_visibility(
         expected_visible_ratio: unblocked in-frustum samples over all samples.
         occluding_blockers: observed blocker names that intercept at least one
             camera-to-target sample ray.
+
+    English contract / 英文契约:
+        Purpose: ``_candidate_target_visibility`` implements the candidate target visibility step.
+        Inputs: ``camera_position``, ``camera_matrix``, ``fovy_degrees``, ``target_samples``, ``blockers``, ``voxel_grid``.
+        Output: Returns ``tuple[float, float, float, tuple[str, ...]]``.
+        Flow: directly calls ``np.asarray``, ``len``, ``_camera_frustum_mask``, ``np.flatnonzero``, ``float``, ``getattr``; contains 10 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_candidate_target_visibility`` 实现候选目标可见性步骤。
+        输入：``camera_position``、``camera_matrix``、``fovy_degrees``、``target_samples``、``blockers``、``voxel_grid``。
+        输出：返回 ``tuple[float, float, float, tuple[str, ...]]``。
+        流程：直接调用 ``np.asarray``、``len``、``_camera_frustum_mask``、``np.flatnonzero``、``float``、``getattr``；包含 10 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     samples = np.asarray(target_samples, dtype=np.float64)
@@ -596,6 +879,24 @@ def _candidate_target_visibility(
 
 
 def _qposes_from_direction(model, label: str, direction: np.ndarray, weight: float) -> Iterable[tuple[str, np.ndarray, str, float]]:
+    """Implement the module's qposes from direction operation.
+
+    实现本模块的`qposes``from`方向功能。
+
+    English contract / 英文契约:
+        Purpose: ``_qposes_from_direction`` implements the qposes from direction step.
+        Inputs: ``model``, ``label``, ``direction``, ``weight``.
+        Output: Returns ``Iterable[tuple[str, np.ndarray, str, float]]``.
+        Flow: directly calls ``robot_observation.HOME.copy``, ``np.asarray``, ``float``, ``np.linalg.norm``, ``np.array``, ``np.clip``; contains 4 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_qposes_from_direction`` 实现`qposes``from`方向步骤。
+        输入：``model``、``label``、``direction``、``weight``。
+        输出：返回 ``Iterable[tuple[str, np.ndarray, str, float]]``。
+        流程：直接调用 ``robot_observation.HOME.copy``、``np.asarray``、``float``、``np.linalg.norm``、``np.array``、``np.clip``；包含 4 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     base = robot_observation.HOME.copy()
     direction = np.asarray(direction, dtype=np.float64)
     horizontal = direction[:2]
@@ -648,7 +949,22 @@ def _qposes_from_direction(model, label: str, direction: np.ndarray, weight: flo
 
 
 def _box_surface_samples(mins: np.ndarray, maxs: np.ndarray, count: int = 3) -> np.ndarray:
-    """Return sparse surface samples for an observation-derived search box."""
+    """Return sparse surface samples for an observation-derived search box.
+
+    English contract / 英文契约:
+        Purpose: ``_box_surface_samples`` implements the box surface samples step.
+        Inputs: ``mins``, ``maxs``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray(mins, dtype=np.float64).tolist``, ``np.asarray``, ``np.asarray(maxs, dtype=np.float64).tolist``, ``_target_surface_samples``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_box_surface_samples`` 实现`box``surface``samples`步骤。
+        输入：``mins``、``maxs``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray(mins, dtype=np.float64).tolist``、``np.asarray``、``np.asarray(maxs, dtype=np.float64).tolist``、``_target_surface_samples``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     uncertainty = {
         "estimated_mins": np.asarray(mins, dtype=np.float64).tolist(),
@@ -658,7 +974,22 @@ def _box_surface_samples(mins: np.ndarray, maxs: np.ndarray, count: int = 3) -> 
 
 
 def _projected_half_extent(half_extent: np.ndarray, direction: np.ndarray) -> float:
-    """Project an axis-aligned XY half extent onto a unit direction."""
+    """Project an axis-aligned XY half extent onto a unit direction.
+
+    English contract / 英文契约:
+        Purpose: ``_projected_half_extent`` implements the projected half extent step.
+        Inputs: ``half_extent``, ``direction``.
+        Output: Returns ``float``.
+        Flow: directly calls ``np.asarray``, ``float``, ``abs``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_projected_half_extent`` 实现`projected``half``extent`步骤。
+        输入：``half_extent``、``direction``。
+        输出：返回 ``float``。
+        流程：直接调用 ``np.asarray``、``float``、``abs``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     half = np.asarray(half_extent, dtype=np.float64)
     unit = np.asarray(direction, dtype=np.float64)
@@ -679,6 +1010,20 @@ def known_target_vantage_specs(
         `(suffix, camera_position, look_at)` records for camera-pose IK. Every
         position is derived from sensor AABBs and lies above or beside the
         blocker silhouette. No simulator body pose or target truth is read.
+
+    English contract / 英文契约:
+        Purpose: ``known_target_vantage_specs`` implements the known target vantage specs step.
+        Inputs: ``target_center``, ``blocker``.
+        Output: Returns ``list[tuple[str, np.ndarray, np.ndarray]]``.
+        Flow: directly calls ``np.asarray``, ``getattr``, ``np.empty``, ``float``, ``np.linalg.norm``, ``np.array``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``known_target_vantage_specs`` 实现`known`目标`vantage``specs`步骤。
+        输入：``target_center``、``blocker``。
+        输出：返回 ``list[tuple[str, np.ndarray, np.ndarray]]``。
+        流程：直接调用 ``np.asarray``、``getattr``、``np.empty``、``float``、``np.linalg.norm``、``np.array``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     target = np.asarray(target_center, dtype=np.float64)
@@ -732,6 +1077,20 @@ def target_search_hypotheses(
         cells span the near/far shadow and left/center/right portions of the
         blocker silhouette. They express where an unseen target *could* be;
         they are not simulator target truth.
+
+    English contract / 英文契约:
+        Purpose: ``target_search_hypotheses`` implements the target search hypotheses step.
+        Inputs: ``scan``, ``camera_position``.
+        Output: Returns ``list[dict[str, object]]``.
+        Flow: directly calls ``np.asarray``, ``float``, ``getattr``, ``scan.get``, ``np.empty``, ``np.linalg.norm``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``target_search_hypotheses`` 实现目标`search``hypotheses`步骤。
+        输入：``scan``、``camera_position``。
+        输出：返回 ``list[dict[str, object]]``。
+        流程：直接调用 ``np.asarray``、``float``、``getattr``、``scan.get``、``np.empty``、``np.linalg.norm``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     camera = np.asarray(camera_position, dtype=np.float64)
@@ -816,6 +1175,20 @@ def target_search_union_vantage(
         `(camera_position, look_at)` spanning all unique blockers, or None when
         the records are incomplete. This candidate avoids guessing which one
         of several visible blockers hides the target.
+
+    English contract / 英文契约:
+        Purpose: ``target_search_union_vantage`` implements the target search union vantage step.
+        Inputs: ``hypotheses``.
+        Output: Returns ``tuple[np.ndarray, np.ndarray] | None``.
+        Flow: directly calls ``unique.setdefault``, ``str``, ``item.get``, ``list``, ``unique.values``, ``np.vstack``; contains 4 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_search_union_vantage`` 实现目标`search``union``vantage`步骤。
+        输入：``hypotheses``。
+        输出：返回 ``tuple[np.ndarray, np.ndarray] | None``。
+        流程：直接调用 ``unique.setdefault``、``str``、``item.get``、``list``、``unique.values``、``np.vstack``；包含 4 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     if not hypotheses:
@@ -866,6 +1239,20 @@ def camera_look_at_ik(
     Output:
         Refined six-joint pose and final angular look-at error in radians. Only
         the five arm joints are optimized; the gripper command is preserved.
+
+    English contract / 英文契约:
+        Purpose: ``camera_look_at_ik`` implements the camera look at ik step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``camera_id``, ``look_at``, ``seed``, ``iters``, ``damping``.
+        Output: Returns ``tuple[np.ndarray, float]``.
+        Flow: directly calls ``mujoco.MjData``, ``np.asarray(seed, dtype=np.float64).copy``, ``np.asarray``, ``int``, ``range``, ``set_robot_only_state``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``camera_look_at_ik`` 实现相机`look``at`逆运动学步骤。
+        输入：``mujoco``、``model``、``data``、``camera_id``、``look_at``、``seed``、``iters``、``damping``。
+        输出：返回 ``tuple[np.ndarray, float]``。
+        流程：直接调用 ``mujoco.MjData``、``np.asarray(seed, dtype=np.float64).copy``、``np.asarray``、``int``、``range``、``set_robot_only_state``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     scratch = mujoco.MjData(model)
@@ -876,12 +1263,7 @@ def camera_look_at_ik(
     joint_max = np.asarray(model.jnt_range[:5, 1], dtype=np.float64)
 
     for _ in range(iters):
-        scratch.qpos[:] = data.qpos
-        scratch.qvel[:] = 0.0
-        scratch.ctrl[:] = data.ctrl
-        scratch.qpos[:6] = q
-        scratch.ctrl[:6] = q
-        mujoco.mj_forward(model, scratch)
+        set_robot_only_state(mujoco, model, scratch, q)
         camera_pos = scratch.cam_xpos[camera_id].copy()
         direction = target - camera_pos
         distance = float(np.linalg.norm(direction))
@@ -899,12 +1281,7 @@ def camera_look_at_ik(
         delta = jac.T @ np.linalg.solve(jac @ jac.T + damping * np.eye(3), error)
         q[:5] = np.clip(q[:5] + np.clip(delta, -0.12, 0.12), joint_min, joint_max)
 
-    scratch.qpos[:] = data.qpos
-    scratch.qvel[:] = 0.0
-    scratch.ctrl[:] = data.ctrl
-    scratch.qpos[:6] = q
-    scratch.ctrl[:6] = q
-    mujoco.mj_forward(model, scratch)
+    set_robot_only_state(mujoco, model, scratch, q)
     direction = target - scratch.cam_xpos[camera_id]
     direction /= max(float(np.linalg.norm(direction)), 1e-9)
     forward = -scratch.cam_xmat[camera_id].reshape(3, 3)[:, 2]
@@ -937,6 +1314,20 @@ def camera_pose_ik(
     Output:
         Refined qpose, camera position error in metres, and angular look-at
         error in radians. Callers reject inaccurate or unsafe candidates.
+
+    English contract / 英文契约:
+        Purpose: ``camera_pose_ik`` implements the camera pose ik step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``camera_id``, ``camera_position``, ``look_at``, ``seed``, ``iters``, ``damping``, ``orientation_weight``.
+        Output: Returns ``tuple[np.ndarray, float, float]``.
+        Flow: directly calls ``mujoco.MjData``, ``np.asarray(seed, dtype=np.float64).copy``, ``np.asarray``, ``int``, ``range``, ``set_robot_only_state``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``camera_pose_ik`` 实现相机`pose`逆运动学步骤。
+        输入：``mujoco``、``model``、``data``、``camera_id``、``camera_position``、``look_at``、``seed``、``iters``、``damping``、``orientation_weight``。
+        输出：返回 ``tuple[np.ndarray, float, float]``。
+        流程：直接调用 ``mujoco.MjData``、``np.asarray(seed, dtype=np.float64).copy``、``np.asarray``、``int``、``range``、``set_robot_only_state``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     scratch = mujoco.MjData(model)
@@ -948,12 +1339,7 @@ def camera_pose_ik(
     joint_max = np.asarray(model.jnt_range[:5, 1], dtype=np.float64)
 
     for _ in range(iters):
-        scratch.qpos[:] = data.qpos
-        scratch.qvel[:] = 0.0
-        scratch.ctrl[:] = data.ctrl
-        scratch.qpos[:6] = q
-        scratch.ctrl[:6] = q
-        mujoco.mj_forward(model, scratch)
+        set_robot_only_state(mujoco, model, scratch, q)
         current_position = scratch.cam_xpos[camera_id].copy()
         position_error = desired_position - current_position
         direction = target - current_position
@@ -977,12 +1363,7 @@ def camera_pose_ik(
         delta = jac.T @ np.linalg.solve(jac @ jac.T + damping * np.eye(6), error)
         q[:5] = np.clip(q[:5] + np.clip(delta, -0.10, 0.10), joint_min, joint_max)
 
-    scratch.qpos[:] = data.qpos
-    scratch.qvel[:] = 0.0
-    scratch.ctrl[:] = data.ctrl
-    scratch.qpos[:6] = q
-    scratch.ctrl[:6] = q
-    mujoco.mj_forward(model, scratch)
+    set_robot_only_state(mujoco, model, scratch, q)
     current_position = scratch.cam_xpos[camera_id].copy()
     direction = target - current_position
     direction /= max(float(np.linalg.norm(direction)), 1e-9)
@@ -1004,6 +1385,20 @@ def _rank_target_search_candidates(
 
     The planner searches behind visible clutter using only sensor-derived
     geometry. It does not read target body pose, geom position, or qpos truth.
+
+    English contract / 英文契约:
+        Purpose: ``_rank_target_search_candidates`` implements the rank target search candidates step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``visited_qposes``, ``visited_names``.
+        Output: Returns ``tuple[list[ActiveViewCandidate], dict[str, object]]``.
+        Flow: directly calls ``mujoco.mj_name2id``, ``ValueError``, ``target_search_hypotheses``, ``','.join``, ``sorted``, ``str``; contains 12 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_rank_target_search_candidates`` 实现排序目标`search``candidates`步骤。
+        输入：``mujoco``、``model``、``data``、``scan``、``visited_qposes``、``visited_names``。
+        输出：返回 ``tuple[list[ActiveViewCandidate], dict[str, object]]``。
+        流程：直接调用 ``mujoco.mj_name2id``、``ValueError``、``target_search_hypotheses``、``','.join``、``sorted``、``str``；包含 12 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
@@ -1055,7 +1450,22 @@ def _rank_target_search_candidates(
         *,
         refine_look_at: bool = True,
     ) -> None:
-        """Look at, score, and append one target-search pose."""
+        """Look at, score, and append one target-search pose.
+
+        English contract / 英文契约:
+            Purpose: ``_rank_target_search_candidates.add_search_candidate`` implements the add search candidate step.
+            Inputs: ``name``, ``q``, ``face``, ``face_weight``, ``look_at``, ``refine_look_at``.
+            Output: Returns ``None``.
+            Flow: directly calls ``camera_look_at_ik``, ``any``, ``float``, ``np.linalg.norm``, ``set_robot_only_state``, ``clutter_perception.camera_workspace_cells``; contains 4 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``_rank_target_search_candidates.add_search_candidate`` 实现`add``search`候选步骤。
+            输入：``name``、``q``、``face``、``face_weight``、``look_at``、``refine_look_at``。
+            输出：返回 ``None``。
+            流程：直接调用 ``camera_look_at_ik``、``any``、``float``、``np.linalg.norm``、``set_robot_only_state``、``clutter_perception.camera_workspace_cells``；包含 4 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
 
         if name in visited_names:
             return
@@ -1069,12 +1479,7 @@ def _rank_target_search_candidates(
             return
         if any(float(np.linalg.norm(q[:5] - old[:5])) < 0.10 for old in visited_qposes):
             return
-        scratch.qpos[:] = data.qpos
-        scratch.qvel[:] = 0.0
-        scratch.ctrl[:] = data.ctrl
-        scratch.qpos[:6] = q
-        scratch.ctrl[:6] = q
-        mujoco.mj_forward(model, scratch)
+        set_robot_only_state(mujoco, model, scratch, q)
         cells = clutter_perception.camera_workspace_cells(mujoco, model, scratch)
         workspace_gain = len(cells - current_cells) / total_cells
         target_overlap = _overlap_ratio(cells, target_cells)
@@ -1246,6 +1651,20 @@ def rank_active_view_candidates(
 
     Output:
         Ranked candidates and an uncertainty summary suitable for logs/debug.
+
+    English contract / 英文契约:
+        Purpose: ``rank_active_view_candidates`` implements the rank active view candidates step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``visited_qposes``, ``visited_names``, ``failed_faces``.
+        Output: Returns ``tuple[list[ActiveViewCandidate], dict[str, object]]``.
+        Flow: directly calls ``target_surface_uncertainty``, ``uncertainty.get``, ``_rank_target_search_candidates``, ``set``, ``_candidate_directions``, ``str``; contains 13 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``rank_active_view_candidates`` 实现排序主动视角`candidates`步骤。
+        输入：``mujoco``、``model``、``data``、``scan``、``visited_qposes``、``visited_names``、``failed_faces``。
+        输出：返回 ``tuple[list[ActiveViewCandidate], dict[str, object]]``。
+        流程：直接调用 ``target_surface_uncertainty``、``uncertainty.get``、``_rank_target_search_candidates``、``set``、``_candidate_directions``、``str``；包含 13 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     uncertainty = target_surface_uncertainty(scan)
@@ -1289,19 +1708,29 @@ def rank_active_view_candidates(
         *,
         reason: str | None = None,
     ) -> None:
-        """Score one kinematically generated known-target camera pose."""
+        """Score one kinematically generated known-target camera pose.
+
+        English contract / 英文契约:
+            Purpose: ``rank_active_view_candidates.append_candidate`` implements the append candidate step.
+            Inputs: ``name``, ``q``, ``face``, ``face_weight``, ``reason``.
+            Output: Returns ``None``.
+            Flow: directly calls ``any``, ``float``, ``np.linalg.norm``, ``set_robot_only_state``, ``clutter_perception.camera_workspace_cells``, ``len``; contains 3 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``rank_active_view_candidates.append_candidate`` 实现`append`候选步骤。
+            输入：``name``、``q``、``face``、``face_weight``、``reason``。
+            输出：返回 ``None``。
+            流程：直接调用 ``any``、``float``、``np.linalg.norm``、``set_robot_only_state``、``clutter_perception.camera_workspace_cells``、``len``；包含 3 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
 
         if name in visited_names:
             return
         if any(float(np.linalg.norm(q[:5] - old[:5])) < 0.10 for old in visited_qposes):
             return
         repeat_penalty = 0.0
-        scratch.qpos[:] = data.qpos
-        scratch.qvel[:] = 0.0
-        scratch.ctrl[:] = data.ctrl
-        scratch.qpos[:6] = q
-        scratch.ctrl[:6] = q
-        mujoco.mj_forward(model, scratch)
+        set_robot_only_state(mujoco, model, scratch, q)
         cells = clutter_perception.camera_workspace_cells(mujoco, model, scratch)
         workspace_gain = len(cells - current_cells) / total_cells
         target_overlap = _overlap_ratio(cells, target_cells)
@@ -1412,7 +1841,22 @@ def choose_active_view(
     min_gain: float,
     visited_names: set[str] | None = None,
 ) -> tuple[ActiveViewCandidate | None, dict[str, object]]:
-    """Return the best dynamic view if its expected gain is high enough."""
+    """Return the best dynamic view if its expected gain is high enough.
+
+    English contract / 英文契约:
+        Purpose: ``choose_active_view`` implements the choose active view step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``visited_qposes``, ``min_gain``, ``visited_names``.
+        Output: Returns ``tuple[ActiveViewCandidate | None, dict[str, object]]``.
+        Flow: directly calls ``rank_active_view_candidates``, ``candidate.to_json``, ``float``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``choose_active_view`` 实现`choose`主动视角步骤。
+        输入：``mujoco``、``model``、``data``、``scan``、``visited_qposes``、``min_gain``、``visited_names``。
+        输出：返回 ``tuple[ActiveViewCandidate | None, dict[str, object]]``。
+        流程：直接调用 ``rank_active_view_candidates``、``candidate.to_json``、``float``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     candidates, uncertainty = rank_active_view_candidates(mujoco, model, data, scan, visited_qposes, visited_names)
     if not candidates:

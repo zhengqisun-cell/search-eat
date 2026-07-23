@@ -50,6 +50,24 @@ class ObservedOccupancy:
 
     @property
     def center(self) -> np.ndarray:
+        """Implement the module's center operation.
+
+        实现本模块的`center`功能。
+
+        English contract / 英文契约:
+            Purpose: ``ObservedOccupancy.center`` implements the center step.
+            Inputs: ``self``.
+            Output: Returns ``np.ndarray``.
+            Flow: directly calls ``np.array``, ``float``, ``np.mean``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``ObservedOccupancy.center`` 实现`center`步骤。
+            输入：``self``。
+            输出：返回 ``np.ndarray``。
+            流程：直接调用 ``np.array``、``float``、``np.mean``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return np.array(
             [self.obb_center_xy[0], self.obb_center_xy[1], float(np.mean(self.z_range))],
             dtype=np.float64,
@@ -57,6 +75,24 @@ class ObservedOccupancy:
 
     @property
     def half(self) -> np.ndarray:
+        """Implement the module's half operation.
+
+        实现本模块的`half`功能。
+
+        English contract / 英文契约:
+            Purpose: ``ObservedOccupancy.half`` implements the half step.
+            Inputs: ``self``.
+            Output: Returns ``np.ndarray``.
+            Flow: directly calls ``np.array``, ``max``, ``float``, ``np.ptp``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``ObservedOccupancy.half`` 实现`half`步骤。
+            输入：``self``。
+            输出：返回 ``np.ndarray``。
+            流程：直接调用 ``np.array``、``max``、``float``、``np.ptp``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return np.array(
             [self.obb_half_xy[0], self.obb_half_xy[1], max(float(np.ptp(self.z_range)) * 0.5, 0.004)],
             dtype=np.float64,
@@ -64,21 +100,90 @@ class ObservedOccupancy:
 
     @property
     def obb_corners_xy(self) -> np.ndarray:
+        """Implement the module's obb corners xy operation.
+
+        实现本模块的`obb``corners``xy`功能。
+
+        English contract / 英文契约:
+            Purpose: ``ObservedOccupancy.obb_corners_xy`` implements the obb corners xy step.
+            Inputs: ``self``.
+            Output: Returns ``np.ndarray``.
+            Flow: directly calls ``np.array``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``ObservedOccupancy.obb_corners_xy`` 实现`obb``corners``xy`步骤。
+            输入：``self``。
+            输出：返回 ``np.ndarray``。
+            流程：直接调用 ``np.array``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         signs = np.array([[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]])
         local = signs * self.obb_half_xy
         return self.obb_center_xy + local @ self.obb_axes_xy.T
 
     def translated_corners_xy(self, translation_xy: np.ndarray) -> np.ndarray:
+        """Implement the module's translated corners xy operation.
+
+        实现本模块的`translated``corners``xy`功能。
+
+        English contract / 英文契约:
+            Purpose: ``ObservedOccupancy.translated_corners_xy`` implements the translated corners xy step.
+            Inputs: ``self``, ``translation_xy``.
+            Output: Returns ``np.ndarray``.
+            Flow: directly calls ``np.asarray``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``ObservedOccupancy.translated_corners_xy`` 实现`translated``corners``xy`步骤。
+            输入：``self``、``translation_xy``。
+            输出：返回 ``np.ndarray``。
+            流程：直接调用 ``np.asarray``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return self.obb_corners_xy + np.asarray(translation_xy, dtype=np.float64)[:2]
 
 
 def _finite_points(points: np.ndarray) -> np.ndarray:
+    """Implement the module's finite points operation.
+
+    实现本模块的`finite`点云功能。
+
+    English contract / 英文契约:
+        Purpose: ``_finite_points`` implements the finite points step.
+        Inputs: ``points``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray(points, dtype=np.float64).reshape``, ``np.asarray``, ``np.all``, ``np.isfinite``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_finite_points`` 实现`finite`点云步骤。
+        输入：``points``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray(points, dtype=np.float64).reshape``、``np.asarray``、``np.all``、``np.isfinite``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     return pts[np.all(np.isfinite(pts), axis=1)]
 
 
 def voxel_downsample(points: np.ndarray, voxel_size: float) -> tuple[np.ndarray, np.ndarray]:
-    """Return one centroid and integer key for every occupied voxel."""
+    """Return one centroid and integer key for every occupied voxel.
+
+    English contract / 英文契约:
+        Purpose: ``voxel_downsample`` implements the voxel downsample step.
+        Inputs: ``points``, ``voxel_size``.
+        Output: Returns ``tuple[np.ndarray, np.ndarray]``.
+        Flow: directly calls ``_finite_points``, ``len``, ``np.empty``, ``max``, ``float``, ``np.floor(pts / size).astype``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``voxel_downsample`` 实现体素`downsample`步骤。
+        输入：``points``、``voxel_size``。
+        输出：返回 ``tuple[np.ndarray, np.ndarray]``。
+        流程：直接调用 ``_finite_points``、``len``、``np.empty``、``max``、``float``、``np.floor(pts / size).astype``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     pts = _finite_points(points)
     if len(pts) == 0:
@@ -94,6 +199,24 @@ def voxel_downsample(points: np.ndarray, voxel_size: float) -> tuple[np.ndarray,
 
 
 def _xy_obb(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Implement the module's xy obb operation.
+
+    实现本模块的`xy``obb`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_xy_obb`` implements the xy obb step.
+        Inputs: ``points``.
+        Output: Returns ``tuple[np.ndarray, np.ndarray, np.ndarray]``.
+        Flow: directly calls ``np.asarray``, ``np.median``, ``len``, ``float``, ``np.linalg.norm``, ``np.eye``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_xy_obb`` 实现`xy``obb`步骤。
+        输入：``points``。
+        输出：返回 ``tuple[np.ndarray, np.ndarray, np.ndarray]``。
+        流程：直接调用 ``np.asarray``、``np.median``、``len``、``float``、``np.linalg.norm``、``np.eye``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     xy = np.asarray(points, dtype=np.float64)[:, :2]
     center = np.median(xy, axis=0)
     centered = xy - center
@@ -124,7 +247,22 @@ def build_occupancy(
     center_spread_relative_limit: float = 0.85,
     min_points: int = 40,
 ) -> ObservedOccupancy:
-    """Build a robust occupancy without consulting simulator object truth."""
+    """Build a robust occupancy without consulting simulator object truth.
+
+    English contract / 英文契约:
+        Purpose: ``build_occupancy`` implements the build occupancy step.
+        Inputs: ``name``, ``points``, ``source_views``, ``view_centers``, ``voxel_size``, ``center_spread_limit``, ``center_spread_relative_limit``, ``min_points``.
+        Output: Returns ``ObservedOccupancy``.
+        Flow: directly calls ``_finite_points``, ``len``, ``ValueError``, ``raw.min``, ``raw.max``, ``np.percentile``; contains 3 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``build_occupancy`` 实现建立占用步骤。
+        输入：``name``、``points``、``source_views``、``view_centers``、``voxel_size``、``center_spread_limit``、``center_spread_relative_limit``、``min_points``。
+        输出：返回 ``ObservedOccupancy``。
+        流程：直接调用 ``_finite_points``、``len``、``ValueError``、``raw.min``、``raw.max``、``np.percentile``；包含 3 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     raw = _finite_points(points)
     if len(raw) == 0:
@@ -187,7 +325,22 @@ def build_observed_occupancy(
     center_spread_limit: float = 0.015,
     center_spread_relative_limit: float = 0.85,
 ) -> dict[str, ObservedOccupancy]:
-    """Build occupancies from objects exposing name/points/source_views."""
+    """Build occupancies from objects exposing name/points/source_views.
+
+    English contract / 英文契约:
+        Purpose: ``build_observed_occupancy`` implements the build observed occupancy step.
+        Inputs: ``object_clouds``, ``voxel_size``, ``center_spread_limit``, ``center_spread_relative_limit``.
+        Output: Returns ``dict[str, ObservedOccupancy]``.
+        Flow: directly calls ``np.asarray``, ``getattr``, ``len``, ``str``, ``build_occupancy``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``build_observed_occupancy`` 实现建立`observed`占用步骤。
+        输入：``object_clouds``、``voxel_size``、``center_spread_limit``、``center_spread_relative_limit``。
+        输出：返回 ``dict[str, ObservedOccupancy]``。
+        流程：直接调用 ``np.asarray``、``getattr``、``len``、``str``、``build_occupancy``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     result: dict[str, ObservedOccupancy] = {}
     for cloud in object_clouds:
@@ -208,7 +361,22 @@ def build_observed_occupancy(
 
 
 def segment_distance_xy(points_xy: np.ndarray, start: np.ndarray, end: np.ndarray) -> np.ndarray:
-    """Return vectorized point-to-segment distances in the platform plane."""
+    """Return vectorized point-to-segment distances in the platform plane.
+
+    English contract / 英文契约:
+        Purpose: ``segment_distance_xy`` implements the segment distance xy step.
+        Inputs: ``points_xy``, ``start``, ``end``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray(points_xy, dtype=np.float64).reshape``, ``np.asarray``, ``float``, ``np.linalg.norm``, ``np.clip``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``segment_distance_xy`` 实现`segment`距离`xy`步骤。
+        输入：``points_xy``、``start``、``end``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray(points_xy, dtype=np.float64).reshape``、``np.asarray``、``float``、``np.linalg.norm``、``np.clip``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     points = np.asarray(points_xy, dtype=np.float64).reshape(-1, 2)
     a = np.asarray(start, dtype=np.float64)[:2]
@@ -229,7 +397,22 @@ def corridor_intersects(
     z_min: float,
     z_max: float,
 ) -> bool:
-    """Check a swept cylindrical corridor against observed occupied voxels."""
+    """Check a swept cylindrical corridor against observed occupied voxels.
+
+    English contract / 英文契约:
+        Purpose: ``corridor_intersects`` implements the corridor intersects step.
+        Inputs: ``occupancy``, ``start``, ``end``, ``radius``, ``z_min``, ``z_max``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``len``, ``float``, ``np.any``, ``segment_distance_xy``, ``bool``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``corridor_intersects`` 实现通道`intersects`步骤。
+        输入：``occupancy``、``start``、``end``、``radius``、``z_min``、``z_max``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``len``、``float``、``np.any``、``segment_distance_xy``、``bool``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     points = occupancy.voxel_points
     if len(points) == 0:
@@ -244,7 +427,22 @@ def corridor_intersects(
 
 
 def point_sets_distance_xy(a: np.ndarray, b: np.ndarray, stop_below: float | None = None) -> float:
-    """Return minimum XY distance using bounded chunks to avoid large matrices."""
+    """Return minimum XY distance using bounded chunks to avoid large matrices.
+
+    English contract / 英文契约:
+        Purpose: ``point_sets_distance_xy`` implements the point sets distance xy step.
+        Inputs: ``a``, ``b``, ``stop_below``.
+        Output: Returns ``float``.
+        Flow: directly calls ``np.asarray(a, dtype=np.float64).reshape``, ``np.asarray``, ``np.asarray(b, dtype=np.float64).reshape``, ``len``, ``float``, ``range``; contains 3 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``point_sets_distance_xy`` 实现点`sets`距离`xy`步骤。
+        输入：``a``、``b``、``stop_below``。
+        输出：返回 ``float``。
+        流程：直接调用 ``np.asarray(a, dtype=np.float64).reshape``、``np.asarray``、``np.asarray(b, dtype=np.float64).reshape``、``len``、``float``、``range``；包含 3 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     points_a = np.asarray(a, dtype=np.float64).reshape(-1, 3)
     points_b = np.asarray(b, dtype=np.float64).reshape(-1, 3)
@@ -267,7 +465,22 @@ def translated_occupancy_on_platform(
     y_range: tuple[float, float],
     margin: float,
 ) -> bool:
-    """Check every translated OBB corner against the known platform bounds."""
+    """Check every translated OBB corner against the known platform bounds.
+
+    English contract / 英文契约:
+        Purpose: ``translated_occupancy_on_platform`` implements the translated occupancy on platform step.
+        Inputs: ``occupancy``, ``translation_xy``, ``x_range``, ``y_range``, ``margin``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``occupancy.translated_corners_xy``, ``bool``, ``np.all``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``translated_occupancy_on_platform`` 实现`translated`占用`on``platform`步骤。
+        输入：``occupancy``、``translation_xy``、``x_range``、``y_range``、``margin``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``occupancy.translated_corners_xy``、``bool``、``np.all``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     corners = occupancy.translated_corners_xy(translation_xy)
     return bool(

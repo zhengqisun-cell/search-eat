@@ -1,0 +1,180 @@
+"""Focused tests for measured workplane coverage and autonomous workspace NBV.
+
+Inputs / 输入:
+    Synthetic RGB-D plane points/coverage cells and the checked-in MuJoCo robot
+    model for robot-only kinematic invariance checks.
+
+Outputs / 输出:
+    Regression assertions that coverage is measured rather than theoretical,
+    frontiers react to current unknown space, easy scenes can stop early, and
+    unsafe unknown-space motion cannot be rescued by a high score.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+
+ROOT_07 = Path(__file__).resolve().parents[1]
+CORE_DIR = ROOT_07 / "core"
+if str(CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(CORE_DIR))
+
+import active_view_planning
+import clutter_perception
+import observed_path_safety
+import robot_observation
+import workspace_nbv
+
+
+class WorkplaneCoverageTests(unittest.TestCase):
+    def test_workplane_cells_require_real_point_support(self) -> None:
+        resolution = float(clutter_perception.cfg.WORKPLANE_GRID_RESOLUTION)
+        x = clutter_perception.cfg.PLATFORM_X_RANGE[0] + 0.5 * resolution
+        y = clutter_perception.cfg.PLATFORM_Y_RANGE[0] + 0.5 * resolution
+        one = np.array([[x, y, clutter_perception.cfg.PLAT_TOP]])
+        two = np.vstack([one, one + np.array([0.001, 0.001, 0.0])])
+        self.assertEqual(set(), clutter_perception.workplane_cells_from_points(one))
+        self.assertEqual({0}, clutter_perception.workplane_cells_from_points(two))
+
+    def test_merge_keeps_theoretical_and_measured_coverage_separate(self) -> None:
+        view = {
+            "name": "home",
+            "target_points": np.empty((0, 3)),
+            "target_colors": np.empty((0, 3)),
+            "clutter": [],
+            "workspace_cells": {0, 1, 2, 3},
+            "observed_plane_cells": {1, 2},
+            "workplane_points": np.empty((0, 3)),
+        }
+        scan = clutter_perception.merge_views([view])
+        self.assertEqual({0, 1, 2, 3}, scan["workspace_cells"])
+        self.assertEqual({1, 2}, scan["observed_plane_cells"])
+        self.assertNotEqual(
+            len(scan["workspace_cells"]),
+            len(scan["accounted_workspace_cells"]),
+        )
+
+    def test_frontier_moves_when_unknown_geometry_changes(self) -> None:
+        shape = (6, 6)
+        first = workspace_nbv.build_workspace_frontiers(
+            {7, 8, 9},
+            shape,
+            0.008,
+            accounted_cells={1, 2, 3},
+        )
+        second = workspace_nbv.build_workspace_frontiers(
+            {25, 26, 27},
+            shape,
+            0.008,
+            accounted_cells={19, 20, 21},
+        )
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertFalse(np.allclose(first[0].center_xy, second[0].center_xy))
+
+    def test_direct_target_evidence_skips_global_exploration(self) -> None:
+        scan = {"target_points": np.zeros((80, 3), dtype=np.float64)}
+        self.assertFalse(workspace_nbv.global_exploration_required(scan, 80))
+        self.assertTrue(
+            workspace_nbv.global_exploration_required(
+                {"target_points": np.zeros((79, 3), dtype=np.float64)},
+                80,
+            )
+        )
+
+    def test_scene_epoch_is_preserved_in_coverage_state(self) -> None:
+        state = workspace_nbv.build_workspace_coverage(
+            {
+                "observed_plane_cells": {0, 1},
+                "confident_obstacle_footprint_cells": {2},
+                "coverage_source_views": {"0": ("home",)},
+            },
+            scene_epoch=4,
+        )
+        self.assertEqual(4, state.scene_epoch)
+        self.assertEqual(frozenset({0, 1, 2}), state.accounted_cells)
+
+
+class WorkspacePathSafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        import mujoco
+
+        cls.mujoco = mujoco
+        cls.model = mujoco.MjModel.from_xml_path(
+            str(ROOT_07 / "scenes" / "model" / "full_occlusion.xml")
+        )
+
+    def _home_data(self):
+        data = self.mujoco.MjData(self.model)
+        data.qpos[:6] = robot_observation.HOME
+        data.ctrl[:6] = robot_observation.HOME
+        self.mujoco.mj_forward(self.model, data)
+        return data
+
+    def test_unknown_workplane_motion_is_a_hard_rejection(self) -> None:
+        data = self._home_data()
+        probe = self.mujoco.MjData(self.model)
+        active_view_planning.set_robot_only_state(
+            self.mujoco,
+            self.model,
+            probe,
+            robot_observation.HOME,
+        )
+        start_cells = {
+            observed_path_safety._workplane_cell_id(probe.geom_xpos[geom_id])
+            for geom_id in observed_path_safety.robot_collision_geom_ids(self.model)
+            if (self.model.geom(geom_id).name or "")
+            in {"fixed_pad_col", "moving_pad_col"}
+        }
+        goal = robot_observation.HOME.copy()
+        goal[0] += 0.8
+        result = observed_path_safety.check_known_free_joint_path(
+            self.mujoco,
+            self.model,
+            data,
+            goal,
+            {cell for cell in start_cells if cell is not None},
+        )
+        self.assertFalse(result.safe)
+        self.assertEqual("unknown_workplane_path", result.reason)
+
+    def test_camera_ik_does_not_depend_on_live_object_qpos(self) -> None:
+        data_a = self._home_data()
+        data_b = self._home_data()
+        if self.model.nq > 6:
+            data_b.qpos[6:] = data_a.qpos[6:]
+            data_b.qpos[6] += 0.07
+        camera_id = int(self.model.camera("wrist_cam").id)
+        kwargs = {
+            "camera_position": np.array([0.17, 0.03, 0.25]),
+            "look_at": np.array([0.24, 0.03, 0.05]),
+            "seed": robot_observation.HOME,
+            "iters": 20,
+        }
+        result_a = active_view_planning.camera_pose_ik(
+            self.mujoco,
+            self.model,
+            data_a,
+            camera_id,
+            **kwargs,
+        )
+        result_b = active_view_planning.camera_pose_ik(
+            self.mujoco,
+            self.model,
+            data_b,
+            camera_id,
+            **kwargs,
+        )
+        np.testing.assert_allclose(result_a[0], result_b[0], atol=1e-12)
+        self.assertAlmostEqual(result_a[1], result_b[1], places=12)
+        self.assertAlmostEqual(result_a[2], result_b[2], places=12)
+
+
+if __name__ == "__main__":
+    unittest.main()

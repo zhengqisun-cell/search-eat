@@ -56,6 +56,24 @@ class CandidateChoice:
 
 
 def settle_home(mujoco, model, data) -> None:
+    """Implement the module's settle home operation.
+
+    实现本模块的`settle``home`功能。
+
+    English contract / 英文契约:
+        Purpose: ``settle_home`` implements the settle home step.
+        Inputs: ``mujoco``, ``model``, ``data``.
+        Output: Returns ``None``.
+        Flow: directly calls ``mujoco.mj_forward``, ``eval_shapes.settle``; contains 0 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``settle_home`` 实现`settle``home`步骤。
+        输入：``mujoco``、``model``、``data``。
+        输出：返回 ``None``。
+        流程：直接调用 ``mujoco.mj_forward``、``eval_shapes.settle``；包含 0 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     data.qpos[:6] = eval_shapes.HOME
     data.ctrl[:6] = eval_shapes.HOME
     mujoco.mj_forward(model, data)
@@ -63,6 +81,24 @@ def settle_home(mujoco, model, data) -> None:
 
 
 def set_default_viewer_camera(mujoco, viewer) -> None:
+    """Implement the module's set default viewer camera operation.
+
+    实现本模块的`set``default``viewer`相机功能。
+
+    English contract / 英文契约:
+        Purpose: ``set_default_viewer_camera`` implements the set default viewer camera step.
+        Inputs: ``mujoco``, ``viewer``.
+        Output: Returns ``None``.
+        Flow: directly calls ``hasattr``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``set_default_viewer_camera`` 实现`set``default``viewer`相机步骤。
+        输入：``mujoco``、``viewer``。
+        输出：返回 ``None``。
+        流程：直接调用 ``hasattr``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if viewer is None or not hasattr(viewer, "cam"):
         return
     viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
@@ -73,6 +109,24 @@ def set_default_viewer_camera(mujoco, viewer) -> None:
 
 
 def observe_overlay(points: np.ndarray | None, stage: str = "observe", frustum: dict[str, np.ndarray] | None = None):
+    """Implement the module's observe overlay operation.
+
+    实现本模块的观测`overlay`功能。
+
+    English contract / 英文契约:
+        Purpose: ``observe_overlay`` implements the observe overlay step.
+        Inputs: ``points``, ``stage``, ``frustum``.
+        Output: Returns explicit-path values shaped as: called-function result.
+        Flow: directly calls ``eval_shapes.target_overlay_from_points``, ``eval_shapes.make_grasp_overlay``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``observe_overlay`` 实现观测`overlay`步骤。
+        输入：``points``、``stage``、``frustum``。
+        输出：返回显式路径产生的值，形式为：函数调用结果。
+        流程：直接调用 ``eval_shapes.target_overlay_from_points``、``eval_shapes.make_grasp_overlay``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     target = eval_shapes.target_overlay_from_points(points)
     if target is None:
         return eval_shapes.make_grasp_overlay(None, None, stage=stage, camera_frustum=frustum)
@@ -89,7 +143,43 @@ def observe_overlay(points: np.ndarray | None, stage: str = "observe", frustum: 
 
 
 def live_observe_overlay(mujoco, model, data, points_getter, stage: str = "observe"):
+    """Implement the module's live observe overlay operation.
+
+    实现本模块的`live`观测`overlay`功能。
+
+    English contract / 英文契约:
+        Purpose: ``live_observe_overlay`` implements the live observe overlay step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``points_getter``, ``stage``.
+        Output: Returns explicit-path values shaped as: referenced runtime value.
+        Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``live_observe_overlay`` 实现`live`观测`overlay`步骤。
+        输入：``mujoco``、``model``、``data``、``points_getter``、``stage``。
+        输出：返回显式路径产生的值，形式为：运行时引用值。
+        流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     def _overlay():
+        """Implement the module's overlay operation.
+
+        实现本模块的`overlay`功能。
+
+        English contract / 英文契约:
+            Purpose: ``live_observe_overlay._overlay`` implements the overlay step.
+            Inputs: none.
+            Output: Returns explicit-path values shaped as: called-function result.
+            Flow: directly calls ``points_getter``, ``bridge.camera_frustum_world``, ``observe_overlay``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``live_observe_overlay._overlay`` 实现`overlay`步骤。
+            输入：无。
+            输出：返回显式路径产生的值，形式为：函数调用结果。
+            流程：直接调用 ``points_getter``、``bridge.camera_frustum_world``、``observe_overlay``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         points = points_getter()
         frustum = bridge.camera_frustum_world(mujoco, model, data)
         return observe_overlay(points, stage, frustum)
@@ -98,6 +188,24 @@ def live_observe_overlay(mujoco, model, data, points_getter, stage: str = "obser
 
 
 def active_perceive_target(mujoco, model, data, args, viewer=None):
+    """Implement the module's active perceive target operation.
+
+    实现本模块的主动`perceive`目标功能。
+
+    English contract / 英文契约:
+        Purpose: ``active_perceive_target`` implements the active perceive target step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``args``, ``viewer``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``bridge.observation_qposes``, ``enumerate``, ``print_stage``, ``len``, ``live_observe_overlay``, ``mujoco.mj_forward``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``active_perceive_target`` 实现主动`perceive`目标步骤。
+        输入：``mujoco``、``model``、``data``、``args``、``viewer``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``bridge.observation_qposes``、``enumerate``、``print_stage``、``len``、``live_observe_overlay``、``mujoco.mj_forward``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     qposes = bridge.observation_qposes(model)
     all_points = []
     all_colors = []
@@ -105,6 +213,24 @@ def active_perceive_target(mujoco, model, data, args, viewer=None):
     current_fused = None
 
     def fused_points():
+        """Implement the module's fused points operation.
+
+        实现本模块的`fused`点云功能。
+
+        English contract / 英文契约:
+            Purpose: ``active_perceive_target.fused_points`` implements the fused points step.
+            Inputs: none.
+            Output: Returns explicit-path values shaped as: referenced runtime value.
+            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``active_perceive_target.fused_points`` 实现`fused`点云步骤。
+            输入：无。
+            输出：返回显式路径产生的值，形式为：运行时引用值。
+            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return current_fused
 
     for index, (name, q) in enumerate(qposes):
@@ -158,6 +284,24 @@ def active_perceive_target(mujoco, model, data, args, viewer=None):
 
 
 def perceive_target(mujoco, model, data, args, viewer=None):
+    """Implement the module's perceive target operation.
+
+    实现本模块的`perceive`目标功能。
+
+    English contract / 英文契约:
+        Purpose: ``perceive_target`` implements the perceive target step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``args``, ``viewer``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``active_perceive_target``, ``RuntimeError``, ``bridge.rgbd_target_point_cloud``, ``np.asarray``, ``len``, ``np.eye``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``perceive_target`` 实现`perceive`目标步骤。
+        输入：``mujoco``、``model``、``data``、``args``、``viewer``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``active_perceive_target``、``RuntimeError``、``bridge.rgbd_target_point_cloud``、``np.asarray``、``len``、``np.eye``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if args.perception == "rgbd":
         if args.observation_mode == "active":
             cloud, target_pose, points, visible, views = active_perceive_target(mujoco, model, data, args, viewer=viewer)
@@ -179,7 +323,22 @@ def perceive_target(mujoco, model, data, args, viewer=None):
 
 
 def graspnet_candidates(Graspnet, cloud, target_pose: np.ndarray, thinkgrasp_root: Path) -> list[np.ndarray]:
-    """Run GraspNet using a caller session or the process-local cache."""
+    """Run GraspNet using a caller session or the process-local cache.
+
+    English contract / 英文契约:
+        Purpose: ``graspnet_candidates`` implements the graspnet candidates step.
+        Inputs: ``Graspnet``, ``cloud``, ``target_pose``, ``thinkgrasp_root``.
+        Output: Returns ``list[np.ndarray]``.
+        Flow: directly calls ``isinstance``, ``get_graspnet_session``, ``session.detect``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``graspnet_candidates`` 实现`graspnet``candidates`步骤。
+        输入：``Graspnet``、``cloud``、``target_pose``、``thinkgrasp_root``。
+        输出：返回 ``list[np.ndarray]``。
+        流程：直接调用 ``isinstance``、``get_graspnet_session``、``session.detect``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     session = (
         Graspnet
@@ -199,6 +358,24 @@ def score_candidate(
     index: int,
     rank_stability: bool = True,
 ) -> CandidateChoice | None:
+    """Implement the module's score candidate operation.
+
+    实现本模块的评分候选功能。
+
+    English contract / 英文契约:
+        Purpose: ``score_candidate`` implements the score candidate step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``pose``, ``target_points``, ``perception``, ``index``, ``rank_stability``.
+        Output: Returns ``CandidateChoice | None``.
+        Flow: directly calls ``eval_shapes.score_candidate_for_stability``, ``CandidateChoice``, ``float``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``score_candidate`` 实现评分候选步骤。
+        输入：``mujoco``、``model``、``data``、``pose``、``target_points``、``perception``、``index``、``rank_stability``。
+        输出：返回 ``CandidateChoice | None``。
+        流程：直接调用 ``eval_shapes.score_candidate_for_stability``、``CandidateChoice``、``float``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     rank = eval_shapes.score_candidate_for_stability(mujoco, model, data, pose, target_points, perception, index)
     if rank is None:
         return None
@@ -236,6 +413,24 @@ def score_candidate(
 
 
 def select_best_candidate(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> CandidateChoice:
+    """Implement the module's select best candidate operation.
+
+    实现本模块的选择`best`候选功能。
+
+    English contract / 英文契约:
+        Purpose: ``select_best_candidate`` implements the select best candidate step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``args``.
+        Output: Returns ``CandidateChoice``.
+        Flow: directly calls ``len``, ``min``, ``enumerate``, ``score_candidate``, ``choices.append``, ``RuntimeError``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``select_best_candidate`` 实现选择`best`候选步骤。
+        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``args``。
+        输出：返回 ``CandidateChoice``。
+        流程：直接调用 ``len``、``min``、``enumerate``、``score_candidate``、``choices.append``、``RuntimeError``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     limit = len(poses) if args.search_candidates <= 0 else min(args.search_candidates, len(poses))
     choices = []
     for index, pose in enumerate(poses[:limit]):
@@ -251,6 +446,24 @@ def select_best_candidate(mujoco, model, data, poses: list[np.ndarray], target_p
 
 
 def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> list[CandidateChoice]:
+    """Implement the module's candidate choices operation.
+
+    实现本模块的候选`choices`功能。
+
+    English contract / 英文契约:
+        Purpose: ``candidate_choices`` implements the candidate choices step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``args``.
+        Output: Returns ``list[CandidateChoice]``.
+        Flow: directly calls ``len``, ``min``, ``enumerate``, ``score_candidate``, ``choices.append``, ``RuntimeError``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``candidate_choices`` 实现候选`choices`步骤。
+        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``args``。
+        输出：返回 ``list[CandidateChoice]``。
+        流程：直接调用 ``len``、``min``、``enumerate``、``score_candidate``、``choices.append``、``RuntimeError``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     limit = len(poses) if args.search_candidates <= 0 else min(args.search_candidates, len(poses))
     choices = []
     for index, pose in enumerate(poses[:limit]):
@@ -263,6 +476,24 @@ def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_point
 
 
 def clutter_names_from_contacts(contacts: list[str] | tuple[str, ...]) -> set[str]:
+    """Implement the module's clutter names from contacts operation.
+
+    实现本模块的`clutter``names``from``contacts`功能。
+
+    English contract / 英文契约:
+        Purpose: ``clutter_names_from_contacts`` implements the clutter names from contacts step.
+        Inputs: ``contacts``.
+        Output: Returns ``set[str]``.
+        Flow: directly calls ``set``, ``str(contact).split``, ``str``, ``left.split``, ``geom_name.startswith``, ``geom_name.split``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``clutter_names_from_contacts`` 实现`clutter``names``from``contacts`步骤。
+        输入：``contacts``。
+        输出：返回 ``set[str]``。
+        流程：直接调用 ``set``、``str(contact).split``、``str``、``left.split``、``geom_name.startswith``、``geom_name.split``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     names = set()
     for contact in contacts:
         left = str(contact).split("<->", 1)[0]
@@ -277,6 +508,24 @@ def clutter_names_from_contacts(contacts: list[str] | tuple[str, ...]) -> set[st
 
 
 def select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> CandidateChoice:
+    """Implement the module's select candidate with physics operation.
+
+    实现本模块的选择候选`with``physics`功能。
+
+    English contract / 英文契约:
+        Purpose: ``select_candidate_with_physics`` implements the select candidate with physics step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``args``.
+        Output: Returns ``CandidateChoice``.
+        Flow: directly calls ``candidate_choices``, ``set``, ``print_stage``, ``getattr``, ``eval_shapes.attempt_candidate``, ``eval_shapes.attempt_candidate_from_state``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``select_candidate_with_physics`` 实现选择候选`with``physics`步骤。
+        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``args``。
+        输出：返回 ``CandidateChoice``。
+        流程：直接调用 ``candidate_choices``、``set``、``print_stage``、``getattr``、``eval_shapes.attempt_candidate``、``eval_shapes.attempt_candidate_from_state``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     ranked = candidate_choices(mujoco, model, data, poses, target_points, args)
     if args.selection_mode == "ik":
         return ranked[0]
@@ -340,6 +589,24 @@ def select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], 
 
 
 def overlay_context(shape: str, args, visible_points: int, candidate_count: int, choice: CandidateChoice, points: np.ndarray | None, cloud, views: list[dict[str, object]]) -> dict[str, object]:
+    """Implement the module's overlay context operation.
+
+    实现本模块的`overlay``context`功能。
+
+    English contract / 英文契约:
+        Purpose: ``overlay_context`` implements the overlay context step.
+        Inputs: ``shape``, ``args``, ``visible_points``, ``candidate_count``, ``choice``, ``points``, ``cloud``, ``views``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``np.asarray``, ``eval_shapes.target_overlay_from_points``, ``', '.join``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``overlay_context`` 实现`overlay``context`步骤。
+        输入：``shape``、``args``、``visible_points``、``candidate_count``、``choice``、``points``、``cloud``、``views``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``np.asarray``、``eval_shapes.target_overlay_from_points``、``', '.join``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     target_points = points if points is not None else np.asarray(cloud.points)
     target = eval_shapes.target_overlay_from_points(target_points)
     context: dict[str, object] = {
@@ -367,6 +634,24 @@ def overlay_context(shape: str, args, visible_points: int, candidate_count: int,
 
 
 def print_stage(stage: str, fields: dict[str, object] | None = None) -> None:
+    """Implement the module's print stage operation.
+
+    实现本模块的`print``stage`功能。
+
+    English contract / 英文契约:
+        Purpose: ``print_stage`` implements the print stage step.
+        Inputs: ``stage``, ``fields``.
+        Output: Returns ``None``.
+        Flow: directly calls ``fields.items``, ``isinstance``, ``parts.append``, ``', '.join``, ``print``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``print_stage`` 实现`print``stage`步骤。
+        输入：``stage``、``fields``。
+        输出：返回 ``None``。
+        流程：直接调用 ``fields.items``、``isinstance``、``parts.append``、``', '.join``、``print``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     fields = fields or {}
     suffix = ""
     if fields:

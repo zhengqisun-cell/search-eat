@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +87,24 @@ class CandidateRank:
 
 
 def runtime_params() -> dict[str, float | int]:
+    """Implement the module's runtime params operation.
+
+    实现本模块的`runtime``params`功能。
+
+    English contract / 英文契约:
+        Purpose: ``runtime_params`` implements the runtime params step.
+        Inputs: none.
+        Output: Returns ``dict[str, float | int]``.
+        Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``runtime_params`` 实现`runtime``params`步骤。
+        输入：无。
+        输出：返回 ``dict[str, float | int]``。
+        流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     return {
         "gfc": GFC,
         "grip_open": GRIP_OPEN,
@@ -100,6 +118,24 @@ def runtime_params() -> dict[str, float | int]:
 
 
 def apply_runtime_params(args) -> None:
+    """Implement the module's apply runtime params operation.
+
+    实现本模块的`apply``runtime``params`功能。
+
+    English contract / 英文契约:
+        Purpose: ``apply_runtime_params`` implements the apply runtime params step.
+        Inputs: ``args``.
+        Output: Returns ``None``.
+        Flow: directly calls ``float``, ``int``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``apply_runtime_params`` 实现`apply``runtime``params`步骤。
+        输入：``args``。
+        输出：返回 ``None``。
+        流程：直接调用 ``float``、``int``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     global GFC, GRIP_OPEN, CLOSE_STEPS, GRASP_GAP, GRASP_Z_BIAS, MOVE_STEP, LIFT_STEP
 
     GFC = float(args.gfc)
@@ -112,6 +148,24 @@ def apply_runtime_params(args) -> None:
 
 
 def ik_tcp(mujoco, model, data, tcp_id, gripper_body_id, pos, jaw_axis, grip, seed, iters=700, lam=0.06):
+    """Implement the module's ik tcp operation.
+
+    实现本模块的逆运动学`tcp`功能。
+
+    English contract / 英文契约:
+        Purpose: ``ik_tcp`` implements the ik tcp step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``tcp_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``iters``, ``lam``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``np.asarray(seed, dtype=float).copy``, ``np.asarray``, ``range``, ``mujoco.mj_forward``, ``data.xmat[gripper_body_id].reshape``, ``np.cross``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``ik_tcp`` 实现逆运动学`tcp`步骤。
+        输入：``mujoco``、``model``、``data``、``tcp_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``iters``、``lam``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``np.asarray(seed, dtype=float).copy``、``np.asarray``、``range``、``mujoco.mj_forward``、``data.xmat[gripper_body_id].reshape``、``np.cross``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     q = np.asarray(seed, dtype=float).copy()
     q[5] = grip
     data.qpos[:6] = q
@@ -139,6 +193,24 @@ def ik_tcp(mujoco, model, data, tcp_id, gripper_body_id, pos, jaw_axis, grip, se
 
 
 def visual_finger_geom(model, mesh_name: str) -> int:
+    """Implement the module's visual finger geom operation.
+
+    实现本模块的`visual``finger``geom`功能。
+
+    English contract / 英文契约:
+        Purpose: ``visual_finger_geom`` implements the visual finger geom step.
+        Inputs: ``model``, ``mesh_name``.
+        Output: Returns ``int``.
+        Flow: directly calls ``range``, ``model.mesh``, ``RuntimeError``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``visual_finger_geom`` 实现`visual``finger``geom`步骤。
+        输入：``model``、``mesh_name``。
+        输出：返回 ``int``。
+        流程：直接调用 ``range``、``model.mesh``、``RuntimeError``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     for geom_id in range(model.ngeom):
         mesh_id = model.geom_dataid[geom_id]
         if mesh_id >= 0 and model.mesh(mesh_id).name == mesh_name and model.geom_group[geom_id] == 2:
@@ -147,6 +219,24 @@ def visual_finger_geom(model, mesh_name: str) -> int:
 
 
 def finger_tip(model, data, geom_id: int) -> np.ndarray:
+    """Implement the module's finger tip operation.
+
+    实现本模块的`finger``tip`功能。
+
+    English contract / 英文契约:
+        Purpose: ``finger_tip`` implements the finger tip step.
+        Inputs: ``model``, ``data``, ``geom_id``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``data.geom_xmat[geom_id].reshape``, ``world[world[:, 2] < np.percentile(world[:, 2], 20)].mean``, ``np.percentile``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``finger_tip`` 实现`finger``tip`步骤。
+        输入：``model``、``data``、``geom_id``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``data.geom_xmat[geom_id].reshape``、``world[world[:, 2] < np.percentile(world[:, 2], 20)].mean``、``np.percentile``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     mesh_id = model.geom_dataid[geom_id]
     verts = model.mesh_vert[model.mesh_vertadr[mesh_id]:model.mesh_vertadr[mesh_id] + model.mesh_vertnum[mesh_id]]
     world = verts @ data.geom_xmat[geom_id].reshape(3, 3).T + data.geom_xpos[geom_id]
@@ -166,6 +256,24 @@ def ik_fixed_tip(
     iters: int = 900,
     lam: float = 0.06,
 ):
+    """Implement the module's ik fixed tip operation.
+
+    实现本模块的逆运动学`fixed``tip`功能。
+
+    English contract / 英文契约:
+        Purpose: ``ik_fixed_tip`` implements the ik fixed tip step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``fixed_geom_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``iters``, ``lam``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``np.asarray(seed, dtype=float).copy``, ``np.asarray``, ``range``, ``mujoco.mj_forward``, ``finger_tip``, ``data.xmat[gripper_body_id].reshape``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``ik_fixed_tip`` 实现逆运动学`fixed``tip`步骤。
+        输入：``mujoco``、``model``、``data``、``fixed_geom_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``iters``、``lam``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``np.asarray(seed, dtype=float).copy``、``np.asarray``、``range``、``mujoco.mj_forward``、``finger_tip``、``data.xmat[gripper_body_id].reshape``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     q = np.asarray(seed, dtype=float).copy()
     q[5] = grip
     data.qpos[:6] = q
@@ -207,6 +315,24 @@ def ik_site(
     iters: int = 900,
     lam: float = 0.06,
 ):
+    """Implement the module's ik site operation.
+
+    实现本模块的逆运动学`site`功能。
+
+    English contract / 英文契约:
+        Purpose: ``ik_site`` implements the ik site step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``site_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``iters``, ``lam``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``data.qpos.copy``, ``data.qvel.copy``, ``np.asarray(seed, dtype=float).copy``, ``np.asarray``, ``range``, ``mujoco.mj_forward``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``ik_site`` 实现逆运动学`site`步骤。
+        输入：``mujoco``、``model``、``data``、``site_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``iters``、``lam``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``data.qpos.copy``、``data.qvel.copy``、``np.asarray(seed, dtype=float).copy``、``np.asarray``、``range``、``mujoco.mj_forward``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     qpos0 = data.qpos.copy()
     qvel0 = data.qvel.copy()
     q = np.asarray(seed, dtype=float).copy()
@@ -242,7 +368,22 @@ def ik_site(
 
 
 def ik_seed_candidates(model, data, preferred: np.ndarray) -> list[np.ndarray]:
-    """Return deterministic IK starts using only robot state and joint limits."""
+    """Return deterministic IK starts using only robot state and joint limits.
+
+    English contract / 英文契约:
+        Purpose: ``ik_seed_candidates`` implements the ik seed candidates step.
+        Inputs: ``model``, ``data``, ``preferred``.
+        Output: Returns ``list[np.ndarray]``.
+        Flow: directly calls ``np.asarray``, ``np.deg2rad``, ``float``, ``HOME.copy``, ``current.copy``, ``seeds.append``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``ik_seed_candidates`` 实现逆运动学`seed``candidates`步骤。
+        输入：``model``、``data``、``preferred``。
+        输出：返回 ``list[np.ndarray]``。
+        流程：直接调用 ``np.asarray``、``np.deg2rad``、``float``、``HOME.copy``、``current.copy``、``seeds.append``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     lower = np.asarray(model.jnt_range[:6, 0], dtype=np.float64)
     upper = np.asarray(model.jnt_range[:6, 1], dtype=np.float64)
@@ -282,6 +423,20 @@ def ik_site_multiseed(
 
     The preferred seed is evaluated first. Additional starts are used only when
     it misses the requested reality-oriented position/rotation limits.
+
+    English contract / 英文契约:
+        Purpose: ``ik_site_multiseed`` implements the ik site multiseed step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``site_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``max_pos_err``, ``max_rot_err``.
+        Output: Returns explicit-path values shaped as: tuple.
+        Flow: directly calls ``ik_seed_candidates``, ``enumerate``, ``ik_site``, ``float``, ``np.linalg.norm``, ``np.asarray``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``ik_site_multiseed`` 实现逆运动学`site``multiseed`步骤。
+        输入：``mujoco``、``model``、``data``、``site_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``max_pos_err``、``max_rot_err``。
+        输出：返回显式路径产生的值，形式为：元组。
+        流程：直接调用 ``ik_seed_candidates``、``enumerate``、``ik_site``、``float``、``np.linalg.norm``、``np.asarray``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     solutions = []
@@ -309,14 +464,68 @@ def ik_site_multiseed(
 
 
 def is_target_geom_name(name: str) -> bool:
+    """Implement the module's is target geom name operation.
+
+    实现本模块的`is`目标`geom``name`功能。
+
+    English contract / 英文契约:
+        Purpose: ``is_target_geom_name`` implements the is target geom name step.
+        Inputs: ``name``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``name.startswith``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``is_target_geom_name`` 实现`is`目标`geom``name`步骤。
+        输入：``name``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``name.startswith``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     return name == "target" or name.startswith("target_")
 
 
 def target_geom_ids(model) -> list[int]:
+    """Implement the module's target geom ids operation.
+
+    实现本模块的目标`geom``ids`功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_geom_ids`` implements the target geom ids step.
+        Inputs: ``model``.
+        Output: Returns ``list[int]``.
+        Flow: directly calls ``range``, ``is_target_geom_name``, ``model.geom``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_geom_ids`` 实现目标`geom``ids`步骤。
+        输入：``model``。
+        输出：返回 ``list[int]``。
+        流程：直接调用 ``range``、``is_target_geom_name``、``model.geom``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     return [geom_id for geom_id in range(model.ngeom) if is_target_geom_name(model.geom(geom_id).name)]
 
 
 def target_center(model, data) -> np.ndarray:
+    """Implement the module's target center operation.
+
+    实现本模块的目标`center`功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_center`` implements the target center step.
+        Inputs: ``model``, ``data``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``data.xpos[model.body('target_body').id].copy``, ``model.body``, ``target_geom_ids``, ``data.geom_xpos[model.geom('target').id].copy``, ``model.geom``, ``np.mean``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_center`` 实现目标`center`步骤。
+        输入：``model``、``data``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``data.xpos[model.body('target_body').id].copy``、``model.body``、``target_geom_ids``、``data.geom_xpos[model.geom('target').id].copy``、``model.geom``、``np.mean``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     try:
         return data.xpos[model.body("target_body").id].copy()
     except KeyError:
@@ -327,6 +536,24 @@ def target_center(model, data) -> np.ndarray:
 
 
 def _geom_support_along(model, data, mujoco, gid: int, axis: np.ndarray) -> float:
+    """Implement the module's geom support along operation.
+
+    实现本模块的`geom`支撑`along`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_geom_support_along`` implements the geom support along step.
+        Inputs: ``model``, ``data``, ``mujoco``, ``gid``, ``axis``.
+        Output: Returns ``float``.
+        Flow: directly calls ``data.geom_xmat[gid].reshape``, ``float``, ``np.linalg.norm``, ``abs``, ``np.sum``, ``np.abs``; contains 5 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_geom_support_along`` 实现`geom`支撑`along`步骤。
+        输入：``model``、``data``、``mujoco``、``gid``、``axis``。
+        输出：返回 ``float``。
+        流程：直接调用 ``data.geom_xmat[gid].reshape``、``float``、``np.linalg.norm``、``abs``、``np.sum``、``np.abs``；包含 5 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     size = model.geom_size[gid]
     geom_type = model.geom_type[gid]
     rot = data.geom_xmat[gid].reshape(3, 3)
@@ -346,6 +573,24 @@ def _geom_support_along(model, data, mujoco, gid: int, axis: np.ndarray) -> floa
 
 
 def target_half_along(model, data, mujoco, jaw_axis: np.ndarray) -> float:
+    """Implement the module's target half along operation.
+
+    实现本模块的目标`half``along`功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_half_along`` implements the target half along step.
+        Inputs: ``model``, ``data``, ``mujoco``, ``jaw_axis``.
+        Output: Returns ``float``.
+        Flow: directly calls ``np.asarray``, ``np.linalg.norm``, ``target_geom_ids``, ``float``, ``_geom_support_along``, ``spans.extend``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``target_half_along`` 实现目标`half``along`步骤。
+        输入：``model``、``data``、``mujoco``、``jaw_axis``。
+        输出：返回 ``float``。
+        流程：直接调用 ``np.asarray``、``np.linalg.norm``、``target_geom_ids``、``float``、``_geom_support_along``、``spans.extend``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     axis = np.asarray(jaw_axis, dtype=float)
     axis = axis / (np.linalg.norm(axis) + 1e-9)
     spans = []
@@ -359,6 +604,24 @@ def target_half_along(model, data, mujoco, jaw_axis: np.ndarray) -> float:
 
 
 def target_extent_from_cloud(points: np.ndarray, jaw_axis: np.ndarray) -> dict[str, float | list[float]]:
+    """Implement the module's target extent from cloud operation.
+
+    实现本模块的目标`extent``from``cloud`功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_extent_from_cloud`` implements the target extent from cloud step.
+        Inputs: ``points``, ``jaw_axis``.
+        Output: Returns ``dict[str, float | list[float]]``.
+        Flow: directly calls ``len``, ``ValueError``, ``np.asarray``, ``np.linalg.norm``, ``np.percentile``, ``np.median``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_extent_from_cloud`` 实现目标`extent``from``cloud`步骤。
+        输入：``points``、``jaw_axis``。
+        输出：返回 ``dict[str, float | list[float]]``。
+        流程：直接调用 ``len``、``ValueError``、``np.asarray``、``np.linalg.norm``、``np.percentile``、``np.median``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if len(points) < 3:
         raise ValueError("target point cloud is too small")
     jaw = np.asarray(jaw_axis, dtype=float)
@@ -390,6 +653,20 @@ def candidate_grasp_center_from_cloud(
     preserved within robust 5/95-percentile bounds. This keeps GraspNet's
     proposed grasp point meaningful while preventing a point outside the
     observed occupancy from becoming an execution target.
+
+    English contract / 英文契约:
+        Purpose: ``candidate_grasp_center_from_cloud`` implements the candidate grasp center from cloud step.
+        Inputs: ``points``, ``candidate_center``, ``jaw_axis``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``len``, ``ValueError``, ``np.linalg.norm``, ``np.array``, ``np.percentile``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``candidate_grasp_center_from_cloud`` 实现候选抓取`center``from``cloud`步骤。
+        输入：``points``、``candidate_center``、``jaw_axis``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``len``、``ValueError``、``np.linalg.norm``、``np.array``、``np.percentile``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     pts = np.asarray(points, dtype=np.float64)
@@ -433,6 +710,20 @@ def candidate_engage_point_from_cloud(
         World-space fixed-pad target. The jaw-axis component is offset outside
         the object while the candidate's side-face tangent and height are
         retained. A small configured Z bias keeps the pad above the platform.
+
+    English contract / 英文契约:
+        Purpose: ``candidate_engage_point_from_cloud`` implements the candidate engage point from cloud step.
+        Inputs: ``points``, ``candidate_center``, ``jaw_axis``, ``target_half_along_jaw``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``, ``np.linalg.norm``, ``candidate_grasp_center_from_cloud``, ``float``, ``max``; contains 0 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``candidate_engage_point_from_cloud`` 实现候选`engage`点`from``cloud`步骤。
+        输入：``points``、``candidate_center``、``jaw_axis``、``target_half_along_jaw``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``、``np.linalg.norm``、``candidate_grasp_center_from_cloud``、``float``、``max``；包含 0 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     jaw = np.asarray(jaw_axis, dtype=np.float64)
@@ -450,6 +741,24 @@ def candidate_center_metrics(
     target_points: np.ndarray | None,
     target_center: np.ndarray | None = None,
 ) -> dict[str, float]:
+    """Implement the module's candidate center metrics operation.
+
+    实现本模块的候选`center``metrics`功能。
+
+    English contract / 英文契约:
+        Purpose: ``candidate_center_metrics`` implements the candidate center metrics step.
+        Inputs: ``pose``, ``target_points``, ``target_center``.
+        Output: Returns ``dict[str, float]``.
+        Flow: directly calls ``len``, ``np.asarray``, ``np.median``, ``np.maximum``, ``np.percentile``, ``np.array``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``candidate_center_metrics`` 实现候选`center``metrics`步骤。
+        输入：``pose``、``target_points``、``target_center``。
+        输出：返回 ``dict[str, float]``。
+        流程：直接调用 ``len``、``np.asarray``、``np.median``、``np.maximum``、``np.percentile``、``np.array``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if target_points is not None and len(target_points) >= 3:
         pts = np.asarray(target_points, dtype=float)
         center = np.median(pts, axis=0)
@@ -492,6 +801,24 @@ def _box_point_metrics(
     half_size: np.ndarray,
     margin: float,
 ) -> tuple[int, float]:
+    """Implement the module's box point metrics operation.
+
+    实现本模块的`box`点`metrics`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_box_point_metrics`` implements the box point metrics step.
+        Inputs: ``points``, ``center``, ``rot``, ``half_size``, ``margin``.
+        Output: Returns ``tuple[int, float]``.
+        Flow: directly calls ``len``, ``float``, ``np.asarray``, ``np.maximum``, ``np.abs``, ``np.linalg.norm``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_box_point_metrics`` 实现`box`点`metrics`步骤。
+        输入：``points``、``center``、``rot``、``half_size``、``margin``。
+        输出：返回 ``tuple[int, float]``。
+        流程：直接调用 ``len``、``float``、``np.asarray``、``np.maximum``、``np.abs``、``np.linalg.norm``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if len(points) == 0:
         return 0, float("inf")
     local = (np.asarray(points, dtype=float) - center) @ rot
@@ -502,6 +829,24 @@ def _box_point_metrics(
 
 
 def _cloud_column_like(points: np.ndarray | None) -> bool:
+    """Implement the module's cloud column like operation.
+
+    实现本模块的`cloud``column``like`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_cloud_column_like`` implements the cloud column like step.
+        Inputs: ``points``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``len``, ``np.asarray``, ``np.maximum``, ``np.percentile``, ``float``, ``min``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_cloud_column_like`` 实现`cloud``column``like`步骤。
+        输入：``points``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``len``、``np.asarray``、``np.maximum``、``np.percentile``、``float``、``min``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if points is None or len(points) < 3:
         return False
     pts = np.asarray(points, dtype=float)
@@ -523,7 +868,22 @@ def side_center_contact_metrics(
     moving_pad_center: np.ndarray,
     jaw_axis: np.ndarray,
 ) -> dict[str, float]:
-    """Score how close predicted pad contacts are to target side-face centers."""
+    """Score how close predicted pad contacts are to target side-face centers.
+
+    English contract / 英文契约:
+        Purpose: ``side_center_contact_metrics`` implements the side center contact metrics step.
+        Inputs: ``target_points``, ``fixed_pad_center``, ``moving_pad_center``, ``jaw_axis``.
+        Output: Returns ``dict[str, float]``.
+        Flow: directly calls ``len``, ``np.asarray``, ``np.linalg.norm``, ``np.array``, ``np.median``, ``np.percentile``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``side_center_contact_metrics`` 实现`side``center`接触`metrics`步骤。
+        输入：``target_points``、``fixed_pad_center``、``moving_pad_center``、``jaw_axis``。
+        输出：返回 ``dict[str, float]``。
+        流程：直接调用 ``len``、``np.asarray``、``np.linalg.norm``、``np.array``、``np.median``、``np.percentile``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     if not cfg.SIDE_CENTER_GRASP_RANKING or len(target_points) < 3:
         return {"offset_norm": 0.0, "penalty": 0.0}
@@ -563,6 +923,24 @@ def pad_proxy_metrics(
     target_points: np.ndarray | None,
     jaw_axis: np.ndarray,
 ) -> dict[str, float | int]:
+    """Implement the module's pad proxy metrics operation.
+
+    实现本模块的`pad``proxy``metrics`功能。
+
+    English contract / 英文契约:
+        Purpose: ``pad_proxy_metrics`` implements the pad proxy metrics step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``q_grasp``, ``target_points``, ``jaw_axis``.
+        Output: Returns ``dict[str, float | int]``.
+        Flow: directly calls ``len``, ``data.qpos.copy``, ``data.qvel.copy``, ``np.asarray(q_grasp, dtype=float).copy``, ``np.asarray``, ``float``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``pad_proxy_metrics`` 实现`pad``proxy``metrics`步骤。
+        输入：``mujoco``、``model``、``data``、``q_grasp``、``target_points``、``jaw_axis``。
+        输出：返回 ``dict[str, float | int]``。
+        流程：直接调用 ``len``、``data.qpos.copy``、``data.qvel.copy``、``np.asarray(q_grasp, dtype=float).copy``、``np.asarray``、``float``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if not cfg.PAD_PROXY_RANKING or target_points is None or len(target_points) < 3:
         return {
             "fixed_contacts": 0,
@@ -658,7 +1036,22 @@ def pad_proxy_metrics(
 
 
 def _geom_support_on_axis(model, data, geom_id: int, axis: np.ndarray) -> float:
-    """Return a box geom's projected half-extent / 返回盒体投影半尺寸。"""
+    """Return a box geom's projected half-extent / 返回盒体投影半尺寸。
+
+    English contract / 英文契约:
+        Purpose: ``_geom_support_on_axis`` implements the geom support on axis step.
+        Inputs: ``model``, ``data``, ``geom_id``, ``axis``.
+        Output: Returns ``float``.
+        Flow: directly calls ``data.geom_xmat[geom_id].reshape``, ``np.asarray``, ``float``, ``np.sum``, ``np.abs``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_geom_support_on_axis`` 实现`geom`支撑`on``axis`步骤。
+        输入：``model``、``data``、``geom_id``、``axis``。
+        输出：返回 ``float``。
+        流程：直接调用 ``data.geom_xmat[geom_id].reshape``、``np.asarray``、``float``、``np.sum``、``np.abs``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     rotation = data.geom_xmat[geom_id].reshape(3, 3)
     local_axis = rotation.T @ np.asarray(axis, dtype=np.float64)
@@ -688,6 +1081,20 @@ def target_preclose_path_metrics(
     The check reads robot forward kinematics and observed points only. It does
     not read target body pose or contact truth.
     本检查只读取机器人正运动学和观测点，不读取目标真值位姿或接触真值。
+
+    English contract / 英文契约:
+        Purpose: ``target_preclose_path_metrics`` implements the target preclose path metrics step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``q_start``, ``q_pre``, ``q_grasp``, ``target_points``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``len``, ``np.asarray``, ``max``, ``int``, ``mujoco.MjData``, ``enumerate``; contains 7 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``target_preclose_path_metrics`` 实现目标`preclose`路径`metrics`步骤。
+        输入：``mujoco``、``model``、``data``、``q_start``、``q_pre``、``q_grasp``、``target_points``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``len``、``np.asarray``、``max``、``int``、``mujoco.MjData``、``enumerate``；包含 7 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     if (
@@ -767,6 +1174,20 @@ def grasp_closure_preflight_metrics(
         predicted target seating shift. No object truth is used.
         返回夹垫代理指标、闭合可行性、夹口、夹爪关节及预计目标就位位移；
         不使用物体真值。
+
+    English contract / 英文契约:
+        Purpose: ``grasp_closure_preflight_metrics`` implements the grasp closure preflight metrics step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``q_grasp``, ``target_points``, ``jaw_axis``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``len``, ``pad_proxy_metrics``, ``float``, ``np.asarray``, ``np.linalg.norm``, ``np.percentile``; contains 12 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``grasp_closure_preflight_metrics`` 实现抓取`closure``preflight``metrics`步骤。
+        输入：``mujoco``、``model``、``data``、``q_grasp``、``target_points``、``jaw_axis``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``len``、``pad_proxy_metrics``、``float``、``np.asarray``、``np.linalg.norm``、``np.percentile``；包含 12 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     if (
@@ -945,7 +1366,22 @@ def grasp_preflight_metrics(
     target_points: np.ndarray | None,
     jaw_axis: np.ndarray,
 ) -> dict[str, object]:
-    """Run open-path and closure checks / 执行张开路径与闭合可夹持性预检。"""
+    """Run open-path and closure checks / 执行张开路径与闭合可夹持性预检。
+
+    English contract / 英文契约:
+        Purpose: ``grasp_preflight_metrics`` implements the grasp preflight metrics step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``q_start``, ``q_pre``, ``q_grasp``, ``target_points``, ``jaw_axis``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``target_preclose_path_metrics``, ``grasp_closure_preflight_metrics``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``grasp_preflight_metrics`` 实现抓取`preflight``metrics`步骤。
+        输入：``mujoco``、``model``、``data``、``q_start``、``q_pre``、``q_grasp``、``target_points``、``jaw_axis``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``target_preclose_path_metrics``、``grasp_closure_preflight_metrics``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     return {
         "path": target_preclose_path_metrics(
@@ -966,6 +1402,24 @@ def score_candidate_for_stability(
     perception_mode: str,
     index: int,
 ) -> CandidateRank | None:
+    """Implement the module's score candidate for stability operation.
+
+    实现本模块的评分候选`for``stability`功能。
+
+    English contract / 英文契约:
+        Purpose: ``score_candidate_for_stability`` implements the score candidate for stability step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``pose``, ``target_points``, ``perception_mode``, ``index``.
+        Output: Returns ``CandidateRank | None``.
+        Flow: directly calls ``model.site``, ``model.body``, ``target_center``, ``candidate_center_metrics``, ``np.asarray(data.qpos[:6], dtype=np.float64).copy``, ``np.asarray``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``score_candidate_for_stability`` 实现评分候选`for``stability`步骤。
+        输入：``mujoco``、``model``、``data``、``pose``、``target_points``、``perception_mode``、``index``。
+        输出：返回 ``CandidateRank | None``。
+        流程：直接调用 ``model.site``、``model.body``、``target_center``、``candidate_center_metrics``、``np.asarray(data.qpos[:6], dtype=np.float64).copy``、``np.asarray``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     fixed_site_id = model.site("fixed_pad").id
     gripper_body_id = model.body("gripper").id
     target_center_pos = target_center(model, data) if perception_mode == "privileged" else None
@@ -1073,6 +1527,24 @@ def rank_grasp_candidates(
     perception_mode: str,
     max_candidates: int,
 ) -> list[CandidateRank]:
+    """Implement the module's rank grasp candidates operation.
+
+    实现本模块的排序抓取`candidates`功能。
+
+    English contract / 英文契约:
+        Purpose: ``rank_grasp_candidates`` implements the rank grasp candidates step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``perception_mode``, ``max_candidates``.
+        Output: Returns ``list[CandidateRank]``.
+        Flow: directly calls ``len``, ``min``, ``enumerate``, ``score_candidate_for_stability``, ``np.asarray``, ``ranks.append``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``rank_grasp_candidates`` 实现排序抓取`candidates`步骤。
+        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``perception_mode``、``max_candidates``。
+        输出：返回 ``list[CandidateRank]``。
+        流程：直接调用 ``len``、``min``、``enumerate``、``score_candidate_for_stability``、``np.asarray``、``ranks.append``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     limit = len(poses) if max_candidates <= 0 else min(max_candidates, len(poses))
     ranks = []
     for index, pose in enumerate(poses[:limit]):
@@ -1083,6 +1555,24 @@ def rank_grasp_candidates(
 
 
 def _cloud_stats(points: np.ndarray) -> dict[str, object]:
+    """Implement the module's cloud stats operation.
+
+    实现本模块的`cloud``stats`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_cloud_stats`` implements the cloud stats step.
+        Inputs: ``points``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``len``, ``np.asarray``, ``np.median(pts, axis=0).tolist``, ``np.median``, ``float``, ``np.percentile``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_cloud_stats`` 实现`cloud``stats`步骤。
+        输入：``points``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``len``、``np.asarray``、``np.median(pts, axis=0).tolist``、``np.median``、``float``、``np.percentile``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if len(points) == 0:
         return {"center": None, "top": None, "bottom": None, "extent": None}
     pts = np.asarray(points, dtype=float)
@@ -1095,28 +1585,118 @@ def _cloud_stats(points: np.ndarray) -> dict[str, object]:
 
 
 def _object_pose_from_center(center: np.ndarray) -> np.ndarray:
+    """Implement the module's object pose from center operation.
+
+    实现本模块的`object``pose``from``center`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_object_pose_from_center`` implements the object pose from center step.
+        Inputs: ``center``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.eye``, ``np.asarray``; contains 0 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_object_pose_from_center`` 实现`object``pose``from``center`步骤。
+        输入：``center``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.eye``、``np.asarray``；包含 0 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     pose = np.eye(4, dtype=np.float64)
     pose[:3, 3] = np.asarray(center, dtype=np.float64)
     return pose
 
 
 def _preview_path(base: Path, shape_name: str, trial: int) -> Path:
+    """Implement the module's preview path operation.
+
+    实现本模块的`preview`路径功能。
+
+    English contract / 英文契约:
+        Purpose: ``_preview_path`` implements the preview path step.
+        Inputs: ``base``, ``shape_name``, ``trial``.
+        Output: Returns ``Path``.
+        Flow: directly calls ``base.with_name``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_preview_path`` 实现`preview`路径步骤。
+        输入：``base``、``shape_name``、``trial``。
+        输出：返回 ``Path``。
+        流程：直接调用 ``base.with_name``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if base.suffix:
         return base.with_name(f"{base.stem}-{shape_name}-trial{trial + 1:02d}{base.suffix}")
     return base / f"{shape_name}-trial{trial + 1:02d}.png"
 
 
 def _pin_freejoint(data, qadr: int, pos: np.ndarray) -> None:
+    """Implement the module's pin freejoint operation.
+
+    实现本模块的`pin``freejoint`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_pin_freejoint`` implements the pin freejoint step.
+        Inputs: ``data``, ``qadr``, ``pos``.
+        Output: Returns ``None``.
+        Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_pin_freejoint`` 实现`pin``freejoint`步骤。
+        输入：``data``、``qadr``、``pos``。
+        输出：返回 ``None``。
+        流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     data.qpos[qadr:qadr + 3] = pos
     data.qpos[qadr + 3:qadr + 7] = [1.0, 0.0, 0.0, 0.0]
 
 
 def _mat_to_mj_quat(mat: np.ndarray) -> np.ndarray:
+    """Implement the module's mat to mj quat operation.
+
+    实现本模块的`mat``to``mj``quat`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_mat_to_mj_quat`` implements the mat to mj quat step.
+        Inputs: ``mat``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``R.from_matrix(mat).as_quat``, ``R.from_matrix``, ``np.array``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_mat_to_mj_quat`` 实现`mat``to``mj``quat`步骤。
+        输入：``mat``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``R.from_matrix(mat).as_quat``、``R.from_matrix``、``np.array``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     quat_xyzw = R.from_matrix(mat).as_quat()
     return np.array([quat_xyzw[3], quat_xyzw[0], quat_xyzw[1], quat_xyzw[2]])
 
 
 def target_finger_contact_count(model, data) -> int:
+    """Implement the module's target finger contact count operation.
+
+    实现本模块的目标`finger`接触`count`功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_finger_contact_count`` implements the target finger contact count step.
+        Inputs: ``model``, ``data``.
+        Output: Returns ``int``.
+        Flow: directly calls ``set``, ``target_geom_ids``, ``range``, ``model.body``; contains 4 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``target_finger_contact_count`` 实现目标`finger`接触`count`步骤。
+        输入：``model``、``data``。
+        输出：返回 ``int``。
+        流程：直接调用 ``set``、``target_geom_ids``、``range``、``model.body``；包含 4 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     target_ids = set(target_geom_ids(model))
     count = 0
     for idx in range(data.ncon):
@@ -1134,6 +1714,24 @@ def target_finger_contact_count(model, data) -> int:
 
 
 def robot_body_ids(model) -> set[int]:
+    """Implement the module's robot body ids operation.
+
+    实现本模块的`robot``body``ids`功能。
+
+    English contract / 英文契约:
+        Purpose: ``robot_body_ids`` implements the robot body ids step.
+        Inputs: ``model``.
+        Output: Returns ``set[int]``.
+        Flow: directly calls ``int``, ``model.body``, ``set``, ``range``, ``ids.add``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``robot_body_ids`` 实现`robot``body``ids`步骤。
+        输入：``model``。
+        输出：返回 ``set[int]``。
+        流程：直接调用 ``int``、``model.body``、``set``、``range``、``ids.add``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     base_id = int(model.body("base").id)
     ids = set()
     for body_id in range(model.nbody):
@@ -1147,12 +1745,48 @@ def robot_body_ids(model) -> set[int]:
 
 
 def _contact_label(model, geom_id: int) -> str:
+    """Implement the module's contact label operation.
+
+    实现本模块的接触`label`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_contact_label`` implements the contact label step.
+        Inputs: ``model``, ``geom_id``.
+        Output: Returns ``str``.
+        Flow: directly calls ``model.geom``, ``int``, ``model.body``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_contact_label`` 实现接触`label`步骤。
+        输入：``model``、``geom_id``。
+        输出：返回 ``str``。
+        流程：直接调用 ``model.geom``、``int``、``model.body``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     geom = model.geom(int(geom_id))
     body = model.body(int(model.geom_bodyid[int(geom_id)]))
     return f"{geom.name or f'geom{geom_id}'}:{body.name}"
 
 
 def robot_contacts_with_geoms(model, data, geom_ids: set[int] | list[int], max_distance: float | None = None) -> list[str]:
+    """Implement the module's robot contacts with geoms operation.
+
+    实现本模块的`robot``contacts``with``geoms`功能。
+
+    English contract / 英文契约:
+        Purpose: ``robot_contacts_with_geoms`` implements the robot contacts with geoms step.
+        Inputs: ``model``, ``data``, ``geom_ids``, ``max_distance``.
+        Output: Returns ``list[str]``.
+        Flow: directly calls ``int``, ``robot_body_ids``, ``float``, ``range``, ``details.append``, ``_contact_label``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``robot_contacts_with_geoms`` 实现`robot``contacts``with``geoms`步骤。
+        输入：``model``、``data``、``geom_ids``、``max_distance``。
+        输出：返回 ``list[str]``。
+        流程：直接调用 ``int``、``robot_body_ids``、``float``、``range``、``details.append``、``_contact_label``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     watched_ids = {int(geom_id) for geom_id in geom_ids}
     robot_bodies = robot_body_ids(model)
     threshold = cfg.PRECLOSE_COLLISION_DISTANCE if max_distance is None else float(max_distance)
@@ -1176,10 +1810,46 @@ def robot_contacts_with_geoms(model, data, geom_ids: set[int] | list[int], max_d
 
 
 def preclose_target_robot_contacts(model, data, max_distance: float | None = None) -> list[str]:
+    """Implement the module's preclose target robot contacts operation.
+
+    实现本模块的`preclose`目标`robot``contacts`功能。
+
+    English contract / 英文契约:
+        Purpose: ``preclose_target_robot_contacts`` implements the preclose target robot contacts step.
+        Inputs: ``model``, ``data``, ``max_distance``.
+        Output: Returns ``list[str]``.
+        Flow: directly calls ``robot_contacts_with_geoms``, ``target_geom_ids``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``preclose_target_robot_contacts`` 实现`preclose`目标`robot``contacts`步骤。
+        输入：``model``、``data``、``max_distance``。
+        输出：返回 ``list[str]``。
+        流程：直接调用 ``robot_contacts_with_geoms``、``target_geom_ids``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     return robot_contacts_with_geoms(model, data, target_geom_ids(model), max_distance=max_distance)
 
 
 def clone_data_state(mujoco, model, source_data):
+    """Implement the module's clone data state operation.
+
+    实现本模块的`clone``data``state`功能。
+
+    English contract / 英文契约:
+        Purpose: ``clone_data_state`` implements the clone data state step.
+        Inputs: ``mujoco``, ``model``, ``source_data``.
+        Output: Returns explicit-path values shaped as: referenced runtime value.
+        Flow: directly calls ``mujoco.MjData``, ``float``, ``mujoco.mj_forward``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``clone_data_state`` 实现`clone``data``state`步骤。
+        输入：``mujoco``、``model``、``source_data``。
+        输出：返回显式路径产生的值，形式为：运行时引用值。
+        流程：直接调用 ``mujoco.MjData``、``float``、``mujoco.mj_forward``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     data = mujoco.MjData(model)
     data.time = float(source_data.time)
     data.qpos[:] = source_data.qpos
@@ -1206,6 +1876,20 @@ def contact_details(model, data) -> list[str]:
         Stable text labels including MuJoCo contact distance. Downstream easy
         task scoring uses the distance to ignore tiny non-target brush contacts
         while still rejecting deep contact or object motion.
+
+    English contract / 英文契约:
+        Purpose: ``contact_details`` implements the contact details step.
+        Inputs: ``model``, ``data``.
+        Output: Returns ``list[str]``.
+        Flow: directly calls ``range``, ``int``, ``model.body``, ``model.geom``, ``is_target_geom_name``, ``details.append``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``contact_details`` 实现接触`details`步骤。
+        输入：``model``、``data``。
+        输出：返回 ``list[str]``。
+        流程：直接调用 ``range``、``int``、``model.body``、``model.geom``、``is_target_geom_name``、``details.append``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     details = []
@@ -1228,6 +1912,24 @@ def contact_details(model, data) -> list[str]:
 
 
 def make_grasp_latch(model, data) -> dict[str, np.ndarray | int]:
+    """Implement the module's make grasp latch operation.
+
+    实现本模块的`make`抓取`latch`功能。
+
+    English contract / 英文契约:
+        Purpose: ``make_grasp_latch`` implements the make grasp latch step.
+        Inputs: ``model``, ``data``.
+        Output: Returns ``dict[str, np.ndarray | int]``.
+        Flow: directly calls ``model.body``, ``model.joint``, ``data.xmat[gripper_body_id].reshape(3, 3).copy``, ``data.xmat[gripper_body_id].reshape``, ``data.xmat[target_body_id].reshape(3, 3).copy``, ``data.xmat[target_body_id].reshape``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``make_grasp_latch`` 实现`make`抓取`latch`步骤。
+        输入：``model``、``data``。
+        输出：返回 ``dict[str, np.ndarray | int]``。
+        流程：直接调用 ``model.body``、``model.joint``、``data.xmat[gripper_body_id].reshape(3, 3).copy``、``data.xmat[gripper_body_id].reshape``、``data.xmat[target_body_id].reshape(3, 3).copy``、``data.xmat[target_body_id].reshape``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     target_body_id = model.body("target_body").id
     gripper_body_id = model.body("gripper").id
     target_joint = model.joint("target_free").id
@@ -1243,6 +1945,24 @@ def make_grasp_latch(model, data) -> dict[str, np.ndarray | int]:
 
 
 def apply_grasp_latch(model, data, latch) -> None:
+    """Implement the module's apply grasp latch operation.
+
+    实现本模块的`apply`抓取`latch`功能。
+
+    English contract / 英文契约:
+        Purpose: ``apply_grasp_latch`` implements the apply grasp latch step.
+        Inputs: ``model``, ``data``, ``latch``.
+        Output: Returns ``None``.
+        Flow: directly calls ``int``, ``data.xmat[body_id].reshape``, ``_mat_to_mj_quat``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``apply_grasp_latch`` 实现`apply`抓取`latch`步骤。
+        输入：``model``、``data``、``latch``。
+        输出：返回 ``None``。
+        流程：直接调用 ``int``、``data.xmat[body_id].reshape``、``_mat_to_mj_quat``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if latch is None:
         return
     body_id = int(latch["gripper_body_id"])
@@ -1271,6 +1991,24 @@ def make_grasp_overlay(
     camera_frustum: dict[str, np.ndarray] | None = None,
     status_lines: list[str] | None = None,
 ) -> dict[str, object]:
+    """Implement the module's make grasp overlay operation.
+
+    实现本模块的`make`抓取`overlay`功能。
+
+    English contract / 英文契约:
+        Purpose: ``make_grasp_overlay`` implements the make grasp overlay step.
+        Inputs: ``pose``, ``jaw``, ``stage``, ``target_center``, ``target_extent``, ``target_box_min``, ``target_box_max``, ``camera_frustum``, ``status_lines``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``np.asarray(pose, dtype=float).copy``, ``np.asarray``, ``np.asarray(jaw, dtype=float).copy``, ``np.asarray(target_center, dtype=float).copy``, ``np.asarray(target_extent, dtype=float).copy``, ``np.asarray(target_box_min, dtype=float).copy``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``make_grasp_overlay`` 实现`make`抓取`overlay`步骤。
+        输入：``pose``、``jaw``、``stage``、``target_center``、``target_extent``、``target_box_min``、``target_box_max``、``camera_frustum``、``status_lines``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``np.asarray(pose, dtype=float).copy``、``np.asarray``、``np.asarray(jaw, dtype=float).copy``、``np.asarray(target_center, dtype=float).copy``、``np.asarray(target_extent, dtype=float).copy``、``np.asarray(target_box_min, dtype=float).copy``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     return {
         "pose": None if pose is None else np.asarray(pose, dtype=float).copy(),
         "jaw": None if jaw is None else np.asarray(jaw, dtype=float).copy(),
@@ -1285,6 +2023,24 @@ def make_grasp_overlay(
 
 
 def target_overlay_from_points(points: np.ndarray | None) -> dict[str, np.ndarray] | None:
+    """Implement the module's target overlay from points operation.
+
+    实现本模块的目标`overlay``from`点云功能。
+
+    English contract / 英文契约:
+        Purpose: ``target_overlay_from_points`` implements the target overlay from points step.
+        Inputs: ``points``.
+        Output: Returns ``dict[str, np.ndarray] | None``.
+        Flow: directly calls ``len``, ``np.asarray``, ``np.percentile``, ``min``, ``max``, ``float``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``target_overlay_from_points`` 实现目标`overlay``from`点云步骤。
+        输入：``points``。
+        输出：返回 ``dict[str, np.ndarray] | None``。
+        流程：直接调用 ``len``、``np.asarray``、``np.percentile``、``min``、``max``、``float``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if points is None or len(points) == 0:
         return None
     pts = np.asarray(points, dtype=float)
@@ -1303,6 +2059,24 @@ def target_overlay_from_points(points: np.ndarray | None) -> dict[str, np.ndarra
 
 
 def _overlay_dict(overlay) -> dict[str, object]:
+    """Implement the module's overlay dict operation.
+
+    实现本模块的`overlay``dict`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_overlay_dict`` implements the overlay dict step.
+        Inputs: ``overlay``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``isinstance``, ``len``, ``make_grasp_overlay``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_overlay_dict`` 实现`overlay``dict`步骤。
+        输入：``overlay``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``isinstance``、``len``、``make_grasp_overlay``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if isinstance(overlay, dict):
         return overlay
     if isinstance(overlay, (tuple, list)) and len(overlay) >= 2:
@@ -1311,6 +2085,24 @@ def _overlay_dict(overlay) -> dict[str, object]:
 
 
 def _add_sphere(mujoco, scene, point: np.ndarray, radius: float, rgba: np.ndarray) -> None:
+    """Implement the module's add sphere operation.
+
+    实现本模块的`add``sphere`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_add_sphere`` implements the add sphere step.
+        Inputs: ``mujoco``, ``scene``, ``point``, ``radius``, ``rgba``.
+        Output: Returns ``None``.
+        Flow: directly calls ``mujoco.mjv_initGeom``, ``np.array``, ``np.eye(3).reshape``, ``np.eye``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_add_sphere`` 实现`add``sphere`步骤。
+        输入：``mujoco``、``scene``、``point``、``radius``、``rgba``。
+        输出：返回 ``None``。
+        流程：直接调用 ``mujoco.mjv_initGeom``、``np.array``、``np.eye(3).reshape``、``np.eye``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if scene.ngeom >= scene.maxgeom:
         return
     mujoco.mjv_initGeom(
@@ -1325,6 +2117,24 @@ def _add_sphere(mujoco, scene, point: np.ndarray, radius: float, rgba: np.ndarra
 
 
 def _add_capsule(mujoco, scene, p0: np.ndarray, p1: np.ndarray, radius: float, rgba: np.ndarray) -> None:
+    """Implement the module's add capsule operation.
+
+    实现本模块的`add``capsule`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_add_capsule`` implements the add capsule step.
+        Inputs: ``mujoco``, ``scene``, ``p0``, ``p1``, ``radius``, ``rgba``.
+        Output: Returns ``None``.
+        Flow: directly calls ``mujoco.mjv_connector``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_add_capsule`` 实现`add``capsule`步骤。
+        输入：``mujoco``、``scene``、``p0``、``p1``、``radius``、``rgba``。
+        输出：返回 ``None``。
+        流程：直接调用 ``mujoco.mjv_connector``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if scene.ngeom >= scene.maxgeom:
         return
     mujoco.mjv_connector(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_CAPSULE, radius, p0, p1)
@@ -1333,6 +2143,24 @@ def _add_capsule(mujoco, scene, p0: np.ndarray, p1: np.ndarray, radius: float, r
 
 
 def _add_wire_box(mujoco, scene, box_min: np.ndarray, box_max: np.ndarray, radius: float, rgba: np.ndarray) -> None:
+    """Implement the module's add wire box operation.
+
+    实现本模块的`add``wire``box`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_add_wire_box`` implements the add wire box step.
+        Inputs: ``mujoco``, ``scene``, ``box_min``, ``box_max``, ``radius``, ``rgba``.
+        Output: Returns ``None``.
+        Flow: directly calls ``np.asarray``, ``np.array``, ``_add_capsule``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_add_wire_box`` 实现`add``wire``box`步骤。
+        输入：``mujoco``、``scene``、``box_min``、``box_max``、``radius``、``rgba``。
+        输出：返回 ``None``。
+        流程：直接调用 ``np.asarray``、``np.array``、``_add_capsule``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     x0, y0, z0 = np.asarray(box_min, dtype=float)
     x1, y1, z1 = np.asarray(box_max, dtype=float)
     corners = np.array(
@@ -1366,6 +2194,24 @@ def _add_wire_box(mujoco, scene, box_min: np.ndarray, box_max: np.ndarray, radiu
 
 
 def _add_camera_frustum(mujoco, scene, frustum: dict[str, np.ndarray], radius: float, rgba: np.ndarray) -> None:
+    """Implement the module's add camera frustum operation.
+
+    实现本模块的`add`相机视锥功能。
+
+    English contract / 英文契约:
+        Purpose: ``_add_camera_frustum`` implements the add camera frustum step.
+        Inputs: ``mujoco``, ``scene``, ``frustum``, ``radius``, ``rgba``.
+        Output: Returns ``None``.
+        Flow: directly calls ``np.asarray``, ``frustum.get``, ``_add_sphere``, ``np.array``, ``_add_capsule``, ``range``; contains 3 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``_add_camera_frustum`` 实现`add`相机视锥步骤。
+        输入：``mujoco``、``scene``、``frustum``、``radius``、``rgba``。
+        输出：返回 ``None``。
+        流程：直接调用 ``np.asarray``、``frustum.get``、``_add_sphere``、``np.array``、``_add_capsule``、``range``；包含 3 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     origin = np.asarray(frustum.get("origin"), dtype=float)
     corners = np.asarray(frustum.get("corners"), dtype=float)
     if origin.shape != (3,) or corners.shape != (4, 3):
@@ -1378,6 +2224,24 @@ def _add_camera_frustum(mujoco, scene, frustum: dict[str, np.ndarray], radius: f
 
 
 def draw_scene_overlay(mujoco, viewer, overlay, reset: bool = True) -> None:
+    """Implement the module's draw scene overlay operation.
+
+    实现本模块的`draw``scene``overlay`功能。
+
+    English contract / 英文契约:
+        Purpose: ``draw_scene_overlay`` implements the draw scene overlay step.
+        Inputs: ``mujoco``, ``viewer``, ``overlay``, ``reset``.
+        Output: Returns ``None``.
+        Flow: directly calls ``_overlay_dict``, ``str``, ``info.get``, ``STAGE_COLORS.get``, ``np.array``, ``np.asarray``; contains 8 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``draw_scene_overlay`` 实现`draw``scene``overlay`步骤。
+        输入：``mujoco``、``viewer``、``overlay``、``reset``。
+        输出：返回 ``None``。
+        流程：直接调用 ``_overlay_dict``、``str``、``info.get``、``STAGE_COLORS.get``、``np.array``、``np.asarray``；包含 8 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if viewer is None or overlay is None:
         return
 
@@ -1474,6 +2338,24 @@ def draw_scene_overlay(mujoco, viewer, overlay, reset: bool = True) -> None:
 
 
 def draw_grasp_overlay(mujoco, viewer, pose: np.ndarray | None, jaw: np.ndarray | None, reset: bool = True) -> None:
+    """Implement the module's draw grasp overlay operation.
+
+    实现本模块的`draw`抓取`overlay`功能。
+
+    English contract / 英文契约:
+        Purpose: ``draw_grasp_overlay`` implements the draw grasp overlay step.
+        Inputs: ``mujoco``, ``viewer``, ``pose``, ``jaw``, ``reset``.
+        Output: Returns ``None``.
+        Flow: directly calls ``draw_scene_overlay``, ``make_grasp_overlay``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``draw_grasp_overlay`` 实现`draw`抓取`overlay`步骤。
+        输入：``mujoco``、``viewer``、``pose``、``jaw``、``reset``。
+        输出：返回 ``None``。
+        流程：直接调用 ``draw_scene_overlay``、``make_grasp_overlay``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     draw_scene_overlay(mujoco, viewer, make_grasp_overlay(pose, jaw), reset=reset)
 
 
@@ -1487,6 +2369,20 @@ def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
     Output:
         A new RGB uint8 image. Live viewer rendering is unchanged; this helper
         only affects recorded GIF/MP4 frames.
+
+    English contract / 英文契约:
+        Purpose: ``burn_status_lines`` implements the burn status lines step.
+        Inputs: ``frame``, ``overlay``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``str``, ``_overlay_dict(overlay).get``, ``_overlay_dict``, ``Image.fromarray``, ``np.asarray``, ``ImageDraw.Draw``; contains 4 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``burn_status_lines`` 实现`burn``status``lines`步骤。
+        输入：``frame``、``overlay``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``str``、``_overlay_dict(overlay).get``、``_overlay_dict``、``Image.fromarray``、``np.asarray``、``ImageDraw.Draw``；包含 4 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     if overlay is None:
@@ -1539,6 +2435,24 @@ class OffscreenRecorder:
     """
 
     def __init__(self, mujoco, model, path: Path, width: int = 480, height: int = 360, every: int = 40, show_collision: bool = False):
+        """Implement the module's init operation.
+
+        实现本模块的`init`功能。
+
+        English contract / 英文契约:
+            Purpose: ``OffscreenRecorder.__init__`` implements the init step.
+            Inputs: ``self``, ``mujoco``, ``model``, ``path``, ``width``, ``height``, ``every``, ``show_collision``.
+            Output: Returns ``None``.
+            Flow: directly calls ``Path``, ``max``, ``int``, ``mujoco.Renderer``, ``mujoco.MjvCamera``, ``mujoco.MjvOption``; contains 1 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``OffscreenRecorder.__init__`` 实现`init`步骤。
+            输入：``self``、``mujoco``、``model``、``path``、``width``、``height``、``every``、``show_collision``。
+            输出：返回 ``None``。
+            流程：直接调用 ``Path``、``max``、``int``、``mujoco.Renderer``、``mujoco.MjvCamera``、``mujoco.MjvOption``；包含 1 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
         self.mujoco = mujoco
         self.path = Path(path)
         self.every = max(int(every), 1)
@@ -1560,12 +2474,66 @@ class OffscreenRecorder:
 
     @property
     def user_scn(self):
+        """Implement the module's user scn operation.
+
+        实现本模块的`user``scn`功能。
+
+        English contract / 英文契约:
+            Purpose: ``OffscreenRecorder.user_scn`` implements the user scn step.
+            Inputs: ``self``.
+            Output: Returns explicit-path values shaped as: computed value.
+            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``OffscreenRecorder.user_scn`` 实现`user``scn`步骤。
+            输入：``self``。
+            输出：返回显式路径产生的值，形式为：计算值。
+            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return self.renderer.scene
 
     def is_running(self) -> bool:
+        """Implement the module's is running operation.
+
+        实现本模块的`is``running`功能。
+
+        English contract / 英文契约:
+            Purpose: ``OffscreenRecorder.is_running`` implements the is running step.
+            Inputs: ``self``.
+            Output: Returns ``bool``.
+            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``OffscreenRecorder.is_running`` 实现`is``running`步骤。
+            输入：``self``。
+            输出：返回 ``bool``。
+            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
         return True
 
     def capture(self, data, overlay=None) -> bool:
+        """Implement the module's capture operation.
+
+        实现本模块的`capture`功能。
+
+        English contract / 英文契约:
+            Purpose: ``OffscreenRecorder.capture`` implements the capture step.
+            Inputs: ``self``, ``data``, ``overlay``.
+            Output: Returns ``bool``.
+            Flow: directly calls ``self.renderer.update_scene``, ``draw_scene_overlay``, ``self.renderer.render().copy``, ``self.renderer.render``, ``self.frames.append``, ``burn_status_lines``; contains 2 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``OffscreenRecorder.capture`` 实现`capture`步骤。
+            输入：``self``、``data``、``overlay``。
+            输出：返回 ``bool``。
+            流程：直接调用 ``self.renderer.update_scene``、``draw_scene_overlay``、``self.renderer.render().copy``、``self.renderer.render``、``self.frames.append``、``burn_status_lines``；包含 2 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
         self.step += 1
         if self.step % self.every:
             return True
@@ -1577,6 +2545,24 @@ class OffscreenRecorder:
         return True
 
     def close(self) -> None:
+        """Implement the module's close operation.
+
+        实现本模块的闭合功能。
+
+        English contract / 英文契约:
+            Purpose: ``OffscreenRecorder.close`` implements the close step.
+            Inputs: ``self``.
+            Output: Returns ``None``.
+            Flow: directly calls ``self.path.parent.mkdir``, ``self.path.suffix.lower``, ``str``, ``subprocess.Popen``, ``process.stdin.write``, ``np.asarray(frame, dtype=np.uint8).tobytes``; contains 4 decision/iteration nodes.
+            Side effects: may perform file or serialization I/O.
+
+        中文契约：
+            用途：``OffscreenRecorder.close`` 实现闭合步骤。
+            输入：``self``。
+            输出：返回 ``None``。
+            流程：直接调用 ``self.path.parent.mkdir``、``self.path.suffix.lower``、``str``、``subprocess.Popen``、``process.stdin.write``、``np.asarray(frame, dtype=np.uint8).tobytes``；包含 4 个判断或循环节点。
+            副作用：可能执行文件或序列化 I/O。
+        """
         if not self.frames:
             return
 
@@ -1633,6 +2619,24 @@ class OffscreenRecorder:
 
 
 def sync_viewer(viewer, mujoco=None, overlay=None, data=None) -> bool:
+    """Implement the module's sync viewer operation.
+
+    实现本模块的`sync``viewer`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sync_viewer`` implements the sync viewer step.
+        Inputs: ``viewer``, ``mujoco``, ``overlay``, ``data``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``callable``, ``overlay``, ``hasattr``, ``viewer.capture``, ``viewer.is_running``, ``draw_scene_overlay``; contains 4 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``sync_viewer`` 实现`sync``viewer`步骤。
+        输入：``viewer``、``mujoco``、``overlay``、``data``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``callable``、``overlay``、``hasattr``、``viewer.capture``、``viewer.is_running``、``draw_scene_overlay``；包含 4 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     if viewer is None:
         return True
     active_overlay = overlay() if callable(overlay) else overlay
@@ -1648,6 +2652,24 @@ def sync_viewer(viewer, mujoco=None, overlay=None, data=None) -> bool:
 
 
 def move_to(mujoco, model, data, q, stepscale=MOVE_STEP, force_close=None, pin=None, latch=None, viewer=None, overlay=None, guard=None):
+    """Implement the module's move to operation.
+
+    实现本模块的移动`to`功能。
+
+    English contract / 英文契约:
+        Purpose: ``move_to`` implements the move to step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``q``, ``stepscale``, ``force_close``, ``pin``, ``latch``, ``viewer``, ``overlay``, ``guard``.
+        Output: Returns explicit-path values shaped as: referenced runtime value.
+        Flow: directly calls ``data.ctrl[:6].copy``, ``np.asarray``, ``max``, ``int``, ``np.abs(tgt - cur).max``, ``np.abs``; contains 7 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``move_to`` 实现移动`to`步骤。
+        输入：``mujoco``、``model``、``data``、``q``、``stepscale``、``force_close``、``pin``、``latch``、``viewer``、``overlay``、``guard``。
+        输出：返回显式路径产生的值，形式为：运行时引用值。
+        流程：直接调用 ``data.ctrl[:6].copy``、``np.asarray``、``max``、``int``、``np.abs(tgt - cur).max``、``np.abs``；包含 7 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     cur = data.ctrl[:6].copy()
     tgt = np.asarray(q, dtype=float)
     n = max(int(np.abs(tgt - cur).max() / stepscale), 1)
@@ -1670,6 +2692,24 @@ def move_to(mujoco, model, data, q, stepscale=MOVE_STEP, force_close=None, pin=N
 
 
 def settle(mujoco, model, data, steps=350, force_close=None, pin=None, latch=None, viewer=None, overlay=None, guard=None):
+    """Implement the module's settle operation.
+
+    实现本模块的`settle`功能。
+
+    English contract / 英文契约:
+        Purpose: ``settle`` implements the settle step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``steps``, ``force_close``, ``pin``, ``latch``, ``viewer``, ``overlay``, ``guard``.
+        Output: Returns explicit-path values shaped as: referenced runtime value.
+        Flow: directly calls ``range``, ``int``, ``model.joint``, ``mujoco.mj_step``, ``_pin_freejoint``, ``apply_grasp_latch``; contains 6 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``settle`` 实现`settle`步骤。
+        输入：``mujoco``、``model``、``data``、``steps``、``force_close``、``pin``、``latch``、``viewer``、``overlay``、``guard``。
+        输出：返回显式路径产生的值，形式为：运行时引用值。
+        流程：直接调用 ``range``、``int``、``model.joint``、``mujoco.mj_step``、``_pin_freejoint``、``apply_grasp_latch``；包含 6 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     for _ in range(steps):
         if force_close is not None:
             data.qfrc_applied[:] = 0.0
@@ -1687,6 +2727,24 @@ def settle(mujoco, model, data, steps=350, force_close=None, pin=None, latch=Non
 
 
 def _horizontal_axis(axis: np.ndarray) -> np.ndarray | None:
+    """Implement the module's horizontal axis operation.
+
+    实现本模块的`horizontal``axis`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_horizontal_axis`` implements the horizontal axis step.
+        Inputs: ``axis``.
+        Output: Returns ``np.ndarray | None``.
+        Flow: directly calls ``axis.copy``, ``np.linalg.norm``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_horizontal_axis`` 实现`horizontal``axis`步骤。
+        输入：``axis``。
+        输出：返回 ``np.ndarray | None``。
+        流程：直接调用 ``axis.copy``、``np.linalg.norm``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     axis = axis.copy()
     axis[2] = 0.0
     norm = np.linalg.norm(axis)
@@ -1696,6 +2754,24 @@ def _horizontal_axis(axis: np.ndarray) -> np.ndarray | None:
 
 
 def candidate_jaw_axes(pose: np.ndarray) -> list[np.ndarray]:
+    """Implement the module's candidate jaw axes operation.
+
+    实现本模块的候选`jaw``axes`功能。
+
+    English contract / 英文契约:
+        Purpose: ``candidate_jaw_axes`` implements the candidate jaw axes step.
+        Inputs: ``pose``.
+        Output: Returns ``list[np.ndarray]``.
+        Flow: directly calls ``R.from_quat(pose[3:]).as_matrix``, ``R.from_quat``, ``_horizontal_axis``, ``axes.append``, ``np.arctan2``, ``float``; contains 4 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``candidate_jaw_axes`` 实现候选`jaw``axes`步骤。
+        输入：``pose``。
+        输出：返回 ``list[np.ndarray]``。
+        流程：直接调用 ``R.from_quat(pose[3:]).as_matrix``、``R.from_quat``、``_horizontal_axis``、``axes.append``、``np.arctan2``、``float``；包含 4 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     rot = R.from_quat(pose[3:]).as_matrix()
     axes = []
     for axis in (rot[:, 0], rot[:, 1], -rot[:, 0], -rot[:, 1]):
@@ -1734,6 +2810,24 @@ def attempt_candidate(
     preclose_extra_geom_ids: set[int] | list[int] | None = None,
     preclose_extra_max_penetration: float = 0.0,
 ) -> tuple[bool, dict[str, object]]:
+    """Implement the module's attempt candidate operation.
+
+    实现本模块的`attempt`候选功能。
+
+    English contract / 英文契约:
+        Purpose: ``attempt_candidate`` implements the attempt candidate step.
+        Inputs: ``mujoco``, ``model``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``overlay_context``, ``status_callback``, ``gui``, ``hold_seconds``, ``latch_grasp``, ``show_collision``, ``record_path``, ``record_every``, ``record_width``, ``record_height``, ``preclose_extra_geom_ids``, ``preclose_extra_max_penetration``.
+        Output: Returns ``tuple[bool, dict[str, object]]``.
+        Flow: directly calls ``mujoco.MjData``, ``mujoco.mj_forward``, ``mujoco.viewer.launch_passive``, ``viewer_cm.__enter__``, ``hasattr``, ``OffscreenRecorder``; contains 7 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``attempt_candidate`` 实现`attempt`候选步骤。
+        输入：``mujoco``、``model``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``overlay_context``、``status_callback``、``gui``、``hold_seconds``、``latch_grasp``、``show_collision``、``record_path``、``record_every``、``record_width``、``record_height``、``preclose_extra_geom_ids``、``preclose_extra_max_penetration``。
+        输出：返回 ``tuple[bool, dict[str, object]]``。
+        流程：直接调用 ``mujoco.MjData``、``mujoco.mj_forward``、``mujoco.viewer.launch_passive``、``viewer_cm.__enter__``、``hasattr``、``OffscreenRecorder``；包含 7 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     data = mujoco.MjData(model)
     data.qpos[:6] = HOME
     data.ctrl[:6] = HOME
@@ -1804,6 +2898,24 @@ def attempt_candidate_from_state(
     preclose_extra_geom_ids: set[int] | list[int] | None = None,
     preclose_extra_max_penetration: float = 0.0,
 ) -> tuple[bool, dict[str, object]]:
+    """Implement the module's attempt candidate from state operation.
+
+    实现本模块的`attempt`候选`from``state`功能。
+
+    English contract / 英文契约:
+        Purpose: ``attempt_candidate_from_state`` implements the attempt candidate from state step.
+        Inputs: ``mujoco``, ``model``, ``source_data``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``overlay_context``, ``status_callback``, ``viewer``, ``hold_seconds``, ``latch_grasp``, ``preclose_extra_geom_ids``, ``preclose_extra_max_penetration``.
+        Output: Returns ``tuple[bool, dict[str, object]]``.
+        Flow: directly calls ``clone_data_state``, ``_attempt_candidate_live``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``attempt_candidate_from_state`` 实现`attempt`候选`from``state`步骤。
+        输入：``mujoco``、``model``、``source_data``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``overlay_context``、``status_callback``、``viewer``、``hold_seconds``、``latch_grasp``、``preclose_extra_geom_ids``、``preclose_extra_max_penetration``。
+        输出：返回 ``tuple[bool, dict[str, object]]``。
+        流程：直接调用 ``clone_data_state``、``_attempt_candidate_live``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     data = clone_data_state(mujoco, model, source_data)
     return _attempt_candidate_live(
         mujoco,
@@ -1834,6 +2946,20 @@ def required_lift_distance(target_points: np.ndarray | None) -> tuple[float, flo
         (required_lift, observed_height). The requirement is the observed 5-95
         percentile height plus clearance, bounded by a safety floor and the
         legacy cap. No simulator object pose or geometry truth is used.
+
+    English contract / 英文契约:
+        Purpose: ``required_lift_distance`` implements the required lift distance step.
+        Inputs: ``target_points``.
+        Output: Returns ``tuple[float, float | None]``.
+        Flow: directly calls ``float``, ``len``, ``np.asarray``, ``np.percentile``, ``max``, ``min``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``required_lift_distance`` 实现`required``lift`距离步骤。
+        输入：``target_points``。
+        输出：返回 ``tuple[float, float | None]``。
+        流程：直接调用 ``float``、``len``、``np.asarray``、``np.percentile``、``max``、``min``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     legacy_cap = float(cfg.SUCCESS_MIN_LIFT)
@@ -1852,49 +2978,57 @@ def required_lift_distance(target_points: np.ndarray | None) -> tuple[float, flo
     return float(required), observed_height
 
 
-def _attempt_candidate_live(
+@dataclass(frozen=True)
+class _LiveGraspOption:
+    """Validated IK and preflight result for one live grasp attempt."""
+
+    jaw_index: int
+    jaw: np.ndarray
+    engage: np.ndarray
+    q_pre: np.ndarray
+    q_grasp: np.ndarray
+    pre_err: float
+    pre_rot: float
+    grasp_err: float
+    grasp_rot: float
+    observed_half: float
+    preflight: dict[str, object]
+
+
+def _select_live_grasp_option(
     mujoco,
     model,
     data,
     pose: np.ndarray,
-    target_points: np.ndarray | None = None,
-    perception_mode: str = "privileged",
-    preferred_jaw: np.ndarray | None = None,
-    overlay_context: dict[str, object] | None = None,
-    status_callback=None,
-    viewer=None,
-    hold_seconds: float = 3.0,
-    latch_grasp: bool = False,
-    preclose_extra_geom_ids: set[int] | list[int] | None = None,
-    preclose_extra_max_penetration: float = 0.0,
-) -> tuple[bool, dict[str, object]]:
-    overlay_context = dict(overlay_context or {})
+    *,
+    target_points: np.ndarray | None,
+    perception_mode: str,
+    preferred_jaw: np.ndarray | None,
+    fixed_site_id: int,
+    gripper_body_id: int,
+) -> tuple[_LiveGraspOption | None, dict[str, object] | None]:
+    """Choose and validate one jaw/IK option without moving the live robot.
 
-    def emit(stage: str, **fields) -> None:
-        if status_callback is not None:
-            status_callback(stage, fields)
+    Input / 输入:
+        Candidate pose, observed target cloud, current robot state, and optional
+        preferred jaw axis.
+    Output / 输出:
+        A fully validated option, or the unchanged legacy failure dictionary.
 
-    def stage_overlay(stage: str, overlay_pose=None, overlay_jaw=None):
-        return make_grasp_overlay(
-            overlay_pose,
-            overlay_jaw,
-            stage=stage,
-            target_center=overlay_context.get("target_center"),
-            target_extent=overlay_context.get("target_extent"),
-            target_box_min=overlay_context.get("target_box_min"),
-            target_box_max=overlay_context.get("target_box_max"),
-            camera_frustum=overlay_context.get("camera_frustum"),
-            status_lines=[str(line) for line in overlay_context.get("status_lines", [])],
-        )
+    English contract / 英文契约:
+        Purpose: ``_select_live_grasp_option`` implements the select live grasp option step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``fixed_site_id``, ``gripper_body_id``.
+        Output: Returns ``tuple[_LiveGraspOption | None, dict[str, object] | None]``.
+        Flow: directly calls ``candidate_jaw_axes``, ``np.asarray``, ``np.linalg.norm``, ``len``, ``target_center``, ``np.asarray(data.qpos[:6], dtype=np.float64).copy``; contains 12 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
 
-    emit("observe")
-    settle(mujoco, model, data, viewer=viewer, overlay=stage_overlay("observe"))
-
-    fixed_site_id = model.site("fixed_pad").id
-    gripper_body_id = model.body("gripper").id
-    target_joint = model.joint("target_free").id
-    target_qadr = int(model.jnt_qposadr[target_joint])
-    start_z = float(data.qpos[target_qadr + 2])
+    中文契约：
+        用途：``_select_live_grasp_option`` 实现选择`live`抓取`option`步骤。
+        输入：``mujoco``、``model``、``data``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``fixed_site_id``、``gripper_body_id``。
+        输出：返回 ``tuple[_LiveGraspOption | None, dict[str, object] | None]``。
+        流程：直接调用 ``candidate_jaw_axes``、``np.asarray``、``np.linalg.norm``、``len``、``target_center``、``np.asarray(data.qpos[:6], dtype=np.float64).copy``；包含 12 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     if preferred_jaw is None:
         jaws = candidate_jaw_axes(np.asarray(pose))
@@ -1903,15 +3037,14 @@ def _attempt_candidate_live(
         jaw[2] = 0.0
         jaws = [jaw / (np.linalg.norm(jaw) + 1e-9)]
     if not jaws:
-        return False, {"reason": "bad_candidate_axis"}
-
+        return None, {"reason": "bad_candidate_axis"}
     if perception_mode == "rgbd" and (target_points is None or len(target_points) < 3):
-        return False, {"reason": "target_cloud_too_small"}
-    target_center_pos = target_center(model, data) if perception_mode == "privileged" else None
+        return None, {"reason": "target_cloud_too_small"}
 
-    best = None
-    best_key = None
+    target_center_pos = target_center(model, data) if perception_mode == "privileged" else None
     q_start = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+    best: _LiveGraspOption | None = None
+    best_key: tuple[bool, float] | None = None
     for jaw_index, jaw in enumerate(jaws):
         if perception_mode == "rgbd":
             extent = target_extent_from_cloud(target_points, jaw)
@@ -1948,7 +3081,14 @@ def _attempt_candidate_live(
         )
         score = pre_err + grasp_err + 0.02 * (pre_rot + grasp_rot)
         preflight = grasp_preflight_metrics(
-            mujoco, model, data, q_start, q_pre, q_grasp, target_points, jaw
+            mujoco,
+            model,
+            data,
+            q_start,
+            q_pre,
+            q_grasp,
+            target_points,
+            jaw,
         )
         option_feasible = bool(
             pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
@@ -1958,21 +3098,20 @@ def _attempt_candidate_live(
             and preflight["path"]["safe"]
             and preflight["closure"]["closure_feasible"]
         )
-        option = (
-            score,
-            jaw_index,
-            jaw,
-            engage,
-            q_pre,
-            q_grasp,
-            pre_err,
-            pre_rot,
-            grasp_err,
-            grasp_rot,
-            half,
-            preflight,
+        option = _LiveGraspOption(
+            jaw_index=jaw_index,
+            jaw=jaw,
+            engage=engage,
+            q_pre=q_pre,
+            q_grasp=q_grasp,
+            pre_err=float(pre_err),
+            pre_rot=float(pre_rot),
+            grasp_err=float(grasp_err),
+            grasp_rot=float(grasp_rot),
+            observed_half=float(half),
+            preflight=preflight,
         )
-        option_key = (not option_feasible, score)
+        option_key = (not option_feasible, float(score))
         if best is None or option_key < best_key:
             best = option
             best_key = option_key
@@ -1980,33 +3119,431 @@ def _attempt_candidate_live(
             break
 
     if best is None:
-        return False, {"reason": "bad_candidate_axis"}
-    (
-        _, jaw_index, jaw, engage, q_pre, q_grasp, pre_err, pre_rot,
-        grasp_err, grasp_rot, observed_half, preflight,
-    ) = best
-    if pre_err > cfg.GEOMETRIC_PREGRASP_MAX_ERR or pre_rot > 0.40:
-        return False, {"reason": "pre_ik_failed", "pre_err": pre_err, "pre_rot": pre_rot, "jaw_axis_index": jaw_index}
-    if grasp_err > cfg.GEOMETRIC_GRASP_MAX_ERR or grasp_rot > 0.40:
-        return False, {"reason": "grasp_ik_failed", "grasp_err": grasp_err, "grasp_rot": grasp_rot, "jaw_axis_index": jaw_index}
-    if not bool(preflight["path"]["safe"]):
-        return False, {
+        return None, {"reason": "bad_candidate_axis"}
+    if best.pre_err > cfg.GEOMETRIC_PREGRASP_MAX_ERR or best.pre_rot > 0.40:
+        return None, {
+            "reason": "pre_ik_failed",
+            "pre_err": best.pre_err,
+            "pre_rot": best.pre_rot,
+            "jaw_axis_index": best.jaw_index,
+        }
+    if best.grasp_err > cfg.GEOMETRIC_GRASP_MAX_ERR or best.grasp_rot > 0.40:
+        return None, {
+            "reason": "grasp_ik_failed",
+            "grasp_err": best.grasp_err,
+            "grasp_rot": best.grasp_rot,
+            "jaw_axis_index": best.jaw_index,
+        }
+    if not bool(best.preflight["path"]["safe"]):
+        return None, {
             "reason": "grasp_preflight_rejected",
             "preflight_reason": "target_cloud_in_preclose_path",
-            "preclose_blocking_geom": preflight["path"].get("blocking_geom", ""),
-            "jaw_axis_index": jaw_index,
+            "preclose_blocking_geom": best.preflight["path"].get("blocking_geom", ""),
+            "jaw_axis_index": best.jaw_index,
         }
-    if not bool(preflight["closure"]["closure_feasible"]):
-        return False, {
+    if not bool(best.preflight["closure"]["closure_feasible"]):
+        return None, {
             "reason": "grasp_preflight_rejected",
-            "preflight_reason": preflight["closure"].get(
+            "preflight_reason": best.preflight["closure"].get(
                 "closure_reason", "no_bilateral_pad_support"
             ),
-            "closure_aperture": preflight["closure"].get("closure_aperture"),
-            "closure_width_error": preflight["closure"].get("closure_width_error"),
-            "predicted_target_shift": preflight["closure"].get("predicted_target_shift"),
-            "jaw_axis_index": jaw_index,
+            "closure_aperture": best.preflight["closure"].get("closure_aperture"),
+            "closure_width_error": best.preflight["closure"].get("closure_width_error"),
+            "predicted_target_shift": best.preflight["closure"].get("predicted_target_shift"),
+            "jaw_axis_index": best.jaw_index,
         }
+    return best, None
+
+
+@dataclass
+class _GraspExecutionAudit:
+    """Observe transient clutter interaction without influencing control."""
+
+    model: object
+    data: object
+    extra_geom_ids: set[int]
+    target_qadr: int
+    jaw_index: int
+    perception_mode: str
+    observed_half: float
+    engage: np.ndarray
+    start_z: float
+    max_penetration: float
+    emit: object
+    tolerated_contacts: list[str] = field(default_factory=list)
+    events: list[dict[str, object]] = field(default_factory=list)
+    peak_motion: dict[int, dict[str, object]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Implement the module's post init operation.
+
+        实现本模块的`post``init`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit.__post_init__`` implements the post init step.
+            Inputs: ``self``.
+            Output: Returns ``None``.
+            Flow: directly calls ``sorted``, ``int``, ``np.asarray(self.data.xpos[body_id], dtype=float).copy``, ``np.asarray``, ``set``, ``target_geom_ids``; contains 0 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``_GraspExecutionAudit.__post_init__`` 实现`post``init`步骤。
+            输入：``self``。
+            输出：返回 ``None``。
+            流程：直接调用 ``sorted``、``int``、``np.asarray(self.data.xpos[body_id], dtype=float).copy``、``np.asarray``、``set``、``target_geom_ids``；包含 0 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
+        self.watched_body_ids = sorted(
+            {int(self.model.geom_bodyid[geom_id]) for geom_id in self.extra_geom_ids}
+        )
+        self.start_positions = {
+            body_id: np.asarray(self.data.xpos[body_id], dtype=float).copy()
+            for body_id in self.watched_body_ids
+        }
+        self.target_ids = set(target_geom_ids(self.model))
+        self.robot_bodies = robot_body_ids(self.model)
+        self.seen_contacts: set[tuple[str, int, int]] = set()
+        self.baseline_contacts = {
+            contact.split(" dist=", 1)[0]
+            for contact in (
+                robot_contacts_with_geoms(self.model, self.data, self.extra_geom_ids)
+                if self.extra_geom_ids
+                else []
+            )
+        }
+
+    def observe(self, stage: str) -> None:
+        """Record contacts and peak displacement for offline result auditing.
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit.observe`` implements the observe step.
+            Inputs: ``self``, ``stage``.
+            Output: Returns ``None``.
+            Flow: directly calls ``range``, ``int``, ``str``, ``self.seen_contacts.add``, ``self.events.append``, ``float``; contains 8 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``_GraspExecutionAudit.observe`` 实现观测步骤。
+            输入：``self``、``stage``。
+            输出：返回 ``None``。
+            流程：直接调用 ``range``、``int``、``str``、``self.seen_contacts.add``、``self.events.append``、``float``；包含 8 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
+
+        for index in range(self.data.ncon):
+            contact = self.data.contact[index]
+            g1 = int(contact.geom1)
+            g2 = int(contact.geom2)
+            if g1 in self.extra_geom_ids:
+                watched_geom, other_geom = g1, g2
+            elif g2 in self.extra_geom_ids:
+                watched_geom, other_geom = g2, g1
+            else:
+                continue
+            other_body = int(self.model.geom_bodyid[other_geom])
+            if other_body in self.robot_bodies:
+                kind = "robot_clutter_contact"
+            elif other_geom in self.target_ids:
+                kind = "target_clutter_contact"
+            else:
+                continue
+            key = (str(stage), watched_geom, other_geom)
+            if key in self.seen_contacts:
+                continue
+            self.seen_contacts.add(key)
+            self.events.append(
+                {
+                    "stage": str(stage),
+                    "kind": kind,
+                    "time": float(self.data.time),
+                    "contact": (
+                        f"{_contact_label(self.model, watched_geom)}<->"
+                        f"{_contact_label(self.model, other_geom)} "
+                        f"dist={float(contact.dist):.6f}"
+                    ),
+                }
+            )
+        for body_id, start in self.start_positions.items():
+            current = np.asarray(self.data.xpos[body_id], dtype=float)
+            delta = current - start
+            displacement = float(np.linalg.norm(delta))
+            previous = self.peak_motion.get(body_id)
+            if previous is None or displacement > float(previous["displacement"]):
+                self.peak_motion[body_id] = {
+                    "name": self.model.body(body_id).name,
+                    "stage": str(stage),
+                    "time": float(self.data.time),
+                    "displacement": displacement,
+                    "delta": delta.tolist(),
+                    "position": current.tolist(),
+                }
+
+    def motion_summary(self) -> list[dict[str, object]]:
+        """Implement the module's motion summary operation.
+
+        实现本模块的`motion``summary`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit.motion_summary`` implements the motion summary step.
+            Inputs: ``self``.
+            Output: Returns ``list[dict[str, object]]``.
+            Flow: directly calls ``dict``, ``sorted``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``_GraspExecutionAudit.motion_summary`` 实现`motion``summary`步骤。
+            输入：``self``。
+            输出：返回 ``list[dict[str, object]]``。
+            流程：直接调用 ``dict``、``sorted``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return [dict(self.peak_motion[body_id]) for body_id in sorted(self.peak_motion)]
+
+    @staticmethod
+    def _contact_penetration(label: str) -> float:
+        """Implement the module's contact penetration operation.
+
+        实现本模块的接触`penetration`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit._contact_penetration`` implements the contact penetration step.
+            Inputs: ``label``.
+            Output: Returns ``float``.
+            Flow: directly calls ``float``, ``str(label).rsplit``, ``str``, ``max``; contains 1 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``_GraspExecutionAudit._contact_penetration`` 实现接触`penetration`步骤。
+            输入：``label``。
+            输出：返回 ``float``。
+            流程：直接调用 ``float``、``str(label).rsplit``、``str``、``max``；包含 1 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        try:
+            dist = float(str(label).rsplit(" dist=", 1)[1])
+        except (IndexError, ValueError):
+            return float("inf")
+        return max(0.0, -dist)
+
+    def guard(self, stage: str) -> dict[str, object] | None:
+        """Implement the module's guard operation.
+
+        实现本模块的守卫功能。
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit.guard`` implements the guard step.
+            Inputs: ``self``, ``stage``.
+            Output: Returns ``dict[str, object] | None``.
+            Flow: directly calls ``self.observe``, ``preclose_target_robot_contacts``, ``robot_contacts_with_geoms``, ``contact.split``, ``self._contact_penetration``, ``max``; contains 1 decision/iteration nodes.
+            Side effects: may update mutable inputs or runtime objects.
+
+        中文契约：
+            用途：``_GraspExecutionAudit.guard`` 实现守卫步骤。
+            输入：``self``、``stage``。
+            输出：返回 ``dict[str, object] | None``。
+            流程：直接调用 ``self.observe``、``preclose_target_robot_contacts``、``robot_contacts_with_geoms``、``contact.split``、``self._contact_penetration``、``max``；包含 1 个判断或循环节点。
+            副作用：可能更新可变输入或运行时对象。
+        """
+        self.observe(stage)
+        target_contacts = preclose_target_robot_contacts(self.model, self.data)
+        if target_contacts:
+            return {"kind": "target", "contacts": target_contacts}
+        clutter_contacts = (
+            robot_contacts_with_geoms(self.model, self.data, self.extra_geom_ids)
+            if self.extra_geom_ids
+            else []
+        )
+        clutter_contacts = [
+            contact
+            for contact in clutter_contacts
+            if contact.split(" dist=", 1)[0] not in self.baseline_contacts
+        ]
+        hard_contacts = [
+            contact
+            for contact in clutter_contacts
+            if self._contact_penetration(contact) > max(0.0, self.max_penetration)
+        ]
+        self.tolerated_contacts.extend(
+            contact
+            for contact in clutter_contacts
+            if self._contact_penetration(contact) <= max(0.0, self.max_penetration)
+            and contact not in self.tolerated_contacts
+        )
+        return {"kind": "clutter", "contacts": hard_contacts} if hard_contacts else None
+
+    def failure(
+        self,
+        stage: str,
+        result: dict[str, object],
+    ) -> tuple[bool, dict[str, object]]:
+        """Implement the module's failure operation.
+
+        实现本模块的`failure`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_GraspExecutionAudit.failure`` implements the failure step.
+            Inputs: ``self``, ``stage``, ``result``.
+            Output: Returns ``tuple[bool, dict[str, object]]``.
+            Flow: directly calls ``str``, ``result.get``, ``list``, ``print``, ``self.emit``, ``float``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``_GraspExecutionAudit.failure`` 实现`failure`步骤。
+            输入：``self``、``stage``、``result``。
+            输出：返回 ``tuple[bool, dict[str, object]]``。
+            流程：直接调用 ``str``、``result.get``、``list``、``print``、``self.emit``、``float``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        kind = str(result.get("kind", "target"))
+        contacts = list(result.get("contacts", []))
+        reason = "preclose_clutter_collision" if kind == "clutter" else "preclose_collision"
+        print(f"  pre-close collision during {stage}: {contacts[0] if contacts else 'unknown'}")
+        self.emit(
+            "failed",
+            success=False,
+            contacts=0,
+            final_z=float(self.data.qpos[self.target_qadr + 2]),
+        )
+        return False, {
+            "reason": reason,
+            "collision_stage": stage,
+            "preclose_contacts": contacts if kind == "target" else [],
+            "preclose_clutter_contacts": contacts if kind == "clutter" else [],
+            "target_finger_contacts": 0,
+            "jaw_axis_index": self.jaw_index,
+            "perception_mode": self.perception_mode,
+            "observed_half_along_jaw": self.observed_half,
+            "engage": self.engage.tolist(),
+            "start_z": self.start_z,
+            "final_z": float(self.data.qpos[self.target_qadr + 2]),
+            "execution_clutter_events": list(self.events),
+            "execution_clutter_peak_motion": self.motion_summary(),
+        }
+
+
+def _attempt_candidate_live(
+    mujoco,
+    model,
+    data,
+    pose: np.ndarray,
+    target_points: np.ndarray | None = None,
+    perception_mode: str = "privileged",
+    preferred_jaw: np.ndarray | None = None,
+    overlay_context: dict[str, object] | None = None,
+    status_callback=None,
+    viewer=None,
+    hold_seconds: float = 3.0,
+    latch_grasp: bool = False,
+    preclose_extra_geom_ids: set[int] | list[int] | None = None,
+    preclose_extra_max_penetration: float = 0.0,
+) -> tuple[bool, dict[str, object]]:
+    """Implement the module's attempt candidate live operation.
+
+    实现本模块的`attempt`候选`live`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_attempt_candidate_live`` implements the attempt candidate live step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``overlay_context``, ``status_callback``, ``viewer``, ``hold_seconds``, ``latch_grasp``, ``preclose_extra_geom_ids``, ``preclose_extra_max_penetration``.
+        Output: Returns ``tuple[bool, dict[str, object]]``.
+        Flow: directly calls ``dict``, ``emit``, ``settle``, ``stage_overlay``, ``model.site``, ``model.body``; contains 17 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_attempt_candidate_live`` 实现`attempt`候选`live`步骤。
+        输入：``mujoco``、``model``、``data``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``overlay_context``、``status_callback``、``viewer``、``hold_seconds``、``latch_grasp``、``preclose_extra_geom_ids``、``preclose_extra_max_penetration``。
+        输出：返回 ``tuple[bool, dict[str, object]]``。
+        流程：直接调用 ``dict``、``emit``、``settle``、``stage_overlay``、``model.site``、``model.body``；包含 17 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
+    overlay_context = dict(overlay_context or {})
+
+    def emit(stage: str, **fields) -> None:
+        """Implement the module's emit operation.
+
+        实现本模块的`emit`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_attempt_candidate_live.emit`` implements the emit step.
+            Inputs: ``stage``, ``**fields``.
+            Output: Returns ``None``.
+            Flow: directly calls ``status_callback``; contains 1 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``_attempt_candidate_live.emit`` 实现`emit`步骤。
+            输入：``stage``、``**fields``。
+            输出：返回 ``None``。
+            流程：直接调用 ``status_callback``；包含 1 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        if status_callback is not None:
+            status_callback(stage, fields)
+
+    def stage_overlay(stage: str, overlay_pose=None, overlay_jaw=None):
+        """Implement the module's stage overlay operation.
+
+        实现本模块的`stage``overlay`功能。
+
+        English contract / 英文契约:
+            Purpose: ``_attempt_candidate_live.stage_overlay`` implements the stage overlay step.
+            Inputs: ``stage``, ``overlay_pose``, ``overlay_jaw``.
+            Output: Returns explicit-path values shaped as: called-function result.
+            Flow: directly calls ``make_grasp_overlay``, ``overlay_context.get``, ``str``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``_attempt_candidate_live.stage_overlay`` 实现`stage``overlay`步骤。
+            输入：``stage``、``overlay_pose``、``overlay_jaw``。
+            输出：返回显式路径产生的值，形式为：函数调用结果。
+            流程：直接调用 ``make_grasp_overlay``、``overlay_context.get``、``str``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
+        return make_grasp_overlay(
+            overlay_pose,
+            overlay_jaw,
+            stage=stage,
+            target_center=overlay_context.get("target_center"),
+            target_extent=overlay_context.get("target_extent"),
+            target_box_min=overlay_context.get("target_box_min"),
+            target_box_max=overlay_context.get("target_box_max"),
+            camera_frustum=overlay_context.get("camera_frustum"),
+            status_lines=[str(line) for line in overlay_context.get("status_lines", [])],
+        )
+
+    emit("observe")
+    settle(mujoco, model, data, viewer=viewer, overlay=stage_overlay("observe"))
+
+    fixed_site_id = model.site("fixed_pad").id
+    gripper_body_id = model.body("gripper").id
+    target_joint = model.joint("target_free").id
+    target_qadr = int(model.jnt_qposadr[target_joint])
+    start_z = float(data.qpos[target_qadr + 2])
+
+    option, failure = _select_live_grasp_option(
+        mujoco,
+        model,
+        data,
+        np.asarray(pose),
+        target_points=target_points,
+        perception_mode=perception_mode,
+        preferred_jaw=preferred_jaw,
+        fixed_site_id=fixed_site_id,
+        gripper_body_id=gripper_body_id,
+    )
+    if failure is not None:
+        return False, failure
+    assert option is not None
+    jaw_index = option.jaw_index
+    jaw = option.jaw
+    engage = option.engage
+    q_pre = option.q_pre
+    q_grasp = option.q_grasp
+    pre_err = option.pre_err
+    pre_rot = option.pre_rot
+    grasp_err = option.grasp_err
+    grasp_rot = option.grasp_rot
+    observed_half = option.observed_half
+    preflight = option.preflight
 
     emit(
         "grasp preflight",
@@ -2023,157 +3560,47 @@ def _attempt_candidate_live(
     overlay = stage_overlay("pregrasp", overlay_pose, jaw)
     print(f"  candidate grasp centre={np.round(pose[:3], 4).tolist()} engage={np.round(engage, 4).tolist()} jaw={np.round(jaw, 4).tolist()}")
 
-    extra_preclose_ids = {int(geom_id) for geom_id in (preclose_extra_geom_ids or [])}
-    tolerated_preclose_clutter_contacts: list[str] = []
-    watched_body_ids = sorted({int(model.geom_bodyid[geom_id]) for geom_id in extra_preclose_ids})
-    watched_start_positions = {
-        body_id: np.asarray(data.xpos[body_id], dtype=float).copy() for body_id in watched_body_ids
-    }
-    target_ids = set(target_geom_ids(model))
-    robot_bodies = robot_body_ids(model)
-    execution_clutter_events: list[dict[str, object]] = []
-    seen_execution_contacts: set[tuple[str, int, int]] = set()
-    peak_motion: dict[int, dict[str, object]] = {}
-
-    def execution_observer(stage: str) -> None:
-        """Record transient clutter contacts/motion without changing control."""
-
-        for index in range(data.ncon):
-            contact = data.contact[index]
-            g1 = int(contact.geom1)
-            g2 = int(contact.geom2)
-            if g1 in extra_preclose_ids:
-                watched_geom, other_geom = g1, g2
-            elif g2 in extra_preclose_ids:
-                watched_geom, other_geom = g2, g1
-            else:
-                continue
-            other_body = int(model.geom_bodyid[other_geom])
-            if other_body in robot_bodies:
-                kind = "robot_clutter_contact"
-            elif other_geom in target_ids:
-                kind = "target_clutter_contact"
-            else:
-                continue
-            key = (str(stage), watched_geom, other_geom)
-            if key in seen_execution_contacts:
-                continue
-            seen_execution_contacts.add(key)
-            execution_clutter_events.append(
-                {
-                    "stage": str(stage),
-                    "kind": kind,
-                    "time": float(data.time),
-                    "contact": (
-                        f"{_contact_label(model, watched_geom)}<->"
-                        f"{_contact_label(model, other_geom)} dist={float(contact.dist):.6f}"
-                    ),
-                }
-            )
-        for body_id, start in watched_start_positions.items():
-            current = np.asarray(data.xpos[body_id], dtype=float)
-            delta = current - start
-            displacement = float(np.linalg.norm(delta))
-            previous = peak_motion.get(body_id)
-            if previous is None or displacement > float(previous["displacement"]):
-                peak_motion[body_id] = {
-                    "name": model.body(body_id).name,
-                    "stage": str(stage),
-                    "time": float(data.time),
-                    "displacement": displacement,
-                    "delta": delta.tolist(),
-                    "position": current.tolist(),
-                }
-
-    def execution_motion_summary() -> list[dict[str, object]]:
-        return [dict(peak_motion[body_id]) for body_id in sorted(peak_motion)]
-
-    baseline_extra_contacts = {
-        contact.split(" dist=", 1)[0]
-        for contact in (robot_contacts_with_geoms(model, data, extra_preclose_ids) if extra_preclose_ids else [])
-    }
-
-    def contact_penetration(label: str) -> float:
-        """Return positive penetration depth from a contact label."""
-
-        try:
-            dist = float(str(label).rsplit(" dist=", 1)[1])
-        except (IndexError, ValueError):
-            return float("inf")
-        return max(0.0, -dist)
-
-    def preclose_guard() -> dict[str, object] | None:
-        target_contacts = preclose_target_robot_contacts(model, data)
-        if target_contacts:
-            return {"kind": "target", "contacts": target_contacts}
-        clutter_contacts = robot_contacts_with_geoms(model, data, extra_preclose_ids) if extra_preclose_ids else []
-        clutter_contacts = [
-            contact for contact in clutter_contacts if contact.split(" dist=", 1)[0] not in baseline_extra_contacts
-        ]
-        if clutter_contacts:
-            tolerance = max(0.0, float(preclose_extra_max_penetration))
-            hard_contacts = [contact for contact in clutter_contacts if contact_penetration(contact) > tolerance]
-            tolerated = [contact for contact in clutter_contacts if contact_penetration(contact) <= tolerance]
-            tolerated_preclose_clutter_contacts.extend(
-                contact for contact in tolerated if contact not in tolerated_preclose_clutter_contacts
-            )
-            if hard_contacts:
-                return {"kind": "clutter", "contacts": hard_contacts}
-        return None
-
-    def preclose_failure(stage: str, result: dict[str, object]) -> tuple[bool, dict[str, object]]:
-        kind = str(result.get("kind", "target"))
-        contacts = list(result.get("contacts", []))
-        reason = "preclose_clutter_collision" if kind == "clutter" else "preclose_collision"
-        print(f"  pre-close collision during {stage}: {contacts[0] if contacts else 'unknown'}")
-        emit("failed", success=False, contacts=0, final_z=float(data.qpos[target_qadr + 2]))
-        return False, {
-            "reason": reason,
-            "collision_stage": stage,
-            "preclose_contacts": contacts if kind == "target" else [],
-            "preclose_clutter_contacts": contacts if kind == "clutter" else [],
-            "target_finger_contacts": 0,
-            "jaw_axis_index": jaw_index,
-            "perception_mode": perception_mode,
-            "observed_half_along_jaw": float(observed_half),
-            "engage": engage.tolist(),
-            "start_z": start_z,
-            "final_z": float(data.qpos[target_qadr + 2]),
-            "execution_clutter_events": list(execution_clutter_events),
-            "execution_clutter_peak_motion": execution_motion_summary(),
-        }
-
-    def audited_preclose_guard(stage: str):
-        execution_observer(stage)
-        return preclose_guard()
+    audit = _GraspExecutionAudit(
+        model=model,
+        data=data,
+        extra_geom_ids={int(geom_id) for geom_id in (preclose_extra_geom_ids or [])},
+        target_qadr=target_qadr,
+        jaw_index=jaw_index,
+        perception_mode=perception_mode,
+        observed_half=float(observed_half),
+        engage=engage,
+        start_z=start_z,
+        max_penetration=float(preclose_extra_max_penetration),
+        emit=emit,
+    )
 
     emit("pregrasp", pre_err=pre_err, grasp_err=grasp_err)
     contacts = move_to(
         mujoco, model, data, q_pre, viewer=viewer, overlay=overlay,
-        guard=lambda: audited_preclose_guard("pregrasp"),
+        guard=lambda: audit.guard("pregrasp"),
     )
     if contacts:
-        return preclose_failure("pregrasp", contacts)
+        return audit.failure("pregrasp", contacts)
     contacts = settle(
         mujoco, model, data, 80, viewer=viewer, overlay=overlay,
-        guard=lambda: audited_preclose_guard("pregrasp_settle"),
+        guard=lambda: audit.guard("pregrasp_settle"),
     )
     if contacts:
-        return preclose_failure("pregrasp", contacts)
+        return audit.failure("pregrasp", contacts)
     overlay = stage_overlay("descend", overlay_pose, jaw)
     emit("descend", pre_err=pre_err, grasp_err=grasp_err)
     contacts = move_to(
         mujoco, model, data, q_grasp, viewer=viewer, overlay=overlay,
-        guard=lambda: audited_preclose_guard("descend"),
+        guard=lambda: audit.guard("descend"),
     )
     if contacts:
-        return preclose_failure("descend", contacts)
+        return audit.failure("descend", contacts)
     contacts = settle(
         mujoco, model, data, 120, viewer=viewer, overlay=overlay,
-        guard=lambda: audited_preclose_guard("descend_settle"),
+        guard=lambda: audit.guard("descend_settle"),
     )
     if contacts:
-        return preclose_failure("descend", contacts)
+        return audit.failure("descend", contacts)
 
     gact = model.actuator("gripper").id
     gain0 = float(model.actuator_gainprm[gact][0])
@@ -2191,7 +3618,7 @@ def _attempt_candidate_live(
             force_close=GFC,
             viewer=viewer,
             overlay=overlay,
-            guard=lambda: execution_observer("close"),
+            guard=lambda: audit.observe("close"),
         )
         contact_count = target_finger_contact_count(model, data)
         close_contacts = contact_details(model, data)
@@ -2230,7 +3657,7 @@ def _attempt_candidate_live(
                 latch=latch,
                 viewer=viewer,
                 overlay=overlay,
-                guard=lambda dz=dz: execution_observer(f"lift_{dz:.2f}"),
+                guard=lambda dz=dz: audit.observe(f"lift_{dz:.2f}"),
             )
             seed = q_lift
         lifted_z = float(data.qpos[target_qadr + 2])
@@ -2245,7 +3672,7 @@ def _attempt_candidate_live(
                 latch=latch,
                 viewer=viewer,
                 overlay=overlay,
-                guard=lambda: execution_observer("lift_hold"),
+                guard=lambda: audit.observe("lift_hold"),
             )
             min_z = min(min_z, float(data.qpos[target_qadr + 2]))
         final_z = float(data.qpos[target_qadr + 2])
@@ -2300,7 +3727,7 @@ def _attempt_candidate_live(
         "target_finger_contacts": contact_count,
         "close_contacts": close_contacts,
         "final_contacts": final_contacts,
-        "tolerated_preclose_clutter_contacts": sorted(tolerated_preclose_clutter_contacts),
+        "tolerated_preclose_clutter_contacts": sorted(audit.tolerated_contacts),
         "close_gripper_q": close_gripper_q,
         "close_pad_distance": close_pad_distance,
         "close_pad_jaw_distance": close_pad_jaw_distance,
@@ -2318,12 +3745,30 @@ def _attempt_candidate_live(
         "preflight_closure_aperture": float(preflight["closure"]["closure_aperture"]),
         "preflight_closure_width_error": float(preflight["closure"]["closure_width_error"]),
         "preflight_predicted_target_shift": float(preflight["closure"]["predicted_target_shift"]),
-        "execution_clutter_events": list(execution_clutter_events),
-        "execution_clutter_peak_motion": execution_motion_summary(),
+        "execution_clutter_events": list(audit.events),
+        "execution_clutter_peak_motion": audit.motion_summary(),
     }
 
 
 def evaluate_shape(mujoco, Graspnet, shape_name: str, xml_path: Path, args) -> dict[str, object]:
+    """Implement the module's evaluate shape operation.
+
+    实现本模块的评估`shape`功能。
+
+    English contract / 英文契约:
+        Purpose: ``evaluate_shape`` implements the evaluate shape step.
+        Inputs: ``mujoco``, ``Graspnet``, ``shape_name``, ``xml_path``, ``args``.
+        Output: Returns ``dict[str, object]``.
+        Flow: directly calls ``Path.cwd``, ``os.chdir``, ``mujoco.MjModel.from_xml_path``, ``str``, ``mujoco.MjData``, ``mujoco.mj_forward``; contains 13 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``evaluate_shape`` 实现评估`shape`步骤。
+        输入：``mujoco``、``Graspnet``、``shape_name``、``xml_path``、``args``。
+        输出：返回 ``dict[str, object]``。
+        流程：直接调用 ``Path.cwd``、``os.chdir``、``mujoco.MjModel.from_xml_path``、``str``、``mujoco.MjData``、``mujoco.mj_forward``；包含 13 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     old_cwd = Path.cwd()
     try:
         os.chdir(xml_path.parent)
@@ -2499,6 +3944,24 @@ def evaluate_shape(mujoco, Graspnet, shape_name: str, xml_path: Path, args) -> d
 
 
 def aggregate_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Implement the module's aggregate rows operation.
+
+    实现本模块的`aggregate``rows`功能。
+
+    English contract / 英文契约:
+        Purpose: ``aggregate_rows`` implements the aggregate rows step.
+        Inputs: ``rows``.
+        Output: Returns ``list[dict[str, object]]``.
+        Flow: directly calls ``names.append``, ``sum``, ``summary.append``, ``len``, ``max``, ``float``; contains 3 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``aggregate_rows`` 实现`aggregate``rows`步骤。
+        输入：``rows``。
+        输出：返回 ``list[dict[str, object]]``。
+        流程：直接调用 ``names.append``、``sum``、``summary.append``、``len``、``max``、``float``；包含 3 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     names = []
     for row in rows:
         if row["shape"] not in names:
@@ -2519,6 +3982,24 @@ def aggregate_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 def write_summary_png(path: Path, rows: list[dict[str, object]]) -> None:
+    """Implement the module's write summary png operation.
+
+    实现本模块的`write``summary``png`功能。
+
+    English contract / 英文契约:
+        Purpose: ``write_summary_png`` implements the write summary png step.
+        Inputs: ``path``, ``rows``.
+        Output: Returns ``None``.
+        Flow: directly calls ``matplotlib.use``, ``path.parent.mkdir``, ``aggregate_rows``, ``str``, ``float``, ``plt.subplots``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``write_summary_png`` 实现`write``summary``png`步骤。
+        输入：``path``、``rows``。
+        输出：返回 ``None``。
+        流程：直接调用 ``matplotlib.use``、``path.parent.mkdir``、``aggregate_rows``、``str``、``float``、``plt.subplots``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     import matplotlib
 
     matplotlib.use("Agg")

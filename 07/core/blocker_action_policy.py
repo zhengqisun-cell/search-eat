@@ -47,7 +47,22 @@ class BlockerActionAssessment:
     reasons: tuple[str, ...]
 
     def to_log(self) -> dict[str, object]:
-        """Return stable scalar fields suitable for console/JSON logging."""
+        """Return stable scalar fields suitable for console/JSON logging.
+
+        English contract / 英文契约:
+            Purpose: ``BlockerActionAssessment.to_log`` implements the to log step.
+            Inputs: ``self``.
+            Output: Returns ``dict[str, object]``.
+            Flow: directly calls ``round``, ``','.join``; contains 0 decision/iteration nodes.
+            Side effects: no direct external-state write was detected.
+
+        中文契约：
+            用途：``BlockerActionAssessment.to_log`` 实现`to``log`步骤。
+            输入：``self``。
+            输出：返回 ``dict[str, object]``。
+            流程：直接调用 ``round``、``','.join``；包含 0 个判断或循环节点。
+            副作用：未检测到直接外部状态写入。
+        """
 
         return {
             "blocker": self.blocker,
@@ -85,6 +100,20 @@ def assess_blocker_action(
 
     紧凑且可夹取的障碍优先搬移；大型或高窄障碍只尝试受保护推动。后者即使
     夹口宽度足够，双指搬运仍容易倾倒；推动不可行时安全失败。
+
+    English contract / 英文契约:
+        Purpose: ``assess_blocker_action`` implements the assess blocker action step.
+        Inputs: ``occupancy``, ``max_grasp_width``, ``grasp_width_margin``, ``small_extent_ratio``, ``push_stability_min``.
+        Output: Returns ``BlockerActionAssessment``.
+        Flow: directly calls ``np.maximum``, ``np.asarray``, ``float``, ``np.min``, ``np.max``, ``max``; contains 6 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``assess_blocker_action`` 实现`assess`障碍`action`步骤。
+        输入：``occupancy``、``max_grasp_width``、``grasp_width_margin``、``small_extent_ratio``、``push_stability_min``。
+        输出：返回 ``BlockerActionAssessment``。
+        流程：直接调用 ``np.maximum``、``np.asarray``、``float``、``np.min``、``np.max``、``max``；包含 6 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     widths = np.maximum(2.0 * np.asarray(occupancy.obb_half_xy, dtype=np.float64), 1e-6)
@@ -170,6 +199,20 @@ def conservative_raw_push_stability(
 
     中文：仅用多视角原始 RGB-D 边界复核大型障碍的支撑稳定性。
     它只服务于已完成环境普查的保守回退，不改变常规 OBB 门控。
+
+    English contract / 英文契约:
+        Purpose: ``conservative_raw_push_stability`` implements the conservative raw push stability step.
+        Inputs: ``occupancy``, ``push_stability_min``, ``small_extent_limit``.
+        Output: Returns ``tuple[bool, dict[str, float | bool]]``.
+        Flow: directly calls ``np.maximum``, ``np.asarray``, ``float``, ``max``, ``np.ptp``, ``np.min``; contains 1 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``conservative_raw_push_stability`` 实现`conservative``raw`推动`stability`步骤。
+        输入：``occupancy``、``push_stability_min``、``small_extent_limit``。
+        输出：返回 ``tuple[bool, dict[str, float | bool]]``。
+        流程：直接调用 ``np.maximum``、``np.asarray``、``float``、``max``、``np.ptp``、``np.min``；包含 1 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
     """
 
     widths = np.maximum(
@@ -209,6 +252,20 @@ def rank_blocker_actions(
 
     Objects without robust occupancy are omitted because a safe size-aware
     decision cannot be made from an empty or legacy-only record.
+
+    English contract / 英文契约:
+        Purpose: ``rank_blocker_actions`` implements the rank blocker actions step.
+        Inputs: ``blockers``, ``likely_occluders``.
+        Output: Returns ``list[tuple[object, BlockerActionAssessment]]``.
+        Flow: directly calls ``str``, ``enumerate``, ``getattr``, ``assess_blocker_action``, ``likely_order.get``, ``float``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``rank_blocker_actions`` 实现排序障碍`actions`步骤。
+        输入：``blockers``、``likely_occluders``。
+        输出：返回 ``list[tuple[object, BlockerActionAssessment]]``。
+        流程：直接调用 ``str``、``enumerate``、``getattr``、``assess_blocker_action``、``likely_order.get``、``float``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
     """
 
     likely_order = {str(name): index for index, name in enumerate(likely_occluders)}

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RGB-D 主动视角、清障与抓取完整任务流程图</title>
+  <title>Complete RGB-D Active-View, Clearing, and Grasp Task Flow</title>
   <style>
     :root {
       --bg: #f5f7f9;
@@ -134,6 +134,12 @@
       font-size: 12px;
       line-height: 1.6;
     }
+    .catalog-heading-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
     .catalog-close {
       flex: 0 0 auto;
       min-height: 34px;
@@ -259,6 +265,225 @@
       padding: 28px !important;
       color: var(--muted);
       text-align: center !important;
+    }
+
+    .story-page {
+      display: none;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      padding: 22px;
+      background: #f4f6f8;
+    }
+    .app.story-open .shell { display: none; }
+    .app.story-open .story-page { display: block; }
+    .story-inner {
+      width: min(1500px, 100%);
+      margin: 0 auto;
+    }
+    .story-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 14px;
+    }
+    .story-heading h2 {
+      margin: 0 0 5px;
+      font-size: 22px;
+    }
+    .story-heading p {
+      max-width: 980px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .story-heading-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+    .story-control {
+      min-height: 34px;
+      padding: 0 12px;
+      border: 1px solid #b9c5ce;
+      border-radius: 5px;
+      background: var(--panel);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .story-control:hover,
+    .story-control:focus-visible {
+      border-color: var(--navy);
+      background: #eef5f9;
+      outline: none;
+    }
+    .story-scenarios {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .story-scenario {
+      min-height: 40px;
+      padding: 0 14px;
+      border: 1px solid #b9c5ce;
+      border-radius: 6px;
+      background: var(--panel);
+      color: #344552;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .story-scenario[aria-pressed="true"] {
+      border-color: var(--navy);
+      background: #e6f0f6;
+      color: #173f5c;
+    }
+    .story-layout {
+      display: grid;
+      grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .story-steps {
+      display: grid;
+      gap: 7px;
+    }
+    .story-step {
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr);
+      gap: 9px;
+      width: 100%;
+      min-height: 62px;
+      padding: 9px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .story-step:hover,
+    .story-step:focus-visible {
+      border-color: #8da8ba;
+      outline: none;
+    }
+    .story-step[aria-current="step"] {
+      border-color: var(--navy);
+      background: #eaf3f8;
+    }
+    .story-step-number {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #dce7ee;
+      color: #234e6d;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .story-step-title {
+      display: block;
+      margin-bottom: 3px;
+      font-size: 12px;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .story-step-brief {
+      display: block;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.4;
+    }
+    .story-detail {
+      min-width: 0;
+      padding: 20px 22px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    .story-eyebrow {
+      margin-bottom: 5px;
+      color: var(--teal);
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+    .story-detail h3 {
+      margin: 0 0 7px;
+      font-size: 21px;
+      line-height: 1.3;
+    }
+    .story-summary {
+      max-width: 980px;
+      margin: 0 0 12px;
+      color: #40505d;
+      font-size: 13px;
+      line-height: 1.65;
+    }
+    .story-functions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0 0 16px;
+    }
+    .story-function {
+      padding: 4px 7px;
+      border: 1px solid #c6d5df;
+      border-radius: 4px;
+      background: #eef5f9;
+      color: #173f5c;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 10px;
+    }
+    .story-detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 20px;
+    }
+    .story-block {
+      min-width: 0;
+      padding: 13px 0;
+      border-top: 1px solid #e1e6e9;
+    }
+    .story-block.wide { grid-column: 1 / -1; }
+    .story-block h4 {
+      margin: 0 0 7px;
+      color: #415463;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+    .story-block ul,
+    .story-block ol {
+      margin: 0;
+      padding-left: 20px;
+      color: #2d3b46;
+      font-size: 12px;
+      line-height: 1.62;
+    }
+    .story-block li + li { margin-top: 4px; }
+    .story-formula {
+      overflow-x: auto;
+      margin: 0;
+      padding: 10px 12px;
+      border-left: 3px solid var(--amber);
+      background: #fff8e8;
+      color: #523a0a;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+    }
+    .story-next {
+      margin: 0;
+      color: #2d3b46;
+      font-size: 12px;
+      line-height: 1.62;
     }
 
     .shell {
@@ -545,7 +770,15 @@
       .inspector-close { display: grid; }
     }
 
-    @media (max-width: 720px) {
+    /*
+     * Mobile layout requires both a narrow viewport and a touch-style primary
+     * pointer. / 手机布局必须同时满足窄屏和触控主指针条件。
+     *
+     * This prevents browser zoom, an IDE preview pane, or a narrow desktop
+     * window from being mistaken for a phone. / 这样桌面浏览器缩放、IDE 预览栏
+     * 或较窄的桌面窗口不会被误判成手机。
+     */
+    @media (max-width: 720px) and (pointer: coarse) {
       .app { grid-template-rows: auto minmax(0, 1fr); }
       .topbar { min-height: 58px; padding: 10px 12px; }
       .topbar-meta, .subtitle { display: none; }
@@ -565,6 +798,14 @@
       .catalog-summary { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
       .catalog-controls { grid-template-columns: 1fr; }
       .catalog-table { min-width: 920px; }
+      .story-page { padding: 14px 10px; }
+      .story-heading { align-items: center; }
+      .story-layout { grid-template-columns: 1fr; }
+      .story-steps {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .story-detail-grid { grid-template-columns: 1fr; }
+      .story-block.wide { grid-column: auto; }
     }
 
     @media print {
@@ -579,6 +820,11 @@
       .catalog-controls, .catalog-close { display: none; }
       .catalog-table-wrap { overflow: visible; }
       .catalog-table th { position: static; }
+      .app.story-open .story-page { display: block; overflow: visible; padding: 0; }
+      .app.story-open .shell { display: none; }
+      .story-heading-actions, .story-scenarios, .story-steps { display: none; }
+      .story-layout { display: block; }
+      .story-detail { border: 0; box-shadow: none; padding: 0; }
     }
   </style>
 </head>
@@ -586,78 +832,137 @@
   <div class="app">
     <header class="topbar">
       <div class="title-block">
-        <h1 class="title" id="page-title">RGB-D 主动视角、清障与抓取完整任务流程图</h1>
-        <div class="subtitle" id="page-subtitle">Scan → Active View → Clear → Rescan → Grasp → Audit · 点击节点查看真实函数、输入、条件与输出</div>
+        <h1 class="title" id="page-title">Complete RGB-D Active-View, Clearing, and Grasp Task Flow</h1>
+        <div class="subtitle" id="page-subtitle">Scan → Active View → Clear → Rescan → Grasp → Audit · Select a node for exact code logic</div>
       </div>
       <div class="topbar-meta">
-        <a class="status-chip status-link" href="BEGINNER_TASK_WALKTHROUGH_ZH.html">新手导览</a>
-        <button class="status-chip status-link status-button" id="catalog-toggle" type="button" aria-pressed="false">函数与参数</button>
-        <span class="status-chip" id="stage-chip">11 个阶段</span>
-        <span class="status-chip" id="decision-total">0 个判断</span>
-        <span class="status-chip" id="observation-chip">仅使用机器人可观测信息</span>
+        <a class="status-chip status-link" id="beginner-link" href="BEGINNER_TASK_WALKTHROUGH_ZH.html">Beginner guide</a>
+        <button class="status-chip status-link status-button" id="story-toggle" type="button" aria-pressed="false">Storyline</button>
+        <button class="status-chip status-link status-button" id="catalog-toggle" type="button" aria-pressed="false">Functions &amp; parameters</button>
       </div>
     </header>
+
+    <section class="story-page" id="story-page" aria-labelledby="story-title" hidden>
+      <div class="story-inner">
+        <header class="story-heading">
+          <div>
+            <h2 id="story-title">Detailed task storyline</h2>
+            <p id="story-description">Follow one episode in time order. Each step exposes the real inputs, functions, candidate funnel, equations, rejection reasons, outputs, and feedback used by the current implementation.</p>
+          </div>
+          <div class="story-heading-actions">
+            <button class="story-control" id="story-language-toggle" type="button">中</button>
+            <button class="story-control" id="story-close" type="button">Back to flowchart</button>
+          </div>
+        </header>
+
+        <div class="story-scenarios" id="story-scenarios" aria-label="Choose a detailed storyline">
+          <button class="story-scenario" id="story-known-toggle" type="button" data-story="known" aria-pressed="true">Target observed: target-aware NBV</button>
+          <button class="story-scenario" id="story-hidden-toggle" type="button" data-story="hidden" aria-pressed="false">Target hidden: workspace exploration and reveal</button>
+          <button class="story-scenario" id="story-clearing-toggle" type="button" data-story="clearing" aria-pressed="false">Clearing: push or relocate an obstacle</button>
+          <button class="story-scenario" id="story-grasp-toggle" type="button" data-story="grasp" aria-pressed="false">Grasping: candidate to verified lift</button>
+        </div>
+
+        <div class="story-layout">
+          <nav class="story-steps" id="story-steps" aria-label="Storyline steps"></nav>
+          <article class="story-detail" id="story-detail" aria-live="polite">
+            <div class="story-eyebrow" id="story-step-eyebrow"></div>
+            <h3 id="story-step-title"></h3>
+            <p class="story-summary" id="story-step-summary"></p>
+            <div class="story-functions" id="story-functions"></div>
+            <div class="story-detail-grid">
+              <section class="story-block">
+                <h4 id="story-input-heading">Inputs available now</h4>
+                <ul id="story-input-list"></ul>
+              </section>
+              <section class="story-block">
+                <h4 id="story-output-heading">Outputs and state changes</h4>
+                <ul id="story-output-list"></ul>
+              </section>
+              <section class="story-block wide">
+                <h4 id="story-process-heading">Internal program flow</h4>
+                <ol id="story-process-list"></ol>
+              </section>
+              <section class="story-block wide">
+                <h4 id="story-decision-heading">Decision and rejection gates</h4>
+                <ul id="story-decision-list"></ul>
+              </section>
+              <section class="story-block wide" id="story-formula-block">
+                <h4 id="story-formula-heading">Ranking equation or ordering rule</h4>
+                <pre class="story-formula" id="story-formula"></pre>
+              </section>
+              <section class="story-block wide">
+                <h4 id="story-next-heading">Feedback and next branch</h4>
+                <p class="story-next" id="story-next"></p>
+              </section>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
 
     <section class="catalog-page" id="catalog-page" aria-labelledby="catalog-title" hidden>
       <div class="catalog-inner">
         <header class="catalog-heading">
           <div>
             <h2 id="catalog-title">项目函数与参数总览</h2>
-            <p>覆盖 07 的全部 Python 源码，包括运行时、场景、工具和测试。变量行说明数据来源、物理意义和可确认的单位；函数行说明输入、动作和直接输出。</p>
+            <p id="catalog-description">覆盖 07 的全部 Python 源码，包括运行时、场景、工具和测试。变量行说明数据来源、物理意义和可确认的单位；函数行说明输入、动作和直接输出。</p>
           </div>
-          <button class="catalog-close" id="catalog-close" type="button">返回流程图</button>
+          <div class="catalog-heading-actions">
+            <button class="catalog-close" id="catalog-language-toggle" type="button">EN</button>
+            <button class="catalog-close" id="catalog-close" type="button">返回流程图</button>
+          </div>
         </header>
 
-        <div class="catalog-summary" aria-label="项目符号统计">
-          <div class="catalog-stat"><strong id="catalog-total">0</strong><span>全部条目</span></div>
-          <div class="catalog-stat"><strong id="catalog-functions">0</strong><span>函数与方法</span></div>
-          <div class="catalog-stat"><strong id="catalog-parameters">0</strong><span>参数与常量</span></div>
-          <div class="catalog-stat"><strong id="catalog-classes">0</strong><span>数据类型</span></div>
-          <div class="catalog-stat"><strong id="catalog-files">0</strong><span>Python 文件</span></div>
+        <div class="catalog-summary" id="catalog-summary" aria-label="Project symbol statistics">
+          <div class="catalog-stat"><strong id="catalog-total">0</strong><span id="catalog-total-label">全部条目</span></div>
+          <div class="catalog-stat"><strong id="catalog-functions">0</strong><span id="catalog-functions-label">函数与方法</span></div>
+          <div class="catalog-stat"><strong id="catalog-parameters">0</strong><span id="catalog-parameters-label">参数与常量</span></div>
+          <div class="catalog-stat"><strong id="catalog-classes">0</strong><span id="catalog-classes-label">数据类型</span></div>
+          <div class="catalog-stat"><strong id="catalog-files">0</strong><span id="catalog-files-label">Python 文件</span></div>
         </div>
 
         <div class="catalog-controls">
-          <label class="catalog-control" for="catalog-search">搜索名称、意义、签名或来源
+          <label class="catalog-control" for="catalog-search"><span id="catalog-search-label">搜索名称、意义、签名或来源</span>
             <input id="catalog-search" type="search" placeholder="例如 active_view、工作区、--case…">
           </label>
-          <label class="catalog-control" for="catalog-kind">类别
+          <label class="catalog-control" for="catalog-kind"><span id="catalog-kind-label">类别</span>
             <select id="catalog-kind">
-              <option value="">全部类别</option>
-              <option value="parameter">参数与常量</option>
-              <option value="function">函数与方法</option>
-              <option value="class">数据类型</option>
+              <option id="catalog-kind-all" value="">全部类别</option>
+              <option id="catalog-kind-parameter" value="parameter">参数与常量</option>
+              <option id="catalog-kind-function" value="function">函数与方法</option>
+              <option id="catalog-kind-class" value="class">数据类型</option>
             </select>
           </label>
-          <label class="catalog-control" for="catalog-scope">范围
+          <label class="catalog-control" for="catalog-scope"><span id="catalog-scope-label">范围</span>
             <select id="catalog-scope">
-              <option value="">全部范围</option>
-              <option value="运行时">运行时</option>
-              <option value="场景">场景</option>
-              <option value="工具">工具</option>
-              <option value="测试">测试</option>
+              <option id="catalog-scope-all" value="">全部范围</option>
+              <option id="catalog-scope-runtime" value="运行时">运行时</option>
+              <option id="catalog-scope-scenes" value="场景">场景</option>
+              <option id="catalog-scope-tools" value="工具">工具</option>
+              <option id="catalog-scope-tests" value="测试">测试</option>
             </select>
           </label>
-          <label class="catalog-control" for="catalog-module">源码模块
+          <label class="catalog-control" for="catalog-module"><span id="catalog-module-label">源码模块</span>
             <select id="catalog-module">
-              <option value="">全部模块</option>
+              <option id="catalog-module-all" value="">全部模块</option>
             </select>
           </label>
         </div>
 
         <div class="catalog-result-bar">
           <span id="catalog-result-count">准备索引…</span>
-          <span>变量说明来源、流程作用和可确认的单位；函数说明输入依据、执行动作和直接结果。</span>
+          <span id="catalog-result-help">变量说明来源、流程作用和可确认的单位；函数说明输入依据、执行动作和直接结果。</span>
         </div>
 
         <div class="catalog-table-wrap">
           <table class="catalog-table">
             <thead>
               <tr>
-                <th class="catalog-col-kind">类别</th>
-                <th class="catalog-col-name">名称</th>
-                <th class="catalog-col-meaning">来源与物理意义 / 函数作用</th>
-                <th class="catalog-col-detail">默认值 / 函数签名</th>
-                <th class="catalog-col-source">来源</th>
+                <th class="catalog-col-kind" id="catalog-head-kind">类别</th>
+                <th class="catalog-col-name" id="catalog-head-name">名称</th>
+                <th class="catalog-col-meaning" id="catalog-head-meaning">来源与物理意义 / 函数作用</th>
+                <th class="catalog-col-detail" id="catalog-head-detail">默认值 / 函数签名</th>
+                <th class="catalog-col-source" id="catalog-head-source">来源</th>
               </tr>
             </thead>
             <tbody id="catalog-body"></tbody>
@@ -696,6 +1001,7 @@
             <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
           </button>
           <button class="tool-button language-button" id="language-toggle" type="button" title="Switch node details to English" aria-label="Switch node details to English">EN</button>
+          <button class="tool-button language-button" id="story-toolbar-toggle" type="button" title="Open the detailed storyline" aria-label="Open the detailed storyline">Story</button>
           <button class="tool-button language-button" id="catalog-toolbar-toggle" type="button" title="查看全部函数与参数" aria-label="查看全部函数与参数">总览</button>
           <span class="zoom-label" id="zoom-label">100%</span>
           <div class="search-wrap">
@@ -766,34 +1072,42 @@
         number: 2,
         title: "多视角点云累积",
         english: "Multi-view Accumulation",
-        source: "workflow.py + core/clutter_perception.py",
+        source: "workflow.py + core/clutter_perception.py + core/workspace_nbv.py",
         nodes: [
-          n("s2_start", 2, 0, "start", "进入完整感知主函数", "perceive_easy_scene()", "初始化 view_outputs、visited_qposes、失败视角集合和 active_view_search 审计字段。", "model, data, args, optional viewer", "merged scan"),
-          n("s2_single", 2, 1, "decision", "observation_mode == single?", "bridge.observation_qposes()", "单视角模式只保留 bootstrap 列表的第一个视角。", "args.observation_mode", "是：qposes[:1]；否：保留全部 bootstrap", "mode == 'single'"),
-          n("s2_next_boot", 2, 2, "decision", "还有 bootstrap 视角?", "for qposes", "按基础视角列表逐个调用 capture_view()。", "qposes, index", "是：执行视角；否：首次融合", "index < len(qposes)"),
-          n("s2_guard_on", 2, 3, "decision", "已有观测且开启路径占用守卫?", "capture_view()", "只有在已有点云可用时，才能用 observed occupancy 在运动前检查路径。", "view_outputs, ACTIVE_VIEW_PATH_OCCUPANCY_GUARD", "是：预检查；否：直接进入执行守卫", "guard enabled && view_outputs"),
-          n("s2_path_safe", 2, 4, "decision", "观测占用下路径安全?", "check_observed_joint_path()", "用机器人 FK 与已观测 occupancy 检查关节插值路径。", "current q, candidate q, occupancies", "是：运动；否：运动前拒绝", "path_check.safe"),
-          n("s2_reject_pre", 0, 5, "warning", "运动前拒绝视角", "capture_view()", "记录 failed_active_view_names，返回 (0,0)，不让机器人进入已知障碍。", "unsafe path", "view_points=0, view_clutter=0"),
-          n("s2_move", 2, 5, "process", "移动到扫描位姿并 settle", "move_to() / settle()", "运动期间 scan_motion_guard 监视机器人与目标/障碍的实时接触。", "candidate qpos", "contacts or stable scan pose"),
-          n("s2_contact", 2, 6, "decision", "扫描运动中发生接触?", "scan_motion_guard()", "MuJoCo contact 只用作执行期安全联锁，不把物体真值位姿用于规划。", "live contacts", "是：停止并回撤；否：采集", "contacts not empty"),
-          n("s2_retreat", 0, 7, "warning", "回撤到扫描起点", "capture_view()", "防止扫描动作在接触后变成无意推动，并将该视角标记失败。", "safe_start_q", "(0,0), failed view"),
-          n("s2_capture", 2, 7, "process", "采集当前视角 RGB-D", "perceive_current_view()", "可选临时调整 FOVY，采集后立即恢复原相机参数。", "safe camera pose", "one view output"),
-          n("s2_append", 2, 8, "process", "追加视角并重新融合", "merge_views()", "把成功视角追加到 view_outputs，累积目标、每个障碍、workspace_cells 和视角来源。", "view_outputs", "merged target_points, object_clouds, occupancies"),
-          n("s2_boot_done", 2, 9, "decision", "bootstrap 已全部尝试?", "bootstrap loop", "如果还有基础视角，回到下一个视角。", "bootstrap index", "是：评估隐藏目标；否：继续", "all qposes attempted"),
-          n("s2_hidden_survey", 2, 10, "decision", "目标点太少且启用广域普查?", "run_hidden_target_environment_survey()", "只在 bootstrap 后目标仍不可靠、主动视角开启且非 single 模式时启动。", "target count, config, args", "是：广角覆盖普查；否：进入主动视角", "target_points < min_target_points"),
-          n("s2_survey_done", 4, 11, "decision", "覆盖率和成功视角数都达标?", "environment survey", "覆盖率和独立成功视角数必须同时达标，不能只看到大障碍的同一个面。", "coverage_ratio, successful_views", "是：结束普查；否：选最大新覆盖视角", "coverage >= goal && views >= minimum"),
-          n("s2_survey_next", 4, 12, "process", "选择新增覆盖最大的安全视角", "predicted_environment_cells()", "在不查询物体真值的情况下，用 FK 和广角视锥估计工作区新覆盖。", "candidate qposes, current workspace_cells", "next environment qpose"),
-          n("s2_home_safe", 4, 13, "decision", "普查后回 HOME 路径安全?", "check_observed_joint_path()", "尝试回到统一规划起点，避免最后的大偏角视角影响后续 NBV 路径判断。", "HOME, occupancies", "是：回 HOME；否：停在当前安全位姿", "home_path.safe"),
-          n("s2_ready", 2, 14, "end", "输出最新融合 scan", "complete_scan(merge_views())", "将环境普查审计和融合观测交给占用、补全和主动视角阶段。", "all successful view outputs", "scan + environment_survey")
+          n("s2_start", 2, 0, "start", "进入完整感知主函数", "perceive_easy_scene()", "初始化空的 view_outputs、已访问关节姿态、失败视角集合和主动视角审计。每个场景周期重新累积，不沿用清障前旧点云。", "model, data, args, optional revisit plan", "fresh multi-view state"),
+          n("s2_boot_rule", 2, 1, "decision", "单视角模式，或动态全局 NBV 已开启?", "perceive_easy_scene()", "single 模式必须只用首视角；启用 GLOBAL_COVERAGE_NBV 且主动视角开启时也只保留 HOME bootstrap，把后续方向交给在线规划。", "observation mode + global NBV flags", "是：qposes[:1]；否：兼容基础视角列表", "single || (global_nbv && active_view)"),
+          n("s2_boot_home", 4, 2, "process", "只保留 HOME bootstrap", "bridge.observation_qposes()", "动态模式不按预设顺序执行 left/high/roll；只用 HOME 建立第一批真实 RGB-D 证据。", "bootstrap qposes", "HOME only"),
+          n("s2_boot_legacy", 0, 2, "process", "保留兼容 bootstrap 列表", "bridge.observation_qposes()", "仅在未启用动态全局 NBV 的多视角兼容路径下保留基础列表。", "bootstrap qposes", "configured bootstrap list"),
+          n("s2_boot_capture", 2, 3, "process", "执行 bootstrap 扫描并融合", "capture_view() + merge_views()", "每个成功视角经过观测占用路径守卫和执行期接触守卫；接触时回撤，不让扫描动作变成推动。", "bootstrap pose(s)", "initial target/clutter/workplane evidence"),
+          n("s2_revisit_requested", 2, 4, "decision", "本周期携带清障后关键视角计划?", "perceive_easy_scene()", "普通清障后的下一周期会携带 source_view_name、qpos 和原 FOV；首次扫描和搜索清障通常没有。", "revisit_views", "是：安全重访；否：评估目标", "len(revisit_views) > 0"),
+          n("s2_revisit", 4, 5, "process", "重访清障前关键方向", "capture_view()", "HOME 同姿态直接复用；其他关键方向逐个通过路径/接触守卫，并以 source_view_name 关联清障前后点云。", "saved qpos + FOV", "post-clear matched observations"),
+          n("s2_initial_merge", 2, 6, "process", "融合当前全部真实观测", "merge_views() + complete_scan()", "累积目标点、逐物体点云、实测工作台单元、障碍足迹、来源视角和清障后匹配审计，再重建占用与不确定性。", "successful view outputs", "fresh scan"),
+          n("s2_need_survey", 2, 7, "decision", "目标点不足且允许主动广域探索?", "perceive_easy_scene()", "只有目标点低于 min_target_points、环境普查开关开启、主动视角开启且不是 single 模式时才探索工作空间。", "target count + flags", "是：动态 NBV；否：输出融合 scan", "hidden_survey && active && !single && points < min"),
+          n("s2_global_enabled", 2, 8, "decision", "动态全局覆盖 NBV 开启?", "GLOBAL_COVERAGE_NBV_ENABLED", "开启时先从当前真实未知网格在线生成视角；关闭时直接进入旧固定视角兼容路径。", "config flag", "是：动态循环；否：检查固定回退", "GLOBAL_COVERAGE_NBV_ENABLED"),
+          n("s2_dynamic_state", 4, 9, "process", "重建实测工作区覆盖状态", "build_workspace_coverage()", "工作台格只有真实平面点或高置信障碍足迹支持才算已解释；纯理论视锥覆盖不能冒充已观测。", "observed plane cells + occupancies + scene_epoch", "accounted/unknown cells + frontiers"),
+          n("s2_target_found", 4, 10, "decision", "已有足够直接目标证据?", "global_exploration_required()", "一旦真实目标点达到要求，动态全局探索立即停止，不为了覆盖数字继续移动机械臂。", "fresh target points", "是：动态结束；否：检查覆盖", "!global_exploration_required"),
+          n("s2_coverage_met", 4, 11, "decision", "解释覆盖率和独立视角数都达标?", "run_global_coverage_nbv()", "必须同时满足 accounted coverage 和 distinct views；只用一个广角视锥看到同一表面不算完成。", "coverage state", "是：动态结束；否：检查预算", "coverage >= goal && views >= minimum"),
+          n("s2_dynamic_budget", 4, 12, "decision", "动态视角预算仍有剩余?", "GLOBAL_VIEW_MAX_VIEWS", "达到预算后以 view_budget_exhausted 结束本轮动态探索，再判断是否需要固定回退。", "dynamic_index", "是：规划候选；否：动态结束", "dynamic_index < max_views"),
+          n("s2_plan_dynamic", 4, 13, "process", "从未知前沿在线规划相机位姿", "plan_next_workspace_view()", "从当前 unknown cells 聚类前沿，生成 look-at 相机姿态，执行机器人 IK、未知工作台安全高度、已观测占用路径和重复视角筛选，再按预期新增解释单元排序。", "current coverage + robot state + visited views", "ranked dynamic candidates"),
+          n("s2_dynamic_candidate", 4, 14, "decision", "存在安全且有收益的动态候选?", "plan_next_workspace_view()", "没有通过 IK、路径和最小收益门限的候选时记录 no_safe_dynamic_candidate；不会伪造固定方向为动态结果。", "candidate ranking", "是：执行；否：动态结束", "selected is not None"),
+          n("s2_dynamic_capture", 4, 15, "process", "执行动态候选并重新测量覆盖", "capture_view() + build_workspace_coverage()", "候选仍经过运动前 occupancy 守卫和实时 contact 守卫；到位后用真实 RGB-D 重新计算新增 accounted cells。", "selected online qpos", "actual_new_accounted_cells"),
+          n("s2_real_gain", 4, 16, "decision", "真实新增解释单元达到最低值?", "GLOBAL_VIEW_MIN_REAL_CELL_GAIN", "预测高分但实际新增单元不足时累计 low_gain_count；真实收益足够则清零计数。", "actual cell gain", "是：继续动态循环；否：累计低收益", "actual_gain >= minimum"),
+          n("s2_low_patience", 2, 17, "decision", "连续低收益达到耐心上限?", "GLOBAL_VIEW_LOW_GAIN_PATIENCE", "连续低收益达到门限后以 global_view_low_gain 停止；否则抑制失败视角并从新覆盖状态再规划。", "low_gain_count", "是：动态结束；否：继续动态循环", "low_gain_count >= patience"),
+          n("s2_dynamic_done", 2, 18, "process", "记录动态 NBV 审计结果", "run_global_coverage_nbv()", "保存每轮前后覆盖、frontier、期望收益、实际新增单元、规划耗时、停止原因和 scene_epoch。", "dynamic decisions", "environment_survey.dynamic"),
+          n("s2_fixed_needed", 2, 19, "decision", "目标仍不足、动态覆盖未达标且固定回退开启?", "perceive_easy_scene()", "三个条件同时成立才允许使用固定 env_* 池；因此固定姿态只是有界兼容回退，不是默认扫描序列。", "fresh target + dynamic audit + fallback flag", "是：固定回退；否：输出", "points < min && !coverage_met && fixed_fallback"),
+          n("s2_fixed_survey", 4, 20, "process", "执行有界固定视角覆盖回退", "run_hidden_target_environment_survey()", "从 env_* 基础与补充池选择能增加覆盖的安全姿态，受覆盖目标、最小成功视角数和额外尝试上限约束。", "fixed candidate pools + observed coverage", "fallback survey audit"),
+          n("s2_home_safe", 4, 21, "decision", "固定普查后回 HOME 路径安全?", "check_observed_joint_path()", "只在已观测占用允许时回到统一规划起点；否则保持当前安全姿态。动态路径未进入固定回退时不强制执行此恢复。", "HOME + latest occupancies", "回 HOME 或保持当前位姿", "home_path.safe"),
+          n("s2_ready", 2, 22, "end", "输出最新融合 scan", "complete_scan(merge_views())", "输出真实多视角融合点云、逐视角元数据、动态/固定普查审计、清障后重访审计，交给占用、补全和目标主动视角阶段。", "all successful observations", "scan + environment_survey")
         ],
         edges: [
-          e("s2_start", "s2_single"), e("s2_single", "s2_next_boot", "是：只留第一个", "yes"), e("s2_single", "s2_next_boot", "否：保留全部", "no"),
-          e("s2_next_boot", "s2_guard_on", "是 / Yes", "yes"), e("s2_next_boot", "s2_hidden_survey", "否 / No", "no"),
-          e("s2_guard_on", "s2_path_safe", "是 / Yes", "yes"), e("s2_guard_on", "s2_move", "否 / No", "no"), e("s2_path_safe", "s2_move", "是 / Yes", "yes"), e("s2_path_safe", "s2_reject_pre", "否 / No", "no"),
-          e("s2_reject_pre", "s2_boot_done"), e("s2_move", "s2_contact"), e("s2_contact", "s2_retreat", "是 / Yes", "yes"), e("s2_contact", "s2_capture", "否 / No", "no"),
-          e("s2_retreat", "s2_boot_done"), e("s2_capture", "s2_append"), e("s2_append", "s2_boot_done"), e("s2_boot_done", "s2_next_boot", "否 / No", "no"), e("s2_boot_done", "s2_hidden_survey", "是 / Yes", "yes"),
-          e("s2_hidden_survey", "s2_survey_done", "是 / Yes", "yes"), e("s2_hidden_survey", "s2_ready", "否 / No", "no"), e("s2_survey_done", "s2_home_safe", "是 / Yes", "yes"), e("s2_survey_done", "s2_survey_next", "否 / No", "no"),
-          e("s2_survey_next", "s2_guard_on", "capture_view", "loop"), e("s2_home_safe", "s2_ready", "是：回 HOME", "yes"), e("s2_home_safe", "s2_ready", "否：保持当前位姿", "no")
+          e("s2_start", "s2_boot_rule"), e("s2_boot_rule", "s2_boot_home", "是 / Yes", "yes"), e("s2_boot_rule", "s2_boot_legacy", "否 / No", "no"), e("s2_boot_home", "s2_boot_capture"), e("s2_boot_legacy", "s2_boot_capture"),
+          e("s2_boot_capture", "s2_revisit_requested"), e("s2_revisit_requested", "s2_revisit", "是 / Yes", "yes"), e("s2_revisit_requested", "s2_initial_merge", "否 / No", "no"), e("s2_revisit", "s2_initial_merge"),
+          e("s2_initial_merge", "s2_need_survey"), e("s2_need_survey", "s2_global_enabled", "是 / Yes", "yes"), e("s2_need_survey", "s2_ready", "否 / No", "no"),
+          e("s2_global_enabled", "s2_dynamic_state", "是 / Yes", "yes"), e("s2_global_enabled", "s2_fixed_needed", "否 / No", "no"), e("s2_dynamic_state", "s2_target_found"),
+          e("s2_target_found", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_target_found", "s2_coverage_met", "否 / No", "no"), e("s2_coverage_met", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_coverage_met", "s2_dynamic_budget", "否 / No", "no"),
+          e("s2_dynamic_budget", "s2_plan_dynamic", "是 / Yes", "yes"), e("s2_dynamic_budget", "s2_dynamic_done", "否 / No", "no"), e("s2_plan_dynamic", "s2_dynamic_candidate"), e("s2_dynamic_candidate", "s2_dynamic_capture", "是 / Yes", "yes"), e("s2_dynamic_candidate", "s2_dynamic_done", "否 / No", "no"),
+          e("s2_dynamic_capture", "s2_real_gain"), e("s2_real_gain", "s2_dynamic_state", "是：更新后继续", "loop"), e("s2_real_gain", "s2_low_patience", "否 / No", "no"), e("s2_low_patience", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_low_patience", "s2_dynamic_state", "否：抑制后继续", "loop"),
+          e("s2_dynamic_done", "s2_fixed_needed"), e("s2_fixed_needed", "s2_fixed_survey", "是 / Yes", "yes"), e("s2_fixed_needed", "s2_ready", "否 / No", "no"), e("s2_fixed_survey", "s2_home_safe"), e("s2_home_safe", "s2_ready", "是：回 HOME", "yes"), e("s2_home_safe", "s2_ready", "否：保持当前位姿", "no")
         ]
       },
       {
@@ -972,7 +1286,7 @@
           n("s8_acted", 2, 7, "decision", "动作成功执行?", "execute_size_aware_clear()", "成功即返回；失败时若存在兼容回退动作则尝试下一项。", "action result", "是：记录清障；否：回退或失败", "acted"),
           n("s8_fallback", 2, 8, "decision", "还有回退动作?", "execute_size_aware_clear()", "动作列表有剩余项时继续，否则汇总失败原因。", "actions + failures", "是：继续；否：清障失败", "remaining actions > 0"),
           n("s8_failed", 0, 9, "end", "清障失败", "execute_size_aware_clear()", "返回首选障碍、assessment、已发生的动作记录和逐项失败原因。", "all action failures", "acted=False + clear_info"),
-          n("s8_success", 4, 9, "end", "记录 pending_clear 并重扫", "workflow.run()", "保存动作类型、障碍、目标动作前摘要和放置中心；下一轮必须重新调用 perceive_easy_scene。", "successful clear result", "pending_clear + next cycle")
+          n("s8_success", 4, 9, "end", "记录 pending_clear 并重扫", "prepare_target_revisit_verification() + workflow.run()", "普通清障还保存关键相机重访计划、同视角目标基线和完整融合基线；搜索清障保存其专用验证证据。下一轮必须重新调用 perceive_easy_scene。", "successful clear result + pre-clear scan", "pending_clear + next cycle")
         ],
         edges: [
           e("s8_start", "s8_rank"), e("s8_rank", "s8_available"), e("s8_available", "s8_uncertain", "是 / Yes", "yes"), e("s8_available", "s8_none", "否 / No", "no"),
@@ -988,23 +1302,33 @@
         english: "Post-Clear Rescan Verification And Target Workspace Gate",
         source: "workflow.py + core/push_clearance.py",
         nodes: [
-          n("s9_start", 2, 0, "start", "开始下一编排周期", "workflow.run()", "每次清障后重新执行完整 RGB-D、主动视角、占用和不确定性流程，不复用旧抓取候选。", "pending_clear + live scene", "fresh scan"),
-          n("s9_search", 2, 1, "decision", "是搜索清障?", "workflow.run()", "search_push/search_relocation 主要验证目标是否出现；普通清障还要验证目标观测是否被意外改变。", "pending_clear.kind", "搜索验证或普通验证", "kind startswith 'search_'"),
-          n("s9_search_reloc", 4, 2, "decision", "搜索搬移验证通过?", "relocation_verification_metrics()", "search_push 直接通过本门；search_relocation 必须在新 RGB-D 中找到障碍且 XY 放置误差不超过 30 mm。", "kind + expected/observed center", "是：继续；否：失败", "kind != search_relocation || (finite error && error <= 0.030)"),
-          n("s9_target_change", 0, 2, "decision", "目标观测变化可接受?", "observed_target_change()", "普通清障比较目标中心漂移、点数比例和 XY 重叠，防止把目标一起推走。", "target before/after summaries", "是：继续；否：失败", "change.accepted"),
-          n("s9_verify_fail", 0, 3, "end", "清障或验证失败", "workflow.run()", "返回 relocation_verification_failed、local_clear_changed_target_observed、预算耗尽或具体 clear action 失败原因。", "failed clear/verification", "episode failure"),
-          n("s9_ready", 2, 3, "decision", "目标点达到最低要求且无需 reveal?", "workflow.run()", "目标仍缺失或揭露空间仍未解决时，在动作预算内再次进入尺寸感知清障。", "fresh target points + space_search", "是：工作区门控；否：再次搜索清障", "target_ready && !reveal_required"),
-          n("s9_search_again", 0, 4, "process", "再次执行搜索清障", "execute_size_aware_clear()", "在功能和动作预算门控后优先 likely_occluders；返回实际执行结果。", "fresh scan + action budget", "acted + clear_info"),
-          n("s9_search_ok", 0, 5, "decision", "搜索清障执行成功?", "workflow.run()", "成功后设置 pending_clear 并再次完整扫描；不可用或预算耗尽则失败。", "search clear result", "是：重扫；否：失败", "acted"),
-          n("s9_workspace", 2, 4, "process", "查找目标能力球内障碍", "target_workspace_blockers()", "以规划目标点云中心和配置半径筛选观测障碍，确保抓取前目标周围工作区可用。", "planning target + clutter", "workspace_intruders"),
-          n("s9_intruder", 2, 5, "decision", "目标工作区仍有障碍?", "workflow.run()", "有障碍时优先把它推出能力球；无障碍时才进入 GraspNet。", "workspace_intruders", "是：清障；否：抓取", "len(intruders) > 0"),
-          n("s9_budget", 4, 6, "decision", "场景动作预算足够?", "workflow.run()", "disable_easy_clear 或 max_scene_actions 耗尽会以 target_workspace_not_clear 失败。", "action count + flags", "是：清理；否：失败", "clear enabled && count < max"),
-          n("s9_clear", 4, 7, "process", "清理目标工作区", "execute_size_aware_clear()", "传入 intruder_names，并按配置优先推动；返回实际执行结果。", "intruders + current scan", "acted + clear_info"),
-          n("s9_clear_ok", 4, 8, "decision", "目标工作区清障成功?", "workflow.run()", "成功后设置 pending_clear 并完整重扫；失败则保留具体原因并结束。", "workspace clear result", "是：重扫；否：失败", "acted"),
-          n("s9_grasp", 2, 7, "end", "进入抓取候选阶段", "workflow.run()", "只有目标可用、无需 reveal 且目标工作区无入侵障碍时才生成抓取候选。", "verified scan", "grasp planning state")
+          n("s9_start", 2, 0, "start", "清障后开始下一编排周期", "workflow.run()", "pending_clear 携带动作类型、障碍、清障前完整目标摘要，以及普通清障的关键视角计划和同视角基线。旧抓取候选不会复用。", "pending_clear + live scene", "verification context"),
+          n("s9_call", 2, 1, "process", "把关键视角计划传给感知入口", "perceive_easy_scene(..., revisit_views=...)", "普通清障传入 target_revisit_views；搜索清障或旧格式状态可以没有该计划。每轮仍从空的 view_outputs 重新建立观测。", "pending_clear.target_revisit_views", "fresh perception cycle"),
+          n("s9_home", 2, 2, "process", "首先执行 HOME RGB-D 扫描", "capture_view()", "HOME 仍是每轮 bootstrap。扫描运动继续使用观测占用路径守卫和执行期接触守卫。", "HOME qpos + live scene", "HOME target/clutter observation"),
+          n("s9_has_plan", 2, 3, "decision", "存在清障前关键视角计划?", "perceive_easy_scene()", "普通清障通常包含最多三个关键方向；搜索清障和兼容旧状态可能为空。", "revisit_plan", "是：重访；否：直接融合", "len(revisit_plan) > 0"),
+          n("s9_revisit", 4, 4, "process", "逐个安全重访关键相机方向", "capture_view()", "若关键姿态与已完成的 HOME 相同则直接复用 HOME；其余姿态逐个经过 occupancy 路径守卫、实时接触守卫和原 FOV 采集。危险姿态被跳过，不放宽安全门限。", "source view qpos + FOV", "matched or rejected revisit observations"),
+          n("s9_rebuild", 2, 5, "process", "重新融合点云并重建规划状态", "merge_views() + complete_scan()", "融合 HOME、成功重访以及必要的后续主动视角，重新计算目标点云、障碍占用、对称补全和不确定性。", "fresh view outputs", "fresh scan + revisit audit"),
+          n("s9_search", 2, 6, "decision", "是搜索清障?", "workflow.run()", "search_push/search_relocation 主要验证目标是否出现；普通清障进入目标变化同条件验证。", "pending_clear.kind", "搜索验证或普通验证", "kind startswith 'search_'"),
+          n("s9_search_reloc", 4, 7, "decision", "搜索搬移验证通过?", "relocation_verification_metrics()", "search_push 直接通过本门；search_relocation 必须在新 RGB-D 中找到障碍且 XY 放置误差不超过 30 mm。", "kind + expected/observed center", "是：继续；否：失败", "kind != search_relocation || (finite error && error <= 0.030)"),
+          n("s9_matched_complete", 0, 7, "decision", "所有请求的关键源视角都已匹配?", "post_clear_revisit.complete", "requested 中每个 source_view_name 都必须在本轮成功观测；HOME 可作为同名匹配，其他视角必须真实安全到达。", "requested + matched source names", "是：同视角摘要；否：兼容回退", "complete && matched_points >= 3"),
+          n("s9_matched_summary", 0, 8, "process", "建立清障后同视角目标摘要", "target_points_for_revisit_views()", "只拼接 requested 关键方向对应的本轮目标点，与清障前相同方向的基线比较。", "matched revisit target points", "matched target_after summary"),
+          n("s9_full_fallback", 2, 8, "process", "回退到完整融合摘要", "observed_target_summary()", "仅在没有可用计划或关键视角未完整匹配时使用清障前后完整融合摘要，保持旧状态兼容；日志标记 full_scan_fallback。", "fresh full scan + saved full baseline", "full target summaries"),
+          n("s9_target_change", 1, 9, "decision", "目标观测变化可接受?", "observed_target_change()", "检查点数保持率，并要求中心漂移在门限内或 XY 重叠足够。日志同时记录 comparison 和 revisited=x/y。", "matched or fallback pre/post summaries", "是：继续；否：失败", "change.accepted"),
+          n("s9_verify_fail", 0, 10, "end", "清障或验证失败", "workflow.run()", "返回 relocation_verification_failed、local_clear_changed_target_observed、预算耗尽或具体 clear action 失败原因。", "failed clear/verification", "episode failure"),
+          n("s9_ready", 2, 10, "decision", "目标点达到最低要求且无需 reveal?", "workflow.run()", "目标仍缺失或揭露空间仍未解决时，在动作预算内再次进入尺寸感知清障。", "fresh target points + space_search", "是：工作区门控；否：再次搜索清障", "target_ready && !reveal_required"),
+          n("s9_search_again", 0, 11, "process", "再次执行搜索清障", "execute_size_aware_clear()", "在功能和动作预算门控后优先 likely_occluders；返回实际执行结果。", "fresh scan + action budget", "acted + clear_info"),
+          n("s9_search_ok", 0, 12, "decision", "搜索清障执行成功?", "workflow.run()", "成功后设置 pending_clear 并再次完整扫描；不可用或预算耗尽则失败。", "search clear result", "是：重扫；否：失败", "acted"),
+          n("s9_workspace", 2, 11, "process", "查找目标能力球内障碍", "target_workspace_blockers()", "以规划目标点云中心和配置半径筛选观测障碍，确保抓取前目标周围工作区可用。", "planning target + clutter", "workspace_intruders"),
+          n("s9_intruder", 2, 12, "decision", "目标工作区仍有障碍?", "workflow.run()", "有障碍时先准备下一次同视角验证并清障；无障碍时才进入 GraspNet。", "workspace_intruders", "是：清障；否：抓取", "len(intruders) > 0"),
+          n("s9_budget", 4, 13, "decision", "场景动作预算足够?", "workflow.run()", "disable_easy_clear 或 max_scene_actions 耗尽会以 target_workspace_not_clear 失败。", "action count + flags", "是：清理；否：失败", "clear enabled && count < max"),
+          n("s9_clear", 4, 14, "process", "保存关键视角基线并清理工作区", "prepare_target_revisit_verification() + execute_size_aware_clear()", "先按目标点贡献、关节方向多样性和 80% 覆盖目标选择最多三个关键视角，再执行尺寸感知清障。", "current scan + intruders", "revisit plan + acted + clear_info"),
+          n("s9_clear_ok", 4, 15, "decision", "目标工作区清障成功?", "workflow.run()", "成功才把同视角基线、完整基线和重访计划写入 pending_clear 并回到下一周期；失败保留具体原因。", "workspace clear result + verification plan", "是：重扫；否：失败", "acted"),
+          n("s9_grasp", 2, 14, "end", "进入抓取候选阶段", "workflow.run()", "只有目标可用、无需 reveal 且目标工作区无入侵障碍时才生成抓取候选。", "verified scan", "grasp planning state")
         ],
         edges: [
-          e("s9_start", "s9_search"), e("s9_search", "s9_search_reloc", "是 / Yes", "yes"), e("s9_search", "s9_target_change", "否 / No", "no"),
+          e("s9_start", "s9_call"), e("s9_call", "s9_home"), e("s9_home", "s9_has_plan"), e("s9_has_plan", "s9_revisit", "是 / Yes", "yes"), e("s9_has_plan", "s9_rebuild", "否 / No", "no"), e("s9_revisit", "s9_rebuild"),
+          e("s9_rebuild", "s9_search"), e("s9_search", "s9_search_reloc", "是 / Yes", "yes"), e("s9_search", "s9_matched_complete", "否 / No", "no"),
+          e("s9_matched_complete", "s9_matched_summary", "是 / Yes", "yes"), e("s9_matched_complete", "s9_full_fallback", "否 / No", "no"), e("s9_matched_summary", "s9_target_change"), e("s9_full_fallback", "s9_target_change"),
           e("s9_search_reloc", "s9_ready", "是 / Yes", "yes"), e("s9_search_reloc", "s9_verify_fail", "否 / No", "no"), e("s9_target_change", "s9_ready", "是 / Yes", "yes"), e("s9_target_change", "s9_verify_fail", "否 / No", "no"),
           e("s9_ready", "s9_workspace", "是 / Yes", "yes"), e("s9_ready", "s9_search_again", "否 / No", "no"), e("s9_search_again", "s9_search_ok"), e("s9_search_ok", "s9_start", "是：重扫", "loop"), e("s9_search_ok", "s9_verify_fail", "否 / No", "no"),
           e("s9_workspace", "s9_intruder"), e("s9_intruder", "s9_budget", "是 / Yes", "yes"), e("s9_intruder", "s9_grasp", "否 / No", "no"), e("s9_budget", "s9_clear", "是 / Yes", "yes"), e("s9_budget", "s9_verify_fail", "否 / No", "no"), e("s9_clear", "s9_clear_ok"), e("s9_clear_ok", "s9_start", "是：重扫", "loop"), e("s9_clear_ok", "s9_verify_fail", "否 / No", "no")
@@ -1088,23 +1412,30 @@
       s1_more: "NumPy boolean masks classify the whole image at once; there is no Python per-pixel loop.",
       s1_output: "The function packages target points, per-object clutter clouds, camera evidence, and covered workspace cells for fusion.",
 
-      s2_start: "The scene-perception entry point initializes view history, failed-view history, fused points, and active-view audit state.",
-      s2_single: "Single-view mode truncates the bootstrap pose list to its first observation pose.",
-      s2_next_boot: "This loop gate selects the next unattempted bootstrap view until the initial pose list is exhausted.",
-      s2_guard_on: "Observed-path checking is enabled only after at least one usable object observation exists.",
-      s2_path_safe: "Forward kinematics and observed occupancy test whether the interpolated joint path remains collision-free.",
-      s2_reject_pre: "An unsafe camera path is rejected before motion, recorded as failed, and returns zero observed points.",
-      s2_move: "The robot moves to the scan command and settles while a live contact guard monitors target and clutter contact.",
-      s2_contact: "This execution-time gate detects whether scan motion touched any protected observed object.",
-      s2_retreat: "After scan contact, the arm retreats to the saved scan-start posture so observation cannot become an accidental push.",
-      s2_capture: "At a safe pose, the wrist camera captures one RGB-D view and restores any temporary field-of-view change afterward.",
-      s2_append: "The successful view is appended, all target and per-object points are fused again, and observed occupancy is rebuilt.",
-      s2_boot_done: "The bootstrap loop either requests another base view or advances to hidden-target evaluation.",
-      s2_hidden_survey: "A coverage-driven wide survey starts only when the target remains sparse and active multi-view perception is enabled.",
-      s2_survey_done: "Wide survey stops only when both workspace coverage and the minimum number of independent successful views are satisfied.",
-      s2_survey_next: "The next survey pose maximizes newly covered workspace cells using robot kinematics and camera frustum prediction.",
-      s2_home_safe: "After survey, observed-path safety decides whether the arm may return to the common HOME planning seed.",
-      s2_ready: "The latest fused scan and environment-survey audit are returned to occupancy, completion, and active-view planning.",
+      s2_start: "Each perception cycle starts with empty view outputs and fresh visit, failure, and active-view audit state; pre-clear point clouds are not carried across a scene action.",
+      s2_boot_rule: "Single-view mode, or enabled global coverage NBV with active perception, truncates bootstrap to HOME. Only the compatibility path keeps the configured base-view list.",
+      s2_boot_home: "Dynamic global exploration starts from one HOME RGB-D observation instead of replaying a preset scan sequence.",
+      s2_boot_legacy: "The configured bootstrap list remains available only for compatibility when dynamic global coverage NBV is not controlling the scan.",
+      s2_boot_capture: "Bootstrap observations use the same observed-occupancy path guard and live contact guard as later views; contact causes retreat rather than accidental pushing.",
+      s2_revisit_requested: "A normal post-clear cycle may carry source view names, joint poses, and original camera FOV values for matched verification.",
+      s2_revisit: "HOME-equivalent key views reuse the new HOME frame; every other saved direction must pass the unchanged path and contact guards before capture.",
+      s2_initial_merge: "All successful current-cycle views are fused into target points, per-object clouds, measured workplane cells, obstacle footprints, provenance, occupancy, and uncertainty.",
+      s2_need_survey: "Workspace exploration runs only when target evidence is below the minimum and hidden-survey, active-view, and multi-view gates are enabled.",
+      s2_global_enabled: "When global coverage NBV is enabled, online unknown-grid planning runs before any fixed environment pose fallback.",
+      s2_dynamic_state: "Measured plane cells and confident obstacle footprints form accounted coverage; theoretical frustum coverage alone never marks a cell observed.",
+      s2_target_found: "Direct target evidence stops global exploration immediately, avoiding camera motion performed only to improve a coverage statistic.",
+      s2_coverage_met: "Coverage completion requires both the configured accounted-cell ratio and enough distinct successful observations.",
+      s2_dynamic_budget: "The online view loop cannot exceed GLOBAL_VIEW_MAX_VIEWS and records view_budget_exhausted when the budget ends.",
+      s2_plan_dynamic: "Unknown-cell frontiers generate look-at camera poses online, followed by camera IK, unknown-workplane height, observed occupancy path, repeat-view, and expected-gain filtering.",
+      s2_dynamic_candidate: "No candidate that is safe, reachable, non-repeated, and informative ends online planning with no_safe_dynamic_candidate.",
+      s2_dynamic_capture: "A selected online pose is executed under the normal guards, then real RGB-D evidence rebuilds coverage and measures actual newly accounted cells.",
+      s2_real_gain: "Actual cell gain, rather than predicted gain, determines whether the low-gain counter is cleared or incremented.",
+      s2_low_patience: "Repeated low-gain views stop global exploration; otherwise failed directions are suppressed and planning continues from the updated unknown grid.",
+      s2_dynamic_done: "The dynamic audit preserves each frontier, expected and actual gain, before/after coverage, planning time, scene epoch, and stop reason.",
+      s2_fixed_needed: "Fixed env poses are allowed only when target evidence is still insufficient, dynamic coverage is incomplete, and the explicit fallback switch is enabled.",
+      s2_fixed_survey: "The bounded compatibility fallback selects from base and supplemental env pose pools under coverage, distinct-view, path-safety, and attempt limits.",
+      s2_home_safe: "Only the fixed survey attempts HOME recovery, and only when the latest observed occupancy permits that path.",
+      s2_ready: "The returned scan includes fused observations, per-view metadata, dynamic or fallback survey audit, and any post-clear matched-view audit.",
 
       s3_start: "Observed occupancy is built independently for each named object cloud to preserve separation between adjacent blockers.",
       s3_points: "Any non-empty finite cloud is accepted; one or two points use conservative geometric fallback behavior.",
@@ -1203,12 +1534,20 @@
       s8_acted: "A successful action returns immediately; a failed action may advance to a capability-compatible fallback.",
       s8_fallback: "The action list is exhausted only after every allowed fallback has been attempted.",
       s8_failed: "Failure preserves assessment, partial action records, and per-action failure details.",
-      s8_success: "Successful clearing creates pending_clear and requires a fresh perception cycle.",
+      s8_success: "Successful ordinary clearing stores a key-view revisit plan, a matched-view target baseline, and a full fused baseline in pending_clear before starting a fresh perception cycle.",
 
-      s9_start: "Every post-clear cycle reruns the full RGB-D and active-view pipeline rather than reusing old grasp candidates.",
+      s9_start: "After an ordinary clear, the next cycle scans from HOME and safely revisits the pre-clear camera directions that contributed the most target evidence. It then rebuilds RGB-D occupancy and uncertainty without reusing old grasp candidates.",
+      s9_call: "The orchestration loop passes pending_clear.target_revisit_views into a fresh perceive_easy_scene call; search clears and legacy pending state may provide no plan.",
+      s9_home: "Every cycle first obtains a new HOME RGB-D frame through the normal path and live-contact guards.",
+      s9_has_plan: "A non-empty revisit plan identifies the pre-clear source directions needed for matched verification.",
+      s9_revisit: "Saved non-HOME directions are re-executed with their original FOV and unchanged safety guards; unsafe views are skipped rather than forced.",
+      s9_rebuild: "HOME, successful revisits, and any necessary active views are fused again before occupancy, completion, blockers, and uncertainty are rebuilt.",
       s9_search: "Search clears and ordinary clears use different post-action verification gates.",
       s9_search_reloc: "Search relocation must be re-observed within thirty millimetres of the planned XY placement.",
-      s9_target_change: "Ordinary clear verification checks target center shift, point retention, and XY overlap.",
+      s9_matched_complete: "Matched verification is available only when every requested source view is represented in the current cycle and at least three matched target points exist.",
+      s9_matched_summary: "The post-clear target summary is built only from current observations associated with the requested pre-clear source directions.",
+      s9_full_fallback: "When matched views are unavailable, legacy-compatible verification compares the saved and current full fused summaries and explicitly logs full_scan_fallback.",
+      s9_target_change: "Ordinary clear verification first compares target clouds from matched pre/post key camera directions, then checks center shift, point retention, and XY overlap. This avoids comparing a fused multi-view cloud with one HOME frame.",
       s9_verify_fail: "A failed relocation or target-change check ends the episode with an explicit reason.",
       s9_ready: "Target evidence must be usable and reveal-space clearing must no longer be required.",
       s9_search_again: "An unresolved target may trigger another size-aware search clear while action budget remains.",
@@ -1270,20 +1609,27 @@
       s1_output: "Output Single-View Cloud",
 
       s2_start: "Enter Scene Perception",
-      s2_single: "Single-View Mode?",
-      s2_next_boot: "More Bootstrap Views?",
-      s2_guard_on: "Use Observed Path Guard?",
-      s2_path_safe: "Observed Path Safe?",
-      s2_reject_pre: "Reject View Before Motion",
-      s2_move: "Move and Settle at Scan Pose",
-      s2_contact: "Contact During Scan Motion?",
-      s2_retreat: "Retreat to Scan Start",
-      s2_capture: "Capture Current RGB-D View",
-      s2_append: "Append View and Re-Fuse",
-      s2_boot_done: "Bootstrap Complete?",
-      s2_hidden_survey: "Run Hidden-Target Survey?",
-      s2_survey_done: "Coverage and View Count Met?",
-      s2_survey_next: "Select Maximum-Coverage View",
+      s2_boot_rule: "Single Mode or Dynamic Global NBV?",
+      s2_boot_home: "Keep HOME Bootstrap Only",
+      s2_boot_legacy: "Keep Compatibility Bootstrap List",
+      s2_boot_capture: "Capture and Fuse Bootstrap",
+      s2_revisit_requested: "Post-Clear Key-View Plan Available?",
+      s2_revisit: "Revisit Pre-Clear Key Directions",
+      s2_initial_merge: "Fuse All Current Observations",
+      s2_need_survey: "Need Active Workspace Exploration?",
+      s2_global_enabled: "Dynamic Global Coverage NBV Enabled?",
+      s2_dynamic_state: "Rebuild Measured Workspace Coverage",
+      s2_target_found: "Enough Direct Target Evidence?",
+      s2_coverage_met: "Coverage and Distinct Views Met?",
+      s2_dynamic_budget: "Dynamic View Budget Available?",
+      s2_plan_dynamic: "Plan Online View From Unknown Frontier",
+      s2_dynamic_candidate: "Safe Informative Dynamic Candidate?",
+      s2_dynamic_capture: "Execute Dynamic View and Measure Coverage",
+      s2_real_gain: "Actual Cell Gain Sufficient?",
+      s2_low_patience: "Low-Gain Patience Exhausted?",
+      s2_dynamic_done: "Record Dynamic NBV Audit",
+      s2_fixed_needed: "Bounded Fixed Fallback Required?",
+      s2_fixed_survey: "Run Bounded Fixed-View Fallback",
       s2_home_safe: "Safe Path Back to HOME?",
       s2_ready: "Output Latest Fused Scan",
 
@@ -1387,8 +1733,16 @@
       s8_success: "Record Pending Clear and Rescan",
 
       s9_start: "Begin Next Orchestration Cycle",
+      s9_call: "Pass Key-View Plan to Perception",
+      s9_home: "Capture Fresh HOME RGB-D",
+      s9_has_plan: "Key-View Revisit Plan Available?",
+      s9_revisit: "Safely Revisit Key Camera Directions",
+      s9_rebuild: "Re-Fuse and Rebuild Planning State",
       s9_search: "Search Clear?",
       s9_search_reloc: "Search Relocation Within 30 mm?",
+      s9_matched_complete: "All Requested Source Views Matched?",
+      s9_matched_summary: "Build Matched-View Target Summary",
+      s9_full_fallback: "Use Full-Scan Compatibility Fallback",
       s9_target_change: "Target Change Acceptable?",
       s9_verify_fail: "Post-Clear Verification Failed",
       s9_ready: "Target Ready and Reveal Resolved?",
@@ -1456,10 +1810,1134 @@
     const catalogResultCount = document.getElementById("catalog-result-count");
     const catalogPayload = window.PROJECT_SYMBOL_CATALOG || { meta: {}, entries: [] };
     const catalogEntries = Array.isArray(catalogPayload.entries) ? catalogPayload.entries : [];
+    const storyPage = document.getElementById("story-page");
+    const storySteps = document.getElementById("story-steps");
+
+    /*
+     * Detailed storylines mirror the current runtime, not an idealized design.
+     * Each localized step names the real functions and distinguishes hard
+     * rejection gates from soft ranking terms.
+     *
+     * 详细故事线忠实描述当前运行时，而不是理想化设计。每一步都标出真实
+     * 函数，并明确区分“直接淘汰候选”的硬门控与“只影响排序”的软评分。
+     */
+    const storylineData = {
+      known: {
+        label: {
+          en: "Target observed: target-aware NBV",
+          zh: "已观测目标：目标导向 NBV",
+        },
+        steps: [
+          {
+            title: { en: "Capture the one preset HOME view", zh: "采集唯一预设的 HOME 视角" },
+            brief: { en: "HOME initializes evidence; it is not the NBV result", zh: "HOME 只负责启动观测，不是 NBV 选择结果" },
+            summary: {
+              en: "With global coverage NBV enabled, the normal observation list is deliberately truncated to its first entry: HOME + OBSERVATION_OFFSETS['home']. This is the only preset view in the normal dynamic path. Every later view is computed from the RGB-D evidence produced here.",
+              zh: "启用全局覆盖 NBV 时，常规观察列表会被明确截断为第一项：HOME + OBSERVATION_OFFSETS['home']。这是正常动态流程中唯一的预设视角；之后的每个视角都必须依据本次 RGB-D 证据在线计算。",
+            },
+            functions: ["robot_observation.observation_qposes()", "robot_observation._offset_qposes()", "workflow.capture_view()", "clutter_perception.perceive_current_view()"],
+            inputs: {
+              en: ["Configured HOME = [pan, lift, elbow, wrist, wrist_roll, gripper] and a zero 'home' offset", "Robot joint limits, wrist RGB-D camera, and geom-id segmentation"],
+              zh: ["配置的 HOME = [pan, lift, elbow, wrist, wrist_roll, gripper] 与全零 home 偏移", "机器人关节限位、腕部 RGB-D 相机和 geom-id 分割"],
+            },
+            process: {
+              en: ["Build named bootstrap commands as clip(HOME + offset, joint limits).", "Because GLOBAL_COVERAGE_NBV_ENABLED is true, keep qposes[:1], so left_pan/high/wrist_roll are not automatically executed.", "Move to HOME with the live contact guard.", "Render aligned RGB, depth, and segmentation; back-project valid pixels into world XYZ and store the actual camera pose."],
+              zh: ["按 clip(HOME + offset, 关节限位) 建立具名启动指令。", "由于 GLOBAL_COVERAGE_NBV_ENABLED 为真，只保留 qposes[:1]，因此不会自动执行 left_pan/high/wrist_roll。", "带实时接触守卫移动到 HOME。", "渲染对齐的 RGB、深度和分割图，把有效像素反投影到世界坐标 XYZ，并保存真实相机位姿。"],
+            },
+            decisions: {
+              en: ["This step does not choose the second view.", "A guarded contact rejects HOME capture and prevents it from creating geometry.", "Invalid depth, platform-outside points, and unmatched segmentation pixels are discarded."],
+              zh: ["本步骤不负责选择第二个视角。", "若触发接触守卫，则拒绝 HOME 采集，不让它产生几何。", "无效深度、平台外点和没有匹配分割的像素会被丢弃。"],
+            },
+            outputs: {
+              en: ["Exactly one preset view record in the normal NBV path", "HOME target points, per-object obstacle points, camera pose, workspace cells, and visited-qpose history"],
+              zh: ["正常 NBV 路径中的恰好一条预设视角记录", "HOME 目标点、逐物体障碍点、相机位姿、工作区网格和已访问 qpose 历史"],
+            },
+            formula: null,
+            next: {
+              en: "HOME evidence is fused and measured. Only after that measurement can the workflow decide whether a second, autonomous view is needed.",
+              zh: "系统先融合并测量 HOME 证据；只有完成这一步后，工作流才能判断是否需要第二个自主视角。",
+            },
+          },
+          {
+            title: { en: "Fuse points and estimate uncertainty", zh: "融合点云并估计不确定性" },
+            brief: { en: "Separate observed evidence from planning completion", zh: "区分真实观测与规划补全" },
+            summary: {
+              en: "Views are fused by object identity. The target keeps a real visible cloud for GraspNet and a conservative planning cloud for collision reasoning. Obstacles become voxel occupancy and robust OBB evidence.",
+              zh: "各视角按物体身份分别融合。目标保留供 GraspNet 使用的真实可见点云，同时建立只用于碰撞推理的保守规划点云；障碍则形成体素占用和稳健 OBB 证据。",
+            },
+            functions: ["clutter_perception.merge_views()", "workflow.complete_scan()", "observed_occupancy.build_observed_occupancy()", "active_view_planning.target_surface_uncertainty()"],
+            inputs: {
+              en: ["Every successful per-view target/object cloud", "Source view names, workspace coverage cells, and camera poses"],
+              zh: ["所有成功视角的目标/逐物体点云", "来源视角名称、工作区覆盖网格和相机位姿"],
+            },
+            process: {
+              en: ["Voxel-deduplicate target and obstacle points while retaining source-view evidence.", "Build robust occupancy, OBB, confidence, and uncertainty for every observed obstacle.", "Estimate target bounds and six-face coverage; identify faces with weak real point support.", "Build planning completion only for planning and safety checks."],
+              zh: ["对目标和障碍点做体素去重，同时保留来源视角证据。", "为每个观测障碍建立稳健占用、OBB、置信度和不确定标记。", "估计目标边界和六个面的覆盖，找出真实点支持不足的面。", "只为规划与安全检查建立补全点云。"],
+            },
+            decisions: {
+              en: ["Too few target points: switch to hidden-target search instead of inventing a target completion.", "Unknown ratio above the configured limit, a grasp blocker, or uncertain relevant occupancy requests another view."],
+              zh: ["目标点过少：切换到隐藏目标搜索，不凭空补出目标。", "未知比例超过门限、存在抓取阻挡物或相关占用不确定时，请求下一视角。"],
+            },
+            outputs: {
+              en: ["Visible target cloud, planning target cloud, obstacle occupancies, and workspace coverage", "unknown_surface_ratio, unknown_faces, target_center, and occluded_by"],
+              zh: ["可见目标点云、规划目标点云、障碍占用和工作区覆盖", "unknown_surface_ratio、unknown_faces、target_center 和 occluded_by"],
+            },
+            formula: {
+              en: "unknown_surface_ratio = unsupported estimated surface / estimated target surface",
+              zh: "unknown_surface_ratio = 缺少真实点支持的估计表面 / 目标估计总表面",
+            },
+            next: {
+              en: "The workflow now evaluates a dedicated scan-continuation gate. It does not generate the next pose until this gate requests one.",
+              zh: "工作流随后评估专门的继续扫描门控；只有该门控提出请求后，系统才生成下一姿态。",
+            },
+          },
+          {
+            title: { en: "Decide whether a second autonomous view is needed", zh: "判断是否需要第二个自主视角" },
+            brief: { en: "Route by measured evidence, not by scene name", zh: "依据观测证据分流，而不是依据场景名称" },
+            summary: {
+              en: "The second view is conditional. If HOME contains too few target points, the workflow enters hidden-target workspace exploration. If the target is visible, it requests target-aware NBV only while target-surface uncertainty, a first grasp-boundary blocker check, or relevant occupancy uncertainty remains.",
+              zh: "第二个视角不是必然执行。若 HOME 中目标点不足，工作流进入隐藏目标工作区探索；若目标已经可见，则只有目标表面仍不确定、需要首次抓取边界检查，或相关障碍占用仍不确定时，才请求目标导向 NBV。",
+            },
+            functions: ["workflow.perceive_easy_scene()", "active_view_planning.target_surface_uncertainty()", "workspace_nbv.global_exploration_required()"],
+            inputs: {
+              en: ["HOME target-point count and min_target_points", "unknown_surface_ratio, max_unknown_surface_ratio = 0.35, grasp_blockers, occupancy_uncertain, and active-view iteration index"],
+              zh: ["HOME 目标点数和 min_target_points", "unknown_surface_ratio、max_unknown_surface_ratio = 0.35、grasp_blockers、occupancy_uncertain 和主动视角轮次"],
+            },
+            process: {
+              en: ["If target_points < min_target_points, mark target evidence insufficient and route to the hidden-target storyline.", "Otherwise intersect occupancy_uncertain with currently relevant grasp blockers.", "Set keep_scanning when unknown_surface_ratio > 0.35, when a blocker needs its first observation-derived boundary view, or when a relevant occupancy remains uncertain.", "If none applies, stop scanning and proceed without a second view."],
+              zh: ["若 target_points < min_target_points，标记目标证据不足，并转到隐藏目标故事线。", "否则把 occupancy_uncertain 与当前相关 grasp_blockers 取交集。", "当 unknown_surface_ratio > 0.35、障碍需要首次观测边界视角，或相关占用仍不确定时，设置 keep_scanning。", "若条件均不成立，则不执行第二视角，直接结束扫描。"],
+            },
+            decisions: {
+              en: ["Visible target does not automatically mean 'scan again'.", "A grasp blocker requests one boundary-oriented active view; continuing beyond that requires low actual gain or another unresolved condition.", "The maximum known-target active-view budget is four views."],
+              zh: ["看到目标并不自动意味着“再扫一次”。", "抓取阻挡物会请求一次边界导向主动视角；若想继续，必须出现真实低收益或其它未解决条件。", "已知目标主动视角预算最多为四个视角。"],
+            },
+            outputs: {
+              en: ["One of three routes: stop scanning, known-target dynamic NBV, or hidden-target workspace NBV", "A concrete reason recorded in active_view_search"],
+              zh: ["三种路线之一：停止扫描、已知目标动态 NBV、隐藏目标工作区 NBV", "写入 active_view_search 的具体原因"],
+            },
+            formula: {
+              en: "known-target keep_scanning = (unknown_ratio > 0.35) OR (grasp_blocker AND first/low-gain retry) OR relevant occupancy_uncertain",
+              zh: "已知目标 keep_scanning = (未知比例 > 0.35) OR (存在抓取阻挡物且为首次/低收益重试) OR 相关占用不确定",
+            },
+            next: {
+              en: "For the known-target route, the current missing surfaces and target-blocker geometry generate observation intentions online.",
+              zh: "进入已知目标路线后，系统根据当前缺失表面和目标-障碍几何在线生成观察意图。",
+            },
+          },
+          {
+            title: { en: "Generate target-aware observation intentions", zh: "生成目标导向观察意图" },
+            brief: { en: "Convert missing surfaces and blockers into directions", zh: "把缺失表面和遮挡关系变成方向" },
+            summary: {
+              en: "The planner first creates geometric intentions, not joint commands. Missing target side normals request views from unsupported faces. Up to three nearby observed blockers add directions that inspect the target-blocker boundary from the front, rear, rear diagonals, and both sides.",
+              zh: "规划器首先生成几何观察意图，而不是直接生成关节指令。缺少点支持的目标侧面法向会提出观察请求；最多三个邻近已观测障碍会加入从正面、后方、后方斜角和左右两侧检查目标-障碍边界的方向。",
+            },
+            functions: ["active_view_planning.target_surface_uncertainty()", "active_view_planning._face_coverage()", "active_view_planning._candidate_directions()"],
+            inputs: {
+              en: ["unknown_faces with face weights and target center", "Nearest observed grasp blockers and current robot/HOME seeds"],
+              zh: ["带缺失权重的 unknown_faces 与目标中心", "最近的已观测抓取阻挡物以及当前/HOME IK 初值"],
+            },
+            process: {
+              en: ["Divide each estimated target face into a 3×3 support grid and measure point-backed coverage.", "Sort faces by unknown weight; take at most four horizontal faces and skip z_min/z_max.", "For each of the three nearest blockers, derive toward, behind, behind-left, behind-right, left, and right directions from target-to-blocker geometry.", "Normalize directions and remove any new direction whose dot product with an existing one exceeds 0.96."],
+              zh: ["把每个估计目标面划分为 3×3 支持网格，并测量真实点支持覆盖。", "按未知权重排序；最多取四个水平面，并跳过 z_min/z_max。", "对最近三个障碍，根据目标到障碍几何生成 toward、behind、behind-left、behind-right、left 和 right 方向。", "归一化方向；若新方向与已有方向点积超过 0.96，则去重。"],
+            },
+            decisions: {
+              en: ["A face family already suppressed by a low-gain real scan is removed before pose construction.", "No pose is selected here; face weights only express how strongly each region needs observation.", "Vertical top/bottom templates are skipped because the support plane hides the bottom and blocker-aware Cartesian views handle looking over the top."],
+              zh: ["之前真实扫描低收益而被封禁的面族，会在姿态构造前被移除。", "此处不会选择任何姿态；面权重只表示该区域需要观察的程度。", "跳过上下竖直模板，因为底面被支撑面遮挡，而越障观察由障碍感知的笛卡尔视角处理。"],
+            },
+            outputs: {
+              en: ["A deduplicated list of (face label, unit direction, unknown weight)", "Separate missing-surface and occlusion-boundary intention families"],
+              zh: ["去重后的 (面标签, 单位方向, 未知权重) 列表", "相互独立的缺失表面意图族和遮挡边界意图族"],
+            },
+            formula: null,
+            next: {
+              en: "The next step converts each intention into one or more reachable wrist-camera joint poses.",
+              zh: "下一步把每个观察意图转换为一个或多个可达的腕部相机关节姿态。",
+            },
+          },
+          {
+            title: { en: "Convert intentions into reachable camera qposes", zh: "把观察意图转换为可达相机 qpose" },
+            brief: { en: "Surface families and blocker-aware poses use different constructors", zh: "表面族与障碍感知姿态使用不同构造方式" },
+            summary: {
+              en: "Missing-surface directions become direction-dependent joint families around HOME. Occlusion intentions instead create explicit over/left/right camera positions from the observed target and blocker geometry, point the wrist camera at the target, and solve camera-pose IK from two seeds.",
+              zh: "缺失表面方向会变成围绕 HOME 的方向相关关节族；遮挡意图则根据已观测目标与障碍几何显式生成越障、左侧和右侧相机位置，让腕部相机朝向目标，并使用两个初值求解相机位姿 IK。",
+            },
+            functions: ["active_view_planning._qposes_from_direction()", "active_view_planning.known_target_vantage_specs()", "active_view_planning.camera_pose_ik()"],
+            inputs: {
+              en: ["Deduplicated face/direction/weight intentions", "Target centre, blocker OBB bounds, robot joint limits, current qpos, and HOME"],
+              zh: ["去重后的面/方向/权重意图", "目标中心、障碍 OBB 边界、机器人关节限位、当前 qpos 和 HOME"],
+            },
+            process: {
+              en: ["For a missing surface, map direction components into pan, lift, elbow, wrist, and roll offsets, then create mid/high/roll variants around HOME.", "Clip every joint-family pose to the six joint limits.", "For each of the three nearest blockers, compute its radial half-width and tangent half-width from the observed OBB.", "Place cameras above the blocker and at left/right tangent offsets; set look_at = observed target centre.", "Solve each Cartesian camera goal from HOME and current-qpos seeds; choose the solution minimizing position_error + 0.08×angular_error."],
+              zh: ["对缺失表面，把方向分量映射为 pan、lift、elbow、wrist 和 roll 偏移，再围绕 HOME 生成 mid/high/roll 变体。", "把每个关节族姿态裁剪到六关节限位。", "对最近三个障碍，由观测 OBB 计算径向半宽和切向半宽。", "在障碍上方及左右切向偏移处放置相机，并设置 look_at = 已观测目标中心。", "分别用 HOME 和当前 qpos 求解笛卡尔相机目标，选择 position_error + 0.08×angular_error 最小的解。"],
+            },
+            decisions: {
+              en: ["Reject Cartesian solutions with position error > 30 mm or angular error > 0.22 rad.", "If at least one geometry-aligned occlusion pose survives, legacy occlusion joint templates are not allowed to compete.", "Only when every Cartesian occlusion pose fails does the direction-derived joint-template family become a reachability fallback."],
+              zh: ["拒绝位置误差 > 30 mm 或角度误差 > 0.22 rad 的笛卡尔解。", "只要至少一个几何对齐遮挡姿态存活，旧的遮挡关节模板就不得参与竞争。", "只有全部笛卡尔遮挡姿态失败时，方向生成的关节模板族才作为可达性回退。"],
+            },
+            outputs: {
+              en: ["Named qpose candidates carrying face, reason, and face_weight metadata", "Explicit camera-pose IK errors for blocker-aware candidates"],
+              zh: ["携带 face、reason 和 face_weight 元数据的具名 qpose 候选", "障碍感知候选的明确相机位姿 IK 误差"],
+            },
+            formula: {
+              en: "over_z = max(blocker_top + 80 mm, target_z + 105 mm, 205 mm)\nIK choice = argmin(position_error + 0.08 × angular_error)",
+              zh: "over_z = max(障碍顶面 + 80 mm, 目标_z + 105 mm, 205 mm)\nIK 选择 = argmin(位置误差 + 0.08 × 角度误差)",
+            },
+            next: {
+              en: "The qposes are still only hypotheses. The planner now predicts what each camera would actually see through the observed obstacle occupancy.",
+              zh: "这些 qpose 仍只是候选假设；规划器随后根据已观测障碍占用预测每个相机真正能看到什么。",
+            },
+          },
+          {
+            title: { en: "Predict visibility and score every qpose", zh: "预测可见性并为每个 qpose 评分" },
+            brief: { en: "Estimate information before moving the real robot", zh: "在真实移动前估计信息收益" },
+            summary: {
+              en: "Each qpose is installed in a scratch robot state so the planner can compute its wrist-camera frustum without moving the live scene. Estimated target-surface samples are projected through that camera, and observed obstacle occupancy removes line-of-sight rays before the information score is calculated.",
+              zh: "系统把每个 qpose 安装到独立 scratch 机器人状态中，无需移动真实场景即可计算腕部相机视锥。估计目标表面采样点投影到该相机后，再由已观测障碍占用移除被遮挡射线，最后计算信息收益分数。",
+            },
+            functions: ["active_view_planning.rank_active_view_candidates()", "active_view_planning._target_surface_samples()", "active_view_planning._candidate_target_visibility()"],
+            inputs: {
+              en: ["Candidate qposes, current workspace cells, target surface samples, and obstacle occupancy", "Visited names/qposes, failed face families, min_view_gain, and camera intrinsics"],
+              zh: ["候选 qpose、当前工作区网格、目标表面采样和障碍占用", "已访问名称/qpose、失败面族、min_view_gain 和相机内参"],
+            },
+            process: {
+              en: ["Reject an identical name or a qpose within 0.10 joint-space distance of a visited view.", "Install only robot joints in scratch MjData; object truth state is not copied into policy inputs.", "Compute new workspace-frustum cells plus target and target-blocker-boundary overlap.", "Sample all six faces of the observation-derived target box and test which samples fall inside the camera frustum.", "Use obstacle AABBs as broad phase and 5 mm dilated occupancy voxels as final ray blockers.", "Apply the 5% surface-frustum and 10% line-of-sight floors, then calculate expected_gain."],
+              zh: ["拒绝同名候选，或与已访问视角关节空间距离小于 0.10 的 qpose。", "只在 scratch MjData 中安装机器人关节；物体真值状态不会复制进策略输入。", "计算新增工作区视锥网格，以及目标区和目标-障碍边界区重叠。", "对观测推导目标包围盒的六个面采样，并判断哪些采样点落入相机视锥。", "先用障碍 AABB 做粗筛，再用 5 mm 膨胀占用体素做最终射线遮挡判断。", "应用 5% 表面视锥和 10% 视线比例下限，再计算 expected_gain。"],
+            },
+            decisions: {
+              en: ["Hard removal here: visited name, near-repeat qpose, suppressed face family, failed Cartesian IK, or zero usable visibility.", "workspace_gain and the 0.25 occlusion bonus are soft ordering terms, not motion-safety certificates.", "A candidate may score highly yet still be rejected later by the real observed-path guard."],
+              zh: ["本阶段硬移除：名称已访问、qpose 近重复、面族已封禁、笛卡尔 IK 失败或有效可见性为零。", "workspace_gain 和 0.25 遮挡奖励只是软排序项，不是运动安全认证。", "候选即使分数很高，之后仍可能被真实观测路径守卫拒绝。"],
+            },
+            outputs: {
+              en: ["One ActiveViewCandidate record per scorable qpose with all visibility components", "A descending ranked list; up to 12 entries are written to debug JSON"],
+              zh: ["每个可评分 qpose 的 ActiveViewCandidate 记录及全部可见性分量", "按分数降序的列表；最多 12 条写入调试 JSON"],
+            },
+            formula: {
+              en: "visibility_score = visible unblocked target samples / all target samples\nuncertainty_gain = clamp(0.75 × face_weight + occlusion_bonus + 0.10 × workspace_gain)\nexpected_gain = clamp(uncertainty_gain × visibility_score − repeat_penalty)",
+              zh: "visibility_score = 未遮挡可见目标采样 / 全部目标采样\nuncertainty_gain = clamp(0.75 × 面缺失权重 + 遮挡奖励 + 0.10 × 工作区收益)\nexpected_gain = clamp(uncertainty_gain × 可见性分数 − 重复惩罚)",
+            },
+            next: {
+              en: "Only after every survivor has a comparable score does the workflow choose the second view and attempt its real motion.",
+              zh: "只有所有存活候选都有可比较分数后，工作流才选择第二视角并尝试真实运动。",
+            },
+          },
+          {
+            title: { en: "Select top-1 and execute the guarded second view", zh: "选择 top-1 并安全执行第二视角" },
+            brief: { en: "Ranking chooses information; capture_view certifies motion", zh: "排序选择信息，capture_view 认证运动" },
+            summary: {
+              en: "Candidates are sorted by expected_gain descending. The first candidate at or above 0.12 becomes the autonomous second view. Selection still does not authorize motion: capture_view checks the interpolated joint path against observed occupancy and monitors live contacts while moving.",
+              zh: "候选按 expected_gain 降序排序，第一个达到 0.12 的候选成为自主第二视角。但“被选中”仍不等于允许运动：capture_view 会用已观测占用检查插值关节路径，并在移动时监视实时接触。",
+            },
+            functions: ["active_view_planning.rank_active_view_candidates()", "workflow.capture_view()", "observed_path_safety.check_observed_joint_path()", "evaluate_grasp_shapes.move_to()"],
+            inputs: {
+              en: ["Ranked ActiveViewCandidate list and min_view_gain = 0.12", "Current live qpos, selected qpos, observed occupancy, and target/clutter contact geom ids"],
+              zh: ["已排序 ActiveViewCandidate 列表和 min_view_gain = 0.12", "当前实时 qpos、选中 qpos、已观测占用和目标/障碍接触 geom id"],
+            },
+            process: {
+              en: ["Sort by score descending and choose the first candidate with score ≥ 0.12.", "Write the top candidate and the first 12 ranking records to the active-view debug audit.", "Interpolate current→selected qpos against observed occupancy before motion.", "Move under a live target/clutter contact guard.", "If contact occurs, stop, retreat to the scan-start qpos, mark the name failed, and do not capture or merge a view.", "If motion remains safe, settle, capture RGB-D, and append the view to visited history."],
+              zh: ["按分数降序排序，选择第一个 score ≥ 0.12 的候选。", "把 top 候选及前 12 条排序记录写入主动视角调试审计。", "运动前用已观测占用检查当前→选中 qpos 的插值路径。", "带目标/障碍实时接触守卫移动。", "若发生接触，立即停止并退回扫描起始 qpos，把名称标记失败，且不采集、不融合该视角。", "若运动始终安全，则稳定、采集 RGB-D，并把该视角加入已访问历史。"],
+            },
+            decisions: {
+              en: ["No candidate ≥ 0.12: stop with no_safe_or_informative_view.", "Path collision: skip_before_motion.", "Live contact: active_view_path_collision and retreat.", "Thus 'best' means highest predicted information among scored poses, while execution safety remains a separate veto."],
+              zh: ["没有候选达到 0.12：以 no_safe_or_informative_view 停止。", "路径碰撞：skip_before_motion。", "实时接触：active_view_path_collision 并撤回。", "因此“最佳”表示可评分姿态中预测信息最高，执行安全仍保留独立否决权。"],
+            },
+            outputs: {
+              en: ["One executed autonomous second view, or an explicit selection/path/contact failure", "A new RGB-D record only when both pre-motion and live guards pass"],
+              zh: ["一个已执行的自主第二视角，或明确的选择/路径/接触失败", "只有运动前与实时守卫都通过时才产生新的 RGB-D 记录"],
+            },
+            formula: {
+              en: "selected = first(sort(candidates, key = −expected_gain)) with expected_gain ≥ 0.12",
+              zh: "selected = 按 −expected_gain 排序后第一个 expected_gain ≥ 0.12 的候选",
+            },
+            next: {
+              en: "The real RGB-D result, not the predicted score, determines whether this face family helped and whether another autonomous view is needed.",
+              zh: "该面族是否真正有用、是否还需下一个自主视角，均由真实 RGB-D 结果而非预测分数决定。",
+            },
+          },
+          {
+            title: { en: "Execute, measure actual gain, and replan", zh: "执行、测量真实收益并重规划" },
+            brief: { en: "Close the prediction-to-observation loop", zh: "闭合预测到真实观测的反馈环" },
+            summary: {
+              en: "After guarded motion, the system measures what the camera actually added. A low-yield view suppresses both its exact name and its face family, forcing the next iteration to explore a genuinely different explanation.",
+              zh: "经过受保护运动后，系统测量相机实际新增了什么。低收益视角会同时封禁其精确名称和所属面族，迫使下一轮探索真正不同的方向。",
+            },
+            functions: ["workflow.capture_view()", "clutter_perception.merge_views()", "workflow.complete_scan()", "active_view_planning.rank_active_view_candidates()"],
+            inputs: {
+              en: ["Selected qpose and its predicted score components", "Fresh target/clutter points returned by the real RGB-D pipeline"],
+              zh: ["选中 qpose 及其预测评分分量", "真实 RGB-D 管线返回的新目标/障碍点"],
+            },
+            process: {
+              en: ["Run observed path safety and live contact guards, then capture the selected view.", "Count target points in this individual RGB-D view; the current implementation does not subtract points already seen by HOME for this low-gain test.", "Merge all views again and recompute occupancy and target uncertainty from scratch.", "If the individual view contains fewer than ACTIVE_VIEW_MIN_FACE_POINTS, add candidate.name and candidate.face to suppression sets, then regenerate and rerank the pool."],
+              zh: ["执行观测路径安全和实时接触守卫，再采集选中视角。", "统计该单独 RGB-D 视角中的目标点；当前低收益判定不会减去 HOME 已经看到的重复点。", "重新融合全部视角，并从头计算占用和目标不确定性。", "若该单独视角目标点少于 ACTIVE_VIEW_MIN_FACE_POINTS，则把 candidate.name 和 candidate.face 加入封禁集合，再重新生成并排序候选池。"],
+            },
+            decisions: {
+              en: ["Stop when uncertainty resolves.", "Continue when unknown ratio remains high, a blocker still requests a boundary view, or relevant occupancy is uncertain.", "Stop with an explicit reason when no candidate survives, low gain persists, or the active-view budget is exhausted."],
+              zh: ["不确定性解决时停止。", "未知比例仍高、阻挡物仍要求边界视角或相关占用不确定时继续。", "没有存活候选、持续低收益或主动视角预算耗尽时，带明确原因停止。"],
+            },
+            outputs: {
+              en: ["Updated fused scan and per-iteration actual evidence", "selected_views, low_gain_views, exhausted, and stop_reason audit fields"],
+              zh: ["更新后的融合扫描与逐轮真实观测证据", "selected_views、low_gain_views、exhausted 和 stop_reason 审计字段"],
+            },
+            formula: {
+              en: "low_gain = target points in this view < ACTIVE_VIEW_MIN_FACE_POINTS (= 12)",
+              zh: "low_gain = 该视角内目标点数 < ACTIVE_VIEW_MIN_FACE_POINTS (= 12)",
+            },
+            next: {
+              en: "Once scanning stops, the fresh scene enters the target-workspace gate. Clearing, if needed, must be followed by another key-direction rescan before grasping.",
+              zh: "扫描停止后，最新场景进入目标工作区门控。如需清障，抓取前必须再次执行关键方向重扫。",
+            },
+          },
+          {
+            title: { en: "Hand off to clearing or grasp planning", zh: "转入清障或抓取规划" },
+            brief: { en: "Route with fresh geometry; do not hide downstream pipelines", zh: "依据最新几何分流，不再压缩后续流水线" },
+            summary: {
+              en: "Target-aware NBV ends with a routing decision, not an immediate grasp. The latest observed occupancy is tested against the 60 mm target workspace. Intruders enter the full Clearing storyline; an empty workspace enters the independent Grasping storyline.",
+              zh: "目标导向 NBV 以一次分流判断结束，而不是立即抓取。系统用最新观测占用检查 60 mm 目标工作区；存在侵入物时进入完整“清障”故事线，工作区为空时进入独立“抓取”故事线。",
+            },
+            functions: ["push_planning.target_workspace_blockers()", "workflow.execute_size_aware_clear()", "workflow.select_target_revisit_views()", "workflow.select_candidate_with_easy_constraints()"],
+            inputs: {
+              en: ["Fresh target planning cloud and obstacle occupancies", "Candidate grasp corridor, clearing audit, and episode-wide contact history"],
+              zh: ["最新目标规划点云和障碍占用", "候选抓取通道、清障审计和整回合接触历史"],
+            },
+            process: {
+              en: ["Compute target_workspace_blockers from the current target centre and observed occupancies.", "If blockers remain, preserve key source views, execute one bounded clearing action, invalidate the old scene epoch, and rescan.", "If no blocker remains, freeze the current visible target cloud as GraspNet input and transfer control to grasp candidate generation.", "Keep the whole-episode disturbance ledger alive across either route."],
+              zh: ["根据当前目标中心和观测占用计算 target_workspace_blockers。", "若仍有障碍，则保存关键来源视角、执行一次有界清障、使旧 scene epoch 失效并重扫。", "若没有障碍，则把当前可见目标点云作为 GraspNet 输入，并把控制权交给抓取候选生成。", "两条路线都继续保留整回合扰动账本。"],
+            },
+            decisions: {
+              en: ["Any blocker inside the protected workspace vetoes grasp planning.", "Any physical clearing action vetoes reuse of pre-clear clouds and grasp candidates.", "Detailed action selection is documented under Clearing; detailed candidate generation and lift verification are documented under Grasping."],
+              zh: ["任何进入保护工作区的障碍都会否决抓取规划。", "任何物理清障动作都会否决清障前点云与抓取候选的复用。", "具体动作选择见“清障”；候选生成与抬升验证见“抓取”。"],
+            },
+            outputs: {
+              en: ["A route to clearing or grasping with a fresh scene epoch", "Preserved key-view and episode-audit state"],
+              zh: ["带最新 scene epoch 的清障或抓取路线", "保留的关键视角与整回合审计状态"],
+            },
+            formula: null,
+            next: {
+              en: "Continue in the Clearing or Grasping tab. Neither branch may bypass post-action observation and episode-level safety evidence.",
+              zh: "请继续阅读“清障”或“抓取”标签；两条分支都不能绕过动作后观测和整回合安全证据。",
+            },
+          },
+        ],
+      },
+      hidden: {
+        label: {
+          en: "Target hidden: workspace exploration and reveal",
+          zh: "目标隐藏：工作区探索与空间揭露",
+        },
+        steps: [
+          {
+            title: { en: "Detect missing target evidence", zh: "确认目标证据不足" },
+            brief: { en: "Do not invent a target position", zh: "不凭空假设目标位置" },
+            summary: {
+              en: "Bootstrap scans see obstacles but too few target points. The planner records what the camera has accounted for, then switches from target-surface completion to workspace exploration.",
+              zh: "基础扫描看到了障碍，但目标点不足。规划器先记录相机已经解释过的空间，再从目标表面补全切换到工作区探索。",
+            },
+            functions: ["workspace_nbv.global_exploration_required()", "workspace_nbv.build_workspace_coverage()", "clutter_perception.merge_views()"],
+            inputs: {
+              en: ["Fused target point count and min_target_points", "Observed workplane cells, free-space rays, object occupancy, and successful source views"],
+              zh: ["融合目标点数与 min_target_points", "已观测工作平面网格、自由空间射线、物体占用和成功来源视角"],
+            },
+            process: {
+              en: ["Merge bootstrap evidence without reading MuJoCo target body/qpos truth.", "Classify cells as observed plane, occupied, ray-accounted, or still unknown.", "Count distinct successful views so a single wide image cannot falsely complete the survey."],
+              zh: ["融合基础观测，禁止读取 MuJoCo 目标 body/qpos 真值。", "把网格分为已观测平面、被占用、射线已解释和尚未解释。", "统计不同的成功视角，防止单张广角图错误地完成普查。"],
+            },
+            decisions: {
+              en: ["Enough real target points: leave global exploration and join target-aware NBV.", "Otherwise continue until target evidence, accounted coverage, low-gain patience, candidate exhaustion, or view budget stops the loop."],
+              zh: ["真实目标点足够：离开全局探索并进入目标导向 NBV。", "否则持续探索，直到目标证据、已解释覆盖、低收益耐心、候选耗尽或视角预算触发停止。"],
+            },
+            outputs: {
+              en: ["WorkspaceCoverageState with accounted_cells, unknown_cells, and successful_distinct_views", "A sensor-derived reason to explore; no guessed target pose"],
+              zh: ["包含 accounted_cells、unknown_cells 和 successful_distinct_views 的 WorkspaceCoverageState", "由传感器证据产生的探索理由，不包含猜测目标位姿"],
+            },
+            formula: null,
+            next: {
+              en: "Unknown cells are grouped into frontiers that can be approached from already observed free space.",
+              zh: "未知网格会被组成可从已知自由空间一侧观察的 frontier。",
+            },
+          },
+          {
+            title: { en: "Build workspace frontiers", zh: "建立工作区 frontier" },
+            brief: { en: "Turn unknown cells into inspectable regions", zh: "把未知网格变成可检查区域" },
+            summary: {
+              en: "Connected unknown cells form frontiers. Each frontier stores its centre, boundary cells, and a direction pointing from known free space toward the unknown region.",
+              zh: "相连的未知网格组成 frontier。每个 frontier 保存中心、边界网格，以及从已知自由空间指向未知区域的方向。",
+            },
+            functions: ["workspace_nbv.build_workspace_frontiers()", "workspace_nbv._cell_neighbors()", "workspace_nbv._cell_centers()"],
+            inputs: {
+              en: ["Unknown workplane cells and grid shape/resolution", "Observed-plane cells surrounding each unknown component"],
+              zh: ["未知工作平面网格及其形状/分辨率", "包围各未知连通块的已观测平面网格"],
+            },
+            process: {
+              en: ["Find connected components in the unknown grid.", "Extract component boundary cells adjacent to accounted space.", "Compute centre_xy and known_side_direction.", "Sort larger frontiers first with a deterministic id tie-break."],
+              zh: ["在未知网格中寻找连通分量。", "提取与已解释空间相邻的分量边界网格。", "计算 centre_xy 和 known_side_direction。", "优先排列较大的 frontier，并用确定性 id 打破平局。"],
+            },
+            decisions: {
+              en: ["No frontier means the workspace is already accounted for.", "Tiny or disconnected regions remain separate; the planner does not merge them by scene name."],
+              zh: ["没有 frontier 表示工作区已被解释。", "小型或不相连区域保持独立；规划器不会按场景名称合并。"],
+            },
+            outputs: {
+              en: ["Ordered WorkspaceFrontier records derived from current coverage", "A geometric target for online camera-pose generation"],
+              zh: ["由当前覆盖生成的有序 WorkspaceFrontier 记录", "用于在线生成相机位姿的几何目标"],
+            },
+            formula: null,
+            next: {
+              en: "Each leading frontier generates several camera directions and heights; these are candidates, not a preset execution sequence.",
+              zh: "每个优先 frontier 生成多个相机方向和高度；它们只是候选，不是预设执行顺序。",
+            },
+          },
+          {
+            title: { en: "Generate frontier camera candidates", zh: "生成 frontier 相机候选" },
+            brief: { en: "Derive poses online from current unknown geometry", zh: "根据当前未知几何在线推导姿态" },
+            summary: {
+              en: "For each selected frontier, the planner creates four horizontal viewing directions and two camera heights. Camera look-at points come from the frontier centre, so candidate positions change when the observed unknown region changes.",
+              zh: "对每个选中 frontier，规划器生成四个水平观察方向和两个相机高度。相机 look-at 来自 frontier 中心，因此候选位置会随当前未知区域变化。",
+            },
+            functions: ["workspace_nbv._vantage_specs()", "active_view_planning.camera_pose_ik()", "workspace_nbv._frontier_joint_candidates()"],
+            inputs: {
+              en: ["Leading frontiers, platform bounds, and work-centre position", "Current robot qpos and HOME as independent IK seeds"],
+              zh: ["优先 frontier、平台边界和工作区中心", "当前机器人 qpos 与 HOME 两个独立 IK 初值"],
+            },
+            process: {
+              en: ["Create known-side, two tangent-biased, and inward radial camera directions.", "Use distances 75/95 mm and heights 225/270 mm, clipped around platform bounds.", "Coarse-sort specs by frontier size/boundary support before expensive IK.", "Solve Cartesian camera pose from current and HOME; if all deep poses fail, derive pan from frontier bearing for the joint-family fallback."],
+              zh: ["生成已知侧、两个切向偏置和向内径向相机方向。", "使用 75/95 mm 距离和 225/270 mm 高度，并限制在平台周围。", "昂贵 IK 前，先按 frontier 大小/边界支持进行粗排序。", "分别从当前和 HOME 求解笛卡尔相机位姿；若全部失败，再按 frontier 方位生成关节族 fallback。"],
+            },
+            decisions: {
+              en: ["Candidate counts are limited by GLOBAL_CANDIDATE_MAX_FRONTIERS and GLOBAL_CANDIDATE_MAX_IK.", "The fallback remains online and frontier-derived; it is not a named fixed-view script."],
+              zh: ["候选数量受 GLOBAL_CANDIDATE_MAX_FRONTIERS 和 GLOBAL_CANDIDATE_MAX_IK 限制。", "fallback 仍由当前 frontier 在线推导，不是固定命名视角脚本。"],
+            },
+            outputs: {
+              en: ["A bounded candidate pool with camera_position, look_at, frontier_id, and coarse score", "Two IK solutions per Cartesian spec before best-error selection"],
+              zh: ["带 camera_position、look_at、frontier_id 和粗分数的有限候选池", "每个笛卡尔候选的两个 IK 解，随后选误差更小者"],
+            },
+            formula: {
+              en: "coarse_score = frontier_cell_count + 0.2 × boundary_cell_count − direction/height tie-break",
+              zh: "coarse_score = frontier 网格数 + 0.2 × 边界网格数 − 方向/高度平局修正",
+            },
+            next: {
+              en: "The coarse list now enters strict kinematic, path, frustum, LOS, and gain filtering.",
+              zh: "粗排列表随后进入严格的运动学、路径、视锥、LOS 和收益过滤。",
+            },
+          },
+          {
+            title: { en: "Filter and rank workspace candidates", zh: "过滤并排序工作区候选" },
+            brief: { en: "Select one best frontier view", zh: "选出一个最佳 frontier 视角" },
+            summary: {
+              en: "Every candidate must survive seven hard checks before scoring. The score then balances genuinely new visible cells, coverage of the intended frontier, viewpoint diversity, and joint motion cost.",
+              zh: "每个候选在评分前必须通过七类硬检查。最终分数平衡真正可见的新网格、目标 frontier 覆盖、视角多样性和关节运动代价。",
+            },
+            functions: ["workspace_nbv.plan_next_workspace_view()", "observed_path_safety.check_observed_joint_path()", "observed_path_safety.check_known_free_joint_path()", "workspace_nbv._candidate_visible_cells()", "workspace_nbv._visible_after_los()"],
+            inputs: {
+              en: ["Candidate specs, observed occupancy voxels, known-free cells, and visited history", "Camera model, planning time budget, and gain/IK/repeat thresholds"],
+              zh: ["候选规格、观测占用体素、已知自由网格和访问历史", "相机模型、规划时间预算以及收益/IK/重复门限"],
+            },
+            process: {
+              en: ["Reject planning-timeout, visited-name, IK-error, and near-repeat candidates.", "Reject paths intersecting observed occupancy.", "Reject paths that cross workspace cells not yet demonstrated free.", "Project unknown cells into the candidate frustum and remove rays blocked by observed occupancy.", "Reject zero-visible-cell and below-minimum-gain candidates.", "Score every survivor, sort by (-score, name), and choose ranked[0]."],
+              zh: ["拒绝规划超时、名称已访问、IK 误差和近重复候选。", "拒绝与观测占用相交的路径。", "拒绝穿过尚未被证明自由的工作区网格的路径。", "把未知网格投影到候选视锥，并移除被观测占用遮挡的射线。", "拒绝没有可见新网格或低于最低收益的候选。", "为所有存活候选评分，按 (-score, name) 排序并选择 ranked[0]。"],
+            },
+            decisions: {
+              en: ["Cartesian IK error must remain below configured position and angular limits.", "Joint distance from every visited qpose must exceed GLOBAL_VIEW_REPEAT_JOINT_DISTANCE.", "expected_gain must exceed GLOBAL_VIEW_MIN_EXPECTED_GAIN.", "No survivor returns no_safe_dynamic_candidate instead of forcing a motion."],
+              zh: ["笛卡尔 IK 误差必须低于配置的位置和角度上限。", "候选与每个已访问 qpose 的关节距离必须超过 GLOBAL_VIEW_REPEAT_JOINT_DISTANCE。", "expected_gain 必须达到 GLOBAL_VIEW_MIN_EXPECTED_GAIN。", "没有存活候选时返回 no_safe_dynamic_candidate，不强制执行运动。"],
+            },
+            outputs: {
+              en: ["Selected WorkspaceViewCandidate plus the complete ranked and rejected audits", "Each rejection includes an explicit reason such as ik_error, repeat_qpose, unsafe path, or no_visible_unknown_cells"],
+              zh: ["选中的 WorkspaceViewCandidate，以及完整 ranked/rejected 审计", "每项淘汰包含明确原因，例如 ik_error、repeat_qpose、不安全路径或 no_visible_unknown_cells"],
+            },
+            formula: {
+              en: "expected_gain = LOS-visible new cells / all workspace cells\nfrontier_ratio = visible cells in chosen frontier / frontier cells\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × diversity − 0.15 × motion_cost\nselection = first candidate after sort by (-score, name)",
+              zh: "expected_gain = LOS 可见新网格 / 全部工作区网格\nfrontier_ratio = 选中 frontier 内可见网格 / frontier 总网格\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × 多样性 − 0.15 × 运动代价\n选择 = 按 (-score, name) 排序后的第一个候选",
+            },
+            next: {
+              en: "The winner is executed through capture_view(). The predicted cells are then compared with newly accounted cells from actual RGB-D.",
+              zh: "胜出候选通过 capture_view() 执行；随后将预测网格与真实 RGB-D 新增的已解释网格比较。",
+            },
+          },
+          {
+            title: { en: "Measure exploration progress", zh: "测量探索实际进展" },
+            brief: { en: "Stop or replan from real coverage", zh: "根据真实覆盖停止或重规划" },
+            summary: {
+              en: "After each workspace view, coverage is rebuilt from sensor evidence. A view that looked useful but added too few cells is marked failed; repeated low gain stops exploration instead of wasting motion.",
+              zh: "每个工作区视角执行后，都从传感器证据重建覆盖。预测有用但新增网格过少的视角会被标记失败；连续低收益会停止探索，避免浪费运动。",
+            },
+            functions: ["workflow.run_global_coverage_nbv()", "workspace_nbv.build_workspace_coverage()", "workspace_nbv.global_exploration_required()"],
+            inputs: {
+              en: ["Coverage state before and after the selected view", "Actual merged RGB-D view count and newly accounted cell ids"],
+              zh: ["选中视角执行前后的覆盖状态", "实际融合 RGB-D 视角数与新增已解释网格 id"],
+            },
+            process: {
+              en: ["Rebuild WorkspaceCoverageState after capture.", "Count actual_new_accounted_cells and log predicted versus actual gain.", "Add low-yield candidate names to failed_active_view_names.", "Reset low-gain patience only when actual cell gain recovers."],
+              zh: ["采集后重新建立 WorkspaceCoverageState。", "统计 actual_new_accounted_cells，并记录预测与真实收益。", "把低收益候选名称加入 failed_active_view_names。", "只有真实网格收益恢复时才重置低收益耐心。"],
+            },
+            decisions: {
+              en: ["Stop immediately when enough real target evidence appears.", "Otherwise stop on accounted coverage goal plus distinct-view requirement, persistent low gain, no safe candidate, or view budget."],
+              zh: ["真实目标证据足够时立即停止。", "否则在已解释覆盖目标+不同视角要求、持续低收益、无安全候选或视角预算触发时停止。"],
+            },
+            outputs: {
+              en: ["Per-view decision record with coverage_before/after and actual_new_accounted_cells", "target_found, coverage_met, view_names, attempts, and stop_reason"],
+              zh: ["包含 coverage_before/after 和 actual_new_accounted_cells 的逐视角决策记录", "target_found、coverage_met、view_names、attempts 和 stop_reason"],
+            },
+            formula: {
+              en: "actual_gain = |accounted_cells_after − accounted_cells_before|",
+              zh: "actual_gain = |扫描后已解释网格 − 扫描前已解释网格|",
+            },
+            next: {
+              en: "If the target remains hidden and dynamic exploration did not meet coverage, the implementation exposes one bounded fixed-view fallback before building search shadows.",
+              zh: "若目标仍隐藏且动态探索未达到覆盖要求，当前实现会明确进入一次有界固定视角回退，然后才建立搜索阴影。",
+            },
+          },
+          {
+            title: { en: "Use the bounded fixed survey only as fallback", zh: "仅把固定广角普查作为有界回退" },
+            brief: { en: "Preset env_* poses are transparent and secondary", zh: "预设 env_* 姿态必须透明且只居次位" },
+            summary: {
+              en: "The hidden-target path is not purely dynamic in all failure cases. When frontier NBV still sees too few target points and fails the 95% coverage goal, GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED permits a bounded pool of preset env_* poses. The pool order is not executed blindly: each round selects the pose predicted to add the most uncovered platform cells.",
+              zh: "隐藏目标路线在所有失败情况下并非完全动态。当 frontier NBV 后目标点仍不足且未达到 95% 覆盖目标时，GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED 允许使用一个有界的预设 env_* 姿态池。系统不会盲目按列表顺序执行，而是每轮选择预计新增未覆盖平台网格最多的姿态。",
+            },
+            functions: ["workflow.run_hidden_target_environment_survey()", "robot_observation.environment_qposes()", "workflow.predicted_environment_cells()", "observed_path_safety.check_observed_joint_path()"],
+            inputs: {
+              en: ["Dynamic coverage audit, current covered cells, visited qposes/names, and failed view names", "Preset base/supplemental env_* pools and 130° temporary camera FOV"],
+              zh: ["动态覆盖审计、当前已覆盖网格、已访问 qpose/名称和失败视角名称", "预设基础/补充 env_* 候选池和临时 130° 相机视场角"],
+            },
+            process: {
+              en: ["Enter only when target_points < min_target_points and dynamic coverage_met is false.", "Remove failed names and qposes within 0.10 joint distance of a visited pose.", "Predict each remaining pose's visible platform cells with robot kinematics and the 130° frustum.", "Rank by most new cells, then shortest current joint motion, then name; execute ranked[0] through capture_view().", "Try the base pool first, then at most eight supplemental attempts.", "After the survey, return to HOME only if the observed-occupancy path and live contact guard permit it."],
+              zh: ["只有 target_points < min_target_points 且动态 coverage_met 为假时才进入。", "移除失败名称和与已访问姿态关节距离小于 0.10 的 qpose。", "用机器人运动学和 130° 视锥预测每个剩余姿态可见的平台网格。", "按新增网格最多、当前关节运动最短、名称排序，选择 ranked[0] 并通过 capture_view() 执行。", "先尝试基础池，再最多尝试八个补充候选。", "普查结束后，只有已观测占用路径和实时接触守卫都允许时才返回 HOME。"],
+            },
+            decisions: {
+              en: ["Stop when coverage ≥ 0.95 and at least three survey views succeeded.", "This fallback is not the learned or dynamic NBV result; it is retained for bounded recovery and is logged as dynamic_then_fixed_fallback.", "Failure still does not authorize simulator truth or a case-specific target location."],
+              zh: ["覆盖率 ≥ 0.95 且至少三个普查视角成功时停止。", "该回退不是学习或动态 NBV 的结果；它只用于有界恢复，并记录为 dynamic_then_fixed_fallback。", "即使失败，也不允许读取仿真真值或场景特定目标位置。"],
+            },
+            outputs: {
+              en: ["coverage_ratio, successful/attempted views, selected preset names, and returned_home", "Fresh RGB-D evidence or an explicit fixed-fallback exhaustion"],
+              zh: ["coverage_ratio、成功/尝试视角数、选中的预设名称和 returned_home", "新的 RGB-D 证据或明确的固定回退耗尽结果"],
+            },
+            formula: {
+              en: "preset selection key = (−predicted new cells, joint motion from current, name)",
+              zh: "预设候选选择键 = (−预计新增网格, 相对当前关节运动, 名称)",
+            },
+            next: {
+              en: "Whether or not the fallback helped, the next optical stage reasons about shadow volumes behind observed occluders.",
+              zh: "无论固定回退是否有效，下一光学阶段都会对已观测遮挡物后方的阴影体积进行推理。",
+            },
+          },
+          {
+            title: { en: "Search behind observed occluders", zh: "搜索已观测遮挡物后方" },
+            brief: { en: "Inspect hypotheses without simulator truth", zh: "不使用仿真真值检查假设空间" },
+            summary: {
+              en: "Search volumes are projected behind visible clutter. Union and per-blocker camera poses look into those volumes, then use a hidden-target visibility score rather than the normal known-surface score.",
+              zh: "系统在可见障碍后方投射搜索体积。联合与逐障碍相机位姿看向这些体积，并使用隐藏目标可见性分数，而不是已知目标表面分数。",
+            },
+            functions: ["active_view_planning.target_search_hypotheses()", "active_view_planning._rank_target_search_candidates()", "active_view_planning.target_search_union_vantage()", "active_view_planning._candidate_target_visibility()"],
+            inputs: {
+              en: ["Observed clutter bounds, camera position, workspace coverage, and occupancy voxels", "Visited qposes/names and search-volume surface samples"],
+              zh: ["观测障碍边界、相机位置、工作区覆盖和占用体素", "已访问 qpose/名称及搜索体积表面采样"],
+            },
+            process: {
+              en: ["Create sensor-derived shadow volumes behind likely occluders.", "Generate one union vantage when several shadows can be inspected together, plus per-blocker alternatives.", "Aim each candidate at its search volume with camera look-at IK.", "Estimate frustum, LOS-visible volume, overlap, and workspace gain; rank descending."],
+              zh: ["在可能遮挡物后方生成基于传感器的阴影体积。", "多个阴影可共同观察时生成一个联合视角，同时保留逐障碍备选。", "使用相机 look-at IK 让每个候选朝向搜索体积。", "估计视锥、LOS 可见体积、重叠和工作区收益，并按降序排列。"],
+            },
+            decisions: {
+              en: ["Reject look-at error above 0.28 rad, repeated poses, and candidates already visited.", "Target-search mode uses a zero selection gain floor so low predicted visibility does not incorrectly authorize early stopping."],
+              zh: ["拒绝 look-at 误差超过 0.28 rad、重复姿态和已访问候选。", "目标搜索模式使用零选择收益下限，避免低预测可见性错误地允许提前停止。"],
+            },
+            outputs: {
+              en: ["Ranked target-search candidates with occluding blocker names and visible-volume metrics", "Fresh target evidence, or a documented exhaustion of safe optical search"],
+              zh: ["带遮挡物名称和可见体积指标的目标搜索候选排序", "新的目标证据，或安全光学搜索已耗尽的明确记录"],
+            },
+            formula: {
+              en: "score = clamp(0.82 × visible_search_volume + 0.12 × search_overlap + 0.06 × workspace_gain)",
+              zh: "score = clamp(0.82 × 可见搜索体积 + 0.12 × 搜索区重叠 + 0.06 × 工作区收益)",
+            },
+            next: {
+              en: "Only after optical search is exhausted may the reveal-space gate consider moving an observed occluder.",
+              zh: "只有光学搜索耗尽后，空间揭露门控才会考虑移动已观测遮挡物。",
+            },
+          },
+          {
+            title: { en: "Reveal space, rescan, and rejoin target-aware NBV", zh: "揭露空间、重扫并回到目标导向 NBV" },
+            brief: { en: "Physical clearing is a guarded fallback", zh: "物理清障是受保护的回退路径" },
+            summary: {
+              en: "The system moves an observed likely occluder only when active viewing cannot reveal the target. The action invalidates stale geometry, triggers a complete rescan, and then rejoins the known-target storyline when real target points appear.",
+              zh: "只有主动观察无法揭露目标时，系统才移动已观测的可能遮挡物。动作会使旧几何失效并触发完整重扫；真实目标点出现后，再回到已知目标故事线。",
+            },
+            functions: ["blocker_action_policy.assess_blocker_action()", "workflow.execute_size_aware_clear()", "workflow.select_target_revisit_views()", "workflow.complete_scan()", "active_view_planning.rank_active_view_candidates()"],
+            inputs: {
+              en: ["Exhausted active-view audit and observed likely_occluders", "Obstacle occupancy/OBB confidence, platform bounds, target-search shadows, and robot state"],
+              zh: ["已耗尽的主动视角审计和观测 likely_occluders", "障碍占用/OBB 置信度、平台边界、目标搜索阴影和机器人状态"],
+            },
+            process: {
+              en: ["Gate reveal on insufficient target evidence plus exhausted safe viewing.", "Choose guarded push for suitable large stable blockers or relocation for suitable small graspable blockers.", "Execute one action while monitoring path, contact, effort, and non-target motion.", "Discard all stale grasp/clear plans and rescan the changed scene.", "Revisit key pre-clear directions; when target points become sufficient, run target-aware missing-surface NBV and fresh grasp planning."],
+              zh: ["仅在目标证据不足且安全观察耗尽时允许揭露。", "对适合的大型稳定障碍选择受保护推动，对适合的小型可夹障碍选择搬移。", "执行一次动作并监视路径、接触、努力量和非目标运动。", "丢弃所有过期抓取/清障计划，对变化后的场景重新扫描。", "重访清障前关键方向；目标点足够后执行目标导向缺失面 NBV 和全新抓取规划。"],
+            },
+            decisions: {
+              en: ["No observed, confident, safely movable blocker: fail explicitly rather than using truth or a case-specific action.", "Post-clear observation, not planned displacement, determines whether the target is now available."],
+              zh: ["没有已观测、可信且可安全移动的障碍：明确失败，不使用真值或场景特定动作。", "目标是否可用由清障后的真实观测决定，而不是由计划位移决定。"],
+            },
+            outputs: {
+              en: ["Clearing action audit and a new scene_epoch", "Fresh target/object clouds that re-enter the normal uncertainty, workspace, grasp, and episode-safety gates"],
+              zh: ["清障动作审计和新的 scene_epoch", "重新进入常规不确定性、工作区、抓取和整回合安全门控的最新目标/障碍点云"],
+            },
+            formula: null,
+            next: {
+              en: "The storyline ends in the same grasp and whole-episode audit as the observed-target branch; success never bypasses earlier safety evidence.",
+              zh: "该故事线最终进入与已观测目标分支相同的抓取和整回合审计；成功不会绕过更早的安全证据。",
+            },
+          },
+        ],
+      },
+      clearing: {
+        label: {
+          en: "Clearing: push or relocate an obstacle",
+          zh: "清障：推动或搬移障碍",
+        },
+        steps: [
+          {
+            title: { en: "Identify and rank the relevant blockers", zh: "识别并排序真正相关的障碍" },
+            brief: { en: "Clear only objects that obstruct the current goal", zh: "只处理妨碍当前目标的物体" },
+            summary: {
+              en: "Clearing starts from observed occupancy, not a scene-specific object list. When the target is visible, obstacles intersecting its protected workspace are candidates. During hidden-target reveal, observed likely occluders that cover unexplored search shadows are candidates.",
+              zh: "清障从观测占用出发，而不是读取某个场景专用物体列表。目标可见时，侵入目标保护工作区的障碍成为候选；目标隐藏时，覆盖未探索搜索阴影的已观测疑似遮挡物成为候选。",
+            },
+            functions: ["push_planning.target_workspace_blockers()", "push_planning.blocker_workspace_distance()", "blocker_action_policy.rank_blocker_actions()", "workflow.execute_size_aware_clear()"],
+            inputs: {
+              en: ["Observed target cloud or target-search shadows", "Per-object ObservedOccupancy, likely_occluders, confidence, and platform bounds"],
+              zh: ["已观测目标点云或目标搜索阴影", "逐物体 ObservedOccupancy、likely_occluders、置信度和平台边界"],
+            },
+            process: {
+              en: ["Build a 60 mm target workspace sphere around the robust target-cloud centre when the target is visible.", "Measure each occupancy's closest 3D distance to that centre with its PCA-OBB footprint and support-plane-anchored height.", "Keep blockers whose distance enters the protected radius; for reveal search, keep sensor-derived likely occluders instead.", "Rank implicated occluders first, then certain occupancy, higher confidence, larger footprint, and finally deterministic object name."],
+              zh: ["目标可见时，以目标点云稳健中心建立半径 60 mm 的目标工作区球。", "使用障碍 PCA-OBB 平面轮廓与支撑面锚定高度，计算每个占用到目标中心的最近三维距离。", "保留进入保护半径的障碍；揭露搜索时则保留由传感器推导的 likely_occluders。", "优先排序已确认遮挡者，其次是占用确定、置信度高、占地较大的物体，最后用物体名称确定性打破平局。"],
+            },
+            decisions: {
+              en: ["No relevant observed blocker: return clear_action_unavailable.", "occupancy_uncertain normally triggers another boundary scan; only the hidden-target conservative survey gate may authorize a raw-bounds push.", "The ranking chooses which object to try first, not yet how to move it."],
+              zh: ["没有相关的已观测障碍：返回 clear_action_unavailable。", "occupancy_uncertain 通常触发一次边界补扫；只有隐藏目标的保守普查门控可以允许使用原始边界推动。", "该排序只决定先尝试哪个物体，还没有决定如何移动。"],
+            },
+            outputs: {
+              en: ["An ordered blocker list with the reason each object is implicated", "A selected blocker whose action feasibility is assessed next"],
+              zh: ["带每个物体相关原因的障碍排序列表", "一个进入下一步动作可行性评估的选中障碍"],
+            },
+            formula: {
+              en: "workspace blocker ⇔ distance(target centre, observed occupancy) < 0.060 m\nrank key = implicated → certain → high confidence → large footprint → name",
+              zh: "工作区障碍 ⇔ distance(目标中心, 观测占用) < 0.060 m\n排序键 = 已确认相关 → 占用确定 → 高置信度 → 大占地 → 名称",
+            },
+            next: {
+              en: "The selected blocker's measured width, extent, height, and support ratio decide whether push or pick-and-place is attempted first.",
+              zh: "随后使用选中障碍的宽度、外形尺寸、高度和支撑比，决定先推动还是夹取搬移。",
+            },
+          },
+          {
+            title: { en: "Choose push or pick-and-place", zh: "选择推动还是夹取搬移" },
+            brief: { en: "Use geometry and stability, not a case name", zh: "依据几何与稳定性，而非场景名称" },
+            summary: {
+              en: "The action policy classifies the blocker from its observed OBB and vertical extent. Compact graspable objects prefer relocation; broad, well-supported objects prefer pushing. The policy recommends an order, while the actual push and relocation planners still have authority to reject unsafe actions.",
+              zh: "动作策略依据障碍的观测 OBB 和垂直范围进行分类。紧凑且可夹取的物体优先搬移；底面宽、支撑稳定的物体优先推动。策略只推荐尝试顺序，具体推动与搬移规划器仍可拒绝不安全动作。",
+            },
+            functions: ["blocker_action_policy.assess_blocker_action()", "blocker_action_policy.blocker_push_readiness()", "workflow.execute_size_aware_clear()"],
+            inputs: {
+              en: ["OBB side widths, robust/raw/support-plane height, and footprint area", "75 mm maximum grasp width, compact-object ratio, support ratio, confidence, and feature flags"],
+              zh: ["OBB 两侧宽度、稳健/原始/支撑面高度和占地面积", "75 mm 最大夹持宽度、紧凑物体比例、支撑比、置信度和功能开关"],
+            },
+            process: {
+              en: ["Compute min_width, max_extent, conservative height, footprint, and support_ratio = smaller half-width / half-height.", "Mark graspable when the narrow side fits the gripper; mark small when the largest extent is below the compact threshold.", "Mark push_stable when the support ratio is at least 0.45.", "Choose relocate→push for small graspable objects, push→relocate for stable larger objects, or the only geometrically compatible action.", "At a target-workspace gate, prefer_push may force push first; reveal search normally keeps the size-aware order."],
+              zh: ["计算 min_width、max_extent、保守高度、占地和 support_ratio = 较小半宽 / 半高。", "窄边能进入夹爪时标记 graspable；最大尺寸低于紧凑阈值时标记 small。", "支撑比至少为 0.45 时标记 push_stable。", "小且可夹物体采用搬移→推动；较大且稳定物体采用推动→搬移；否则只保留几何兼容动作。", "目标工作区门控中的 prefer_push 可强制先推；空间揭露搜索通常保留尺寸自适应顺序。"],
+            },
+            decisions: {
+              en: ["Relocation requires a graspable width and a free placement plan.", "Push requires stable support or explicit conservative readiness.", "Failure of the preferred planner advances to its compatible fallback; both failures produce an explicit unavailable reason."],
+              zh: ["搬移要求宽度可夹，并且存在自由放置方案。", "推动要求支撑稳定，或通过显式的保守推动许可。", "首选规划失败后才进入兼容回退；两者都失败时返回明确的 unavailable 原因。"],
+            },
+            outputs: {
+              en: ["preferred_action, fallback_action, graspable, small, push_stable, and a textual reason", "An ordered action list such as [push, relocate] or [relocate, push]"],
+              zh: ["preferred_action、fallback_action、graspable、small、push_stable 和文字原因", "例如 [push, relocate] 或 [relocate, push] 的动作尝试顺序"],
+            },
+            formula: {
+              en: "support_ratio = min(OBB half-widths) / max(height / 2, voxel_size)\npush_stable ⇔ support_ratio ≥ 0.45",
+              zh: "support_ratio = min(OBB 半宽) / max(高度 / 2, 体素尺寸)\npush_stable ⇔ support_ratio ≥ 0.45",
+            },
+            next: {
+              en: "Before planning a single-object push, the workflow checks whether two adjacent large blockers should be treated as one coupled group.",
+              zh: "在规划单物体推动前，工作流会先检查两个相邻大型障碍是否应作为一个耦合整体处理。",
+            },
+          },
+          {
+            title: { en: "Decide whether adjacent blockers form a push group", zh: "判断相邻障碍是否组成整体推动组" },
+            brief: { en: "Group only compatible large objects and contact the taller one", zh: "只组合兼容大型物体，并接触更高者" },
+            summary: {
+              en: "Two nearby large blockers may leave no room for the gripper between them. The workflow therefore tests observed pairs before single-object planning. An eligible pair is pushed as one group only when the gap is small, both objects are large, their heights are comparable, and at least one is relevant to the current target.",
+              zh: "两个相邻大型障碍可能不给夹爪留下从中间进入的空间，因此工作流会在单物体规划前检查观测障碍对。只有间隙小、两个物体都属于大型、高度相近，并且至少一个与当前目标相关时，才把它们作为整体推动。",
+            },
+            functions: ["push_planning.select_adjacent_large_push_group()", "blocker_action_policy.assess_blocker_action()", "push_planning._group_direction_is_transmissive()", "push_planning.adjacent_group_direction_candidates()"],
+            inputs: {
+              en: ["Ranked relevant blockers and all observed clutter occupancies", "Robust OBB gaps, occupancy voxel sizes, support heights, and target-workspace relevance"],
+              zh: ["已排序相关障碍和全部已观测障碍占用", "稳健 OBB 间隙、占用体素尺寸、支撑高度和目标工作区相关性"],
+            },
+            process: {
+              en: ["Enumerate unique observed blocker pairs; require at least one member in the implicated blocker set.", "Reject a pair when either occupancy is missing or either object is classified small.", "Compute robust XY gap, subtract one occupancy voxel per object, and require corrected gap ≤ 18 mm.", "Require shorter support height / taller support height ≥ 0.50.", "Assign the taller observed object as direct contact and the other as passive; names break an exact height tie.", "Rank eligible pairs by smallest gap, both-members-implicated, taller contact, then names."],
+              zh: ["枚举唯一的观测障碍对；要求至少一个成员属于相关障碍集合。", "任一占用缺失或任一物体被判定为小型时拒绝组合。", "计算稳健 XY 间隙，每个物体补偿一个占用体素，并要求修正间隙 ≤ 18 mm。", "要求较矮支撑高度 / 较高支撑高度 ≥ 0.50。", "把观测更高的物体设为直接接触成员，另一个为被动成员；高度完全相同时用名称消歧。", "按间隙最小、两个成员均相关、接触成员更高、名称排序。"],
+            },
+            decisions: {
+              en: ["If the shorter blocker is below half the taller blocker, group pushing is forbidden.", "A group direction must point into the passive member: dot(push_direction, contact→passive) ≥ 0.50.", "When no eligible pair exists, continue with ordinary single-blocker push/relocation planning."],
+              zh: ["若较矮障碍不足较高障碍的一半，则禁止整体推动。", "组合推动方向必须指向被动成员：dot(推动方向, 接触成员→被动成员) ≥ 0.50。", "没有合格障碍对时，继续普通单障碍推动/搬移规划。"],
+            },
+            outputs: {
+              en: ["AdjacentPushGroup(contact, passive, corrected_gap, transfer_direction), or None", "A force-transfer cone used to filter later push directions"],
+              zh: ["AdjacentPushGroup(contact, passive, 修正间隙, 传力方向)，或 None", "供后续推动方向过滤使用的传力锥"],
+            },
+            formula: {
+              en: "height_ratio = min(support heights) / max(support heights) ≥ 0.50\ntransmissive ⇔ push_direction · transfer_direction ≥ 0.50",
+              zh: "height_ratio = min(支撑高度) / max(支撑高度) ≥ 0.50\n可传力 ⇔ 推动方向 · 传力方向 ≥ 0.50",
+            },
+            next: {
+              en: "Single and grouped pushes now use the same direction/distance planner, but a group retains only force-transmissive directions and checks both occupancies.",
+              zh: "单障碍与组合推动随后使用同一方向/距离规划器，但组合推动只保留可传力方向，并同时检查两个占用。",
+            },
+          },
+          {
+            title: { en: "Generate push directions and required distance", zh: "生成推动方向并计算所需距离" },
+            brief: { en: "Move out of the protected workspace, not by a fixed 35 mm", zh: "退出保护工作区，而不是固定推动 35 mm" },
+            summary: {
+              en: "The first direction points from the target centre toward the blocker centre. The planner then adds progressively more tangential alternatives, pure tangents, engagement-relative directions, gripper-axis directions, and world axes. Each direction receives its own minimum distance needed to leave the protected target workspace.",
+              zh: "首个方向从目标中心指向障碍中心。规划器随后加入逐渐偏切向的两侧斜向、纯切向、相对当前接触位置的方向、夹爪轴方向和世界坐标轴方向。每个方向都会单独计算离开目标保护工作区所需的最小距离。",
+            },
+            functions: ["push_planning.plan_local_clear_push()", "push_planning.required_workspace_exit_distance()", "push_planning.workspace_push_planning_radius()", "push_planning._unique_dirs()"],
+            inputs: {
+              en: ["Target workspace centre/radius, blocker OBB, platform bounds, current engagement and gripper axes", "Other obstacle occupancies and optional adjacent-group transfer direction"],
+              zh: ["目标工作区中心/半径、障碍 OBB、平台边界、当前接触方向和夹爪轴", "其它障碍占用及可选的相邻组合传力方向"],
+            },
+            process: {
+              en: ["Start with away = normalize(blocker centre − target centre).", "Add away ± w·tangent for w = 0.35, 0.70, 1.00, 1.50, 2.00, 3.00, then ±tangent.", "Add engagement, jaw-axis, perpendicular-jaw, radial-from-work-centre, and ±X/±Y alternatives; remove nearly duplicate unit directions.", "For each direction, advance the observed OBB virtually until its closest distance reaches the protected radius.", "Reject a direction if distance initially decreases, the platform edge is reached first, or the workspace cannot be cleared."],
+              zh: ["先计算 away = normalize(障碍中心 − 目标中心)。", "加入 away ± w·tangent，其中 w = 0.35、0.70、1.00、1.50、2.00、3.00，再加入 ±tangent。", "继续加入接触相对方向、夹爪轴、夹爪垂线、工作区径向和 ±X/±Y；去除几乎重复的单位方向。", "对每个方向虚拟平移观测 OBB，直到它到目标中心的最近距离达到保护半径。", "若距离开始变小、先到平台边缘或无法清出工作区，则拒绝该方向。"],
+            },
+            decisions: {
+              en: ["The old 35 mm value is only a legacy fallback outside target-workspace planning.", "The normal path uses sampled bracketing plus 18 bisection iterations to find the minimum exit travel.", "For an adjacent-obstacle group, only directions that transmit force into the passive member and preserve a target gap are retained."],
+              zh: ["旧的 35 mm 只是在目标工作区规划之外的兼容回退值。", "正常路径先采样找到跨越区间，再进行 18 次二分求解最小退出位移。", "相邻障碍组合推动时，只保留能把力传给被动物体并保持目标间隙的方向。"],
+            },
+            outputs: {
+              en: ["A direction-specific shove distance or an explicit workspace-exit failure", "An ordered set of geometrically distinct direction/distance pairs"],
+              zh: ["针对每个方向的推动距离，或明确的工作区退出失败原因", "一组有序且几何上互异的方向/距离组合"],
+            },
+            formula: {
+              en: "away = normalize(blocker_xy − target_xy)\nrequired travel d* = min d such that distance(target centre, occupancy translated by d·direction) ≥ workspace radius",
+              zh: "away = normalize(障碍_xy − 目标_xy)\n所需位移 d* = 使 distance(目标中心, 沿 direction 平移 d 后的占用) ≥ 工作区半径 的最小 d",
+            },
+            next: {
+              en: "Each surviving direction defines an upstream object face. The planner must still choose a safe height and lateral point on that face.",
+              zh: "每个存活方向都会定义物体的迎推面；规划器还需在该面上选择安全高度和横向受力位置。",
+            },
+          },
+          {
+            title: { en: "Choose the pushed face and force application point", zh: "选择受推表面与受力点" },
+            brief: { en: "Contact the upstream face with the fixed gripper pad", zh: "用固定夹垫接触迎推面" },
+            summary: {
+              en: "For a candidate direction, the contacted face is the blocker side opposite that direction: pushing toward +Y means approaching the blocker's −Y face. Raw observed points determine the actual upstream surface; contact height is anchored to the workplane and conservative raw top, so a thin top-only cloud cannot place the wrist too low.",
+              zh: "对某个候选方向，受推面是与该方向相反的障碍侧面：若向 +Y 推，就从障碍的 −Y 面接近。系统用原始观测点寻找真实迎推表面；接触高度同时锚定工作平面和保守原始顶面，避免只有顶部薄层点云时把腕部放得过低。",
+            },
+            functions: ["push_planning._observed_upstream_surface()", "push_planning._pad_contact_target()", "push_planning.blocker_push_contact_height()", "push_planning._push_lateral_offsets()"],
+            inputs: {
+              en: ["Raw blocker points, OBB centre/axes/half-widths, selected direction, support plane, and raw top", "Fixed-pad collision geometry, pad depth/gap, gripper axis, and group-contact geometry"],
+              zh: ["障碍原始点、OBB 中心/轴/半宽、选中方向、支撑面和原始顶面", "固定夹垫碰撞几何、夹垫深度/间隙、夹爪轴和组合接触几何"],
+            },
+            process: {
+              en: ["Project raw points onto the push direction and select the upstream percentile/outer surface.", "Place the fixed-pad centre just outside that surface by the pad-contact gap.", "Compute a support-plane-anchored contact Z below the top; use raw vertical extent to prevent underestimating object height.", "Generate centred and small ±lateral offsets along the face, keeping the force line away from an unstable edge.", "Set a moderately closed gripper target (0.28) so the fixed pad, not the root, reaches the block centreline."],
+              zh: ["把原始点投影到推动方向，选取迎推侧的分位数/外表面。", "按夹垫接触间隙，把固定夹垫中心放在该表面外侧。", "计算低于顶面的支撑面锚定接触 Z；使用原始垂直范围避免低估物体高度。", "沿侧面生成居中和小幅 ±横向偏移，使受力线远离不稳定边缘。", "把夹爪设为适度闭合值 0.28，使固定夹垫而不是夹爪根部接近物体中心线。"],
+            },
+            decisions: {
+              en: ["fixed_pad_col is the intended pushing surface; root contact is never planned.", "A tiny root graze may be tolerated only during execution and only below strict motion/force limits.", "Contact points that make the carried force line miss an adjacent group member are rejected for group pushing."],
+              zh: ["fixed_pad_col 是预期推动接触面；系统绝不会把根部接触作为计划动作。", "执行中只允许极轻微的根部擦碰，并且必须低于严格的位移和受力限制。", "组合推动时，若受力线无法传递到相邻被动物体，则拒绝该接触点。"],
+            },
+            outputs: {
+              en: ["A 3D fixed-pad contact pose and several lateral variants on the selected face", "An end-pad position equal to contact plus direction × commanded pad travel"],
+              zh: ["选中侧面上的三维固定夹垫接触姿态及若干横向变体", "末端夹垫位置 = 接触位置 + 方向 × 指令夹垫行程"],
+            },
+            formula: {
+              en: "contact face = argmin projection(raw_points, push_direction)\npad_end = pad_contact + push_direction × commanded_pad_travel",
+              zh: "接触面 = argmin projection(原始点, 推动方向)\n夹垫终点 = 夹垫接触点 + 推动方向 × 指令夹垫行程",
+            },
+            next: {
+              en: "Direction, distance, height, lateral offset, approach gap, wrist tilt, and IK seeds now expand into full motion candidates.",
+              zh: "方向、距离、高度、横向偏移、接近间隙、腕部倾角和 IK 初值随后组合成完整运动候选。",
+            },
+          },
+          {
+            title: { en: "Build and hard-filter complete push trajectories", zh: "建立并硬过滤完整推动轨迹" },
+            brief: { en: "A plausible contact point is not yet an executable push", zh: "合理接触点不等于可执行推动" },
+            summary: {
+              en: "The planner expands each geometric push into above, pre-contact, contact, and end waypoints. Every variant must remain on the platform, avoid the target and unrelated occupancy, satisfy IK, and keep protected robot geometry safe before it can be ranked.",
+              zh: "规划器把每个几何推动扩展为上方、预接触、接触和终点四类 waypoint。每个变体必须留在平台内、避开目标与无关占用、满足 IK，并保证受保护机械结构安全，之后才有资格进入排序。",
+            },
+            functions: ["push_planning.plan_local_clear_push()", "push_planning.push_geometry_path_reason()", "observed_path_safety.check_observed_joint_path()", "push_planning._LocalClearCandidate.full_rank()"],
+            inputs: {
+              en: ["Direction/contact variants, approach gaps/lifts, wrist tilts, jaw-side signs, and deterministic IK seeds", "Target keepout, other occupancy corridors, robot collision geometry, and 8 mm push IK limit"],
+              zh: ["方向/接触变体、接近间隙/抬高、腕部倾角、夹爪侧符号和确定性 IK 初值", "目标保护区、其它占用通道、机器人碰撞几何和 8 mm 推动 IK 上限"],
+            },
+            process: {
+              en: ["Solve IK for above, pre-contact, contact, and end waypoints from several seeds.", "Reject platform-edge violations and directions that fail the workspace-exit test.", "Sweep the target segment and gripper corridor; reject target intrusion or unrelated clutter intersection.", "Check the interpolated robot path and reject root-first contact, forbidden geometry, excessive bounded lag, or IK error above 8 mm.", "Separate full-clear candidates from incremental-progress candidates."],
+              zh: ["用多个初值求解上方、预接触、接触和终点 waypoint 的 IK。", "拒绝越过平台边界或无法退出工作区的方向。", "扫掠目标线段和夹爪通道；拒绝侵入目标或与无关障碍相交。", "检查插值机器人路径；拒绝根部先接触、禁用几何、过大有界滞后或超过 8 mm 的 IK 误差。", "把完整清出候选与仅产生增量进展的候选分开。"],
+            },
+            decisions: {
+              en: ["Any hard guard failure removes the candidate; a high heuristic score cannot restore it.", "Full-clear candidates are preferred. Incremental candidates are considered only when they make verified meaningful progress.", "If no full or incremental candidate survives, push is unavailable and the action policy may try relocation."],
+              zh: ["任何硬守卫失败都会淘汰候选；再高的启发式分数也不能恢复它。", "优先选择完整清出候选；只有能产生经过验证的有效进展时，才考虑增量候选。", "若完整和增量候选都不存在，则推动不可用，动作策略可以尝试搬移。"],
+            },
+            outputs: {
+              en: ["Safe _LocalClearCandidate records with q_above, q_pre, q_contact, q_end, and audit metrics", "Explicit rejection counts by platform, target, clutter, IK, root, path, and workspace reason"],
+              zh: ["包含 q_above、q_pre、q_contact、q_end 和审计指标的安全 _LocalClearCandidate", "按平台、目标、障碍、IK、根部、路径和工作区原因统计的明确淘汰数量"],
+            },
+            formula: {
+              en: "full rank = (max IK error, shove distance, direction order, approach gap, approach lift)\nincremental rank = (−verified progress, max IK error, |lateral offset|, shove distance, ...)",
+              zh: "完整候选排序 = (最大 IK 误差, 推动距离, 方向顺序, 接近间隙, 接近抬高)\n增量候选排序 = (−验证进展, 最大 IK 误差, |横向偏移|, 推动距离, ...)",
+            },
+            next: {
+              en: "The first ranked survivor is executed with live contact, effort, motion-confirmation, and endpoint guards.",
+              zh: "排序第一的存活候选会在实时接触、努力量、运动确认和终点守卫下执行。",
+            },
+          },
+          {
+            title: { en: "Execute a tapered, force-aware push", zh: "执行渐减推力的闭环推动" },
+            brief: { en: "Approach slowly, confirm sliding, then release at the planned point", zh: "慢速接触、确认滑动，并在规划点卸力" },
+            summary: {
+              en: "Execution approaches without contact, establishes pad contact slowly, and then advances toward the planned pad endpoint. Joint effort/current is compared with a no-load baseline to infer loading and sliding. Near the endpoint, command advance and allowed effort shrink so the object stops at the plan instead of being struck through it.",
+              zh: "执行阶段先无接触接近，再缓慢建立夹垫接触，随后朝规划夹垫终点推进。系统把关节努力量/电流与空载基线比较，以推断加载和滑动。靠近终点时，指令前进量和允许努力量同步缩小，使障碍停在规划点，而不是被撞过终点。",
+            },
+            functions: ["push_execution.execute_push_plan()", "push_execution.run_joint_path()", "push_execution.EffortMotionObserver", "push_execution.terminal_push_advance_cap()", "push_execution.terminal_effort_envelope()"],
+            inputs: {
+              en: ["Four push waypoints, selected blocker/pad geom ids, force thresholds, and current/effort feedback", "Observed pad projection and telemetry-only object motion for audit/video"],
+              zh: ["四个推动 waypoint、选中障碍/夹垫 geom id、受力门限和电流/努力量反馈", "观测夹垫投影，以及仅用于审计/视频的物体运动遥测"],
+            },
+            process: {
+              en: ["Move HOME→above→pre-contact under the normal collision guard.", "Advance pre-contact→contact slowly; only the selected blocker may touch the designated pad geometry.", "Sample the no-load effort baseline, detect loading, and infer sliding from effort drop after motion or low-resistance progress.", "During the push, slow command advance when effort rises and reject excessive pad advance without sliding confirmation using the bounded-lag envelope.", "Within the final 12 mm, taper command advance and effort allowance.", "At the planned pad projection, relax the command until effort is below 95% of estimated sliding effort for stable samples, while position error remains within about 1.5 mm."],
+              zh: ["在普通碰撞守卫下执行 HOME→上方→预接触。", "缓慢执行预接触→接触；只有选中障碍可以接触指定夹垫几何。", "采集空载努力量基线，检测加载，并根据物体运动后的努力量下降或低阻力进展推断滑动。", "推动中若努力量升高则减慢指令；若夹垫前进但没有滑动确认，则由有界滞后包络拒绝继续。", "进入最后 12 mm 后，逐渐减小指令前进量和允许努力量。", "到达规划夹垫投影后放松指令，直到努力量连续低于估计滑动努力量的 95%，同时位置误差约不超过 1.5 mm。"],
+            },
+            decisions: {
+              en: ["Abort on excessive force, target/other-object contact, forbidden root contact, or unconfirmed object motion.", "Endpoint shortfall, overshoot, failure to unload friction, or terminal position error is a push failure even if the object moved.", "Simulator object pose is telemetry for validation only; it is not the runtime stop signal."],
+              zh: ["受力过大、接触目标/其它物体、禁用根部接触或物体运动未确认时立即中止。", "终点不足、过冲、无法卸到滑动摩擦力以下或终点位置误差过大，即使物体移动了也判定推动失败。", "仿真物体位姿只用于验证遥测，不作为运行时停止信号。"],
+            },
+            outputs: {
+              en: ["PushExecutionResult with contact, loading/sliding state, force trace, terminal error, and failure reason", "A changed scene that must be rescanned before any old grasp or clearing plan is reused"],
+              zh: ["包含接触、加载/滑动状态、受力轨迹、终点误差和失败原因的 PushExecutionResult", "一个必须重新扫描的变化场景；旧抓取或清障计划不得直接复用"],
+            },
+            formula: {
+              en: "terminal effort limit → 0.95 × estimated sliding effort\nsuccess requires planned pad projection + unloaded effort + terminal position tolerance",
+              zh: "终点努力量上限 → 0.95 × 估计滑动努力量\n成功要求 = 到达规划夹垫投影 + 卸载努力量 + 满足终点位置容差",
+            },
+            next: {
+              en: "If pushing was unavailable and relocation is compatible, the planner tries a guarded pick-and-place. Otherwise it proceeds to post-clear rescanning.",
+              zh: "若推动不可用且搬移兼容，规划器会尝试受保护的夹取放置；否则进入清障后重扫。",
+            },
+          },
+          {
+            title: { en: "Relocate a compact blocker when pushing is unsuitable", zh: "推动不合适时搬移紧凑障碍" },
+            brief: { en: "Pick from the observed sides and place in the nearest free region", zh: "从观测侧面夹取并放到最近自由区" },
+            summary: {
+              en: "Relocation is not a generic escape hatch. The blocker must fit the gripper, provide a stable side-centred bilateral grasp, and have a collision-free placement inside the platform. Pickup, lift, transit, place, and retreat all use the same strict IK and path guards.",
+              zh: "搬移不是无条件回退。障碍必须能进入夹爪、提供侧面居中的双侧稳定夹取，并且平台内存在无碰撞放置点。夹取、抬升、运输、放置和撤离都使用相同的严格 IK 与路径守卫。",
+            },
+            functions: ["blocker_relocation.plan_blocker_relocation()", "blocker_relocation.placement_is_free()", "blocker_relocation_execution.execute_relocation_plan()", "blocker_relocation_execution._pickup_geometry()"],
+            inputs: {
+              en: ["Selected blocker occupancy, target occupancy, other occupancies, robot state, and platform bounds", "20 mm placement grid, OBB axes, grasp-width limit, transport clearance, and observed support plane"],
+              zh: ["选中障碍占用、目标占用、其它占用、机器人状态和平台边界", "20 mm 放置网格、OBB 轴、夹持宽度上限、运输净空和观测支撑面"],
+            },
+            process: {
+              en: ["Generate side-centred pickup directions from the blocker's OBB axes plus small angular offsets.", "Reject grasps wider than the gripper and score reachable bilateral candidates.", "Search the platform on a 20 mm grid; translated OBB corners must stay inside, avoid the target workspace, and avoid every other occupancy.", "Sort placements by short travel and larger target separation.", "Execute prepare→pickup→lift→safe-height transit→place→release→retreat with guarded contacts; only the selected blocker may be contacted during close."],
+              zh: ["由障碍 OBB 轴及小角度偏移生成侧面居中的夹取方向。", "拒绝超过夹爪宽度的方案，并对可达双侧夹取候选评分。", "以 20 mm 网格搜索平台；平移后的 OBB 角点必须留在平台内、避开目标工作区和所有其它占用。", "优先选择运输距离短且离目标更远的放置点。", "在接触守卫下执行准备→夹取→抬升→安全高度运输→放置→松开→撤离；闭合时只允许接触选中障碍。"],
+            },
+            decisions: {
+              en: ["No bilateral grasp: blocker_pick_unavailable.", "No in-bounds free OBB placement: placement_unavailable.", "Target or other-object contact, failed retention, or failed placement verification aborts relocation."],
+              zh: ["没有双侧夹取：blocker_pick_unavailable。", "没有平台内自由 OBB 放置点：placement_unavailable。", "接触目标/其它物体、夹持保持失败或放置验证失败都会中止搬移。"],
+            },
+            outputs: {
+              en: ["RelocationPlan with pickup, lift, transit, place, retreat, and predicted placement occupancy", "Execution result and planned-move audit that distinguishes intentional blocker motion from disturbance"],
+              zh: ["包含夹取、抬升、运输、放置、撤离和预测放置占用的 RelocationPlan", "执行结果和计划搬移审计，用于区分有意搬障碍与意外扰动"],
+            },
+            formula: {
+              en: "placement score = travel distance + 0.02 × grasp width + IK path cost\nchoose the lowest-score fully valid plan",
+              zh: "放置评分 = 运输距离 + 0.02 × 夹持宽度 + IK 路径代价\n选择分数最低且完全有效的方案",
+            },
+            next: {
+              en: "A local RGB-D rescan checks the observed placement. Large disagreement triggers a full scan rather than trusting the command.",
+              zh: "局部 RGB-D 重扫会验证观测放置结果；偏差较大时执行全扫描，而不是相信运动指令。",
+            },
+          },
+          {
+            title: { en: "Rescan, verify clearance, and replan", zh: "重扫、验证净空并重新规划" },
+            brief: { en: "Observed geometry decides whether clearing actually worked", zh: "由新观测判断清障是否真正成功" },
+            summary: {
+              en: "Every physical change invalidates the old scene epoch. The robot revisits important pre-clear directions, fuses fresh RGB-D, rebuilds occupancy, and checks whether the target workspace or hidden search shadow is now clear. A commanded displacement alone never authorizes grasping.",
+              zh: "每次物理变化都会使旧 scene epoch 失效。机器人重访清障前的重要方向，融合最新 RGB-D，重建占用，并检查目标工作区或隐藏搜索阴影是否已清开。仅凭指令位移绝不会直接允许抓取。",
+            },
+            functions: ["workflow.select_target_revisit_views()", "workflow.complete_scan()", "clutter_perception.merge_views()", "push_planning.target_workspace_blockers()", "workflow.relocation_verification_metrics()"],
+            inputs: {
+              en: ["Successful push/relocation audit, pre-clear source views, and new RGB-D observations", "New target/object clouds, occupancy confidence, and whole-episode disturbance ledger"],
+              zh: ["成功推动/搬移审计、清障前来源视角和新 RGB-D 观测", "新的目标/障碍点云、占用置信度和整回合扰动账本"],
+            },
+            process: {
+              en: ["Increment scene_epoch and discard stale grasp, push, relocation, and candidate caches tied to old geometry.", "Revisit the key directions that contributed to target/occluder modelling, then run dynamic NBV when uncertainty remains.", "Fuse only successful safe views and rebuild all ObservedOccupancy records.", "Recompute target workspace blockers or hidden-target search coverage.", "If clear, generate a completely fresh grasp plan; otherwise rank the remaining blockers and begin another bounded clearing cycle."],
+              zh: ["递增 scene_epoch，并丢弃绑定旧几何的抓取、推动、搬移和候选缓存。", "重访曾参与目标/遮挡建模的关键方向；仍有不确定性时继续动态 NBV。", "只融合安全成功的视角，并重建全部 ObservedOccupancy。", "重新计算目标工作区障碍或隐藏目标搜索覆盖。", "若已清开，则生成全新抓取计划；否则重新排序剩余障碍并开始下一次有界清障循环。"],
+            },
+            decisions: {
+              en: ["Observed target workspace still blocked: do not grasp through the obstacle.", "Relocated centre more than 30 mm from the planned observation: fall back to full scanning.", "Stop after the configured scene-organization budget or explicit safety failure; never push an object off the platform."],
+              zh: ["新观测仍显示目标工作区受阻：禁止穿过障碍抓取。", "搬移后观测中心与计划位置偏差超过 30 mm：回退到全扫描。", "达到场景整理预算或发生明确安全失败后停止；绝不把物体推出平台。"],
+            },
+            outputs: {
+              en: ["A verified new scene state and explicit clear/not-clear decision", "Fresh active-view or grasp planning inputs plus complete push/relocation/rescan counters"],
+              zh: ["经过验证的新场景状态及明确的已清开/未清开判断", "新的主动视角或抓取规划输入，以及完整的推动/搬移/重扫计数"],
+            },
+            formula: null,
+            next: {
+              en: "Clearing ends only when sensor-derived geometry shows adequate workspace. The workflow then rejoins target-aware scanning and one-shot grasp selection.",
+              zh: "只有传感器重建几何确认工作区足够时，清障才结束；工作流随后回到目标导向扫描和一次抓取选择。",
+            },
+          },
+        ],
+      },
+      grasp: {
+        label: {
+          en: "Grasping: candidate to verified lift",
+          zh: "抓取：从候选到验证抬升",
+        },
+        steps: [
+          {
+            title: { en: "Confirm the grasp input is fresh and workspace-safe", zh: "确认抓取输入最新且工作区安全" },
+            brief: { en: "A visible target is necessary but not sufficient", zh: "目标可见是必要条件，但并不充分" },
+            summary: {
+              en: "Grasp generation starts only from the current scene epoch after scanning and any clearing. The target must provide real visible RGB-D points, and no observed blocker may remain inside the 60 mm capability workspace.",
+              zh: "抓取生成只能使用扫描及任何清障完成后的当前 scene epoch。目标必须拥有真实可见 RGB-D 点，并且 60 mm 能力工作区内不能仍有已观测障碍。",
+            },
+            functions: ["workflow.perceive_easy_scene()", "push_planning.target_workspace_blockers()", "workflow.observed_target_summary()"],
+            inputs: {
+              en: ["Current visible target cloud, planning target cloud, object occupancies, and scene_epoch", "Target workspace centre/radius, post-clear revisit evidence, and episode disturbance ledger"],
+              zh: ["当前可见目标点云、规划目标点云、物体占用和 scene_epoch", "目标工作区中心/半径、清障后重访证据和整回合扰动账本"],
+            },
+            process: {
+              en: ["Reject stale pre-clear scans and candidates whenever scene_epoch changed.", "Require enough real target evidence to form a target cloud.", "Recompute target_workspace_blockers from the latest occupancy.", "If the workspace is clear, pass the real visible cloud to GraspNet and retain the planning cloud only for IK, corridor, and stability checks."],
+              zh: ["scene_epoch 变化后拒绝所有清障前旧扫描和候选。", "要求足够真实目标证据形成目标点云。", "用最新占用重新计算 target_workspace_blockers。", "工作区清空后，把真实可见点云交给 GraspNet；规划点云只用于 IK、通道和稳定性检查。"],
+            },
+            decisions: {
+              en: ["Target still hidden or too sparse: return to active viewing/search.", "Workspace blocker present: enter Clearing instead of generating a grasp through it.", "Planning completion may protect space but may not be fed to GraspNet as if it were measured surface."],
+              zh: ["目标仍隐藏或过于稀疏：返回主动观察/搜索。", "工作区存在障碍：进入清障，而不是穿过它生成抓取。", "规划补全可用于保护空间，但不得伪装成实测表面输入 GraspNet。"],
+            },
+            outputs: {
+              en: ["A fresh real target cloud for grasp inference", "A matching planning cloud and occupancy state for downstream guards"],
+              zh: ["供抓取推理使用的最新真实目标点云", "用于后续守卫的对应规划点云与占用状态"],
+            },
+            formula: null,
+            next: {
+              en: "The inference module proposes object-relative grasp poses; it does not decide which one the robot will execute.",
+              zh: "推理模块提出物体相对抓取姿态，但不会决定机器人最终执行哪一个。",
+            },
+          },
+          {
+            title: { en: "Generate raw grasp poses from visible RGB-D points", zh: "从真实可见 RGB-D 点生成原始抓取姿态" },
+            brief: { en: "GraspNet proposes poses; geometry fallback is explicit", zh: "GraspNet 提出姿态；几何回退必须显式记录" },
+            summary: {
+              en: "The episode loads the ThinkGrasp class once, while GraspNetSession caches the instantiated checkpoint model for repeated inference. GraspNet receives the real fused target cloud and returns pose proposals. In geometric mode, observation-derived target-axis candidates are also generated and merged with healthy GraspNet output; they become the sole source only when the explicitly recoverable PointNet2 CPU limitation leaves the GraspNet list empty.",
+              zh: "回合内只加载一次 ThinkGrasp 类，GraspNetSession 则缓存已经实例化并载入 checkpoint 的模型，供后续推理复用。GraspNet 接收真实融合目标点云并返回姿态建议。在 geometric 模式下，系统还会生成由观测目标主轴派生的候选，并与正常 GraspNet 输出合并；只有可明确恢复的 PointNet2 CPU 限制使 GraspNet 列表为空时，它们才成为唯一候选源。",
+            },
+            functions: ["graspnet_from_mujoco.load_thinkgrasp()", "grasp_execution.graspnet_candidates()", "workflow.recoverable_graspnet_runtime_error()", "workflow.geometric_axis_fallback_choices()"],
+            inputs: {
+              en: ["Real visible target cloud and target pose representation", "ThinkGrasp root/checkpoint, search_candidates limit, loaded class, and process-local GraspNetSession"],
+              zh: ["真实可见目标点云和目标姿态表示", "ThinkGrasp 根目录/checkpoint、search_candidates 上限、已加载类和进程内 GraspNetSession"],
+            },
+            process: {
+              en: ["Load the ThinkGrasp class only when the per-episode variable is empty; graspnet_candidates() obtains or reuses the process-local GraspNetSession.", "Run grasp inference on the visible cloud.", "Limit later geometric evaluation to search_candidates unless the limit is non-positive.", "When geometric_axis_fallback is enabled, generate ±X/±Y jaw-axis candidates from observed target extent and merge them with ranked GraspNet candidates.", "If the error explicitly reports unsupported PointNet2 CPU sampling, record the fallback reason and continue with only those observation-derived axis candidates."],
+              zh: ["仅当回合变量为空时加载 ThinkGrasp 类；graspnet_candidates() 会获取或复用进程内 GraspNetSession。", "在可见点云上运行抓取推理。", "后续几何评估最多检查 search_candidates 个姿态；非正值表示不限制。", "启用 geometric_axis_fallback 时，根据观测目标范围生成 ±X/±Y 夹爪轴候选，并与已排序 GraspNet 候选合并。", "若错误明确表示 PointNet2 CPU sampling 不受支持，则记录回退原因，并只使用这些观测派生主轴候选继续。"],
+            },
+            decisions: {
+              en: ["Axis candidates use only the observed target cloud; they do not read target body/qpos truth.", "Checkpoint, model, or unrelated runtime failures are re-raised rather than hidden by fallback.", "Whether proposed by GraspNet or target axes, every pose remains unverified until the same IK, clutter, closure, and stability pipeline accepts it."],
+              zh: ["主轴候选只使用已观测目标点云，不读取目标 body/qpos 真值。", "checkpoint、模型或其它运行时故障会继续抛出，而不会被回退掩盖。", "无论候选来自 GraspNet 还是目标主轴，都必须经过相同的 IK、障碍、闭合和稳定性管线后才能执行。"],
+            },
+            outputs: {
+              en: ["Raw GraspNet pose list plus explicitly logged observation-derived axis candidates when enabled", "Inference timing, class-loaded flag, session reuse, fallback reason, and generated-candidate count"],
+              zh: ["原始 GraspNet 姿态列表，以及启用时明确记录的观测派生主轴候选", "推理耗时、类加载标记、会话复用、回退原因和生成候选数"],
+            },
+            formula: null,
+            next: {
+              en: "Each pose expands into possible horizontal jaw axes and must pass robot IK plus preclose/closure prediction.",
+              zh: "每个姿态会展开为可能的水平夹爪轴，并必须通过机器人 IK、预闭合和闭合预测。",
+            },
+          },
+          {
+            title: { en: "Expand jaw axes, solve IK, and simulate geometric preflight", zh: "展开夹爪轴、求解 IK 并执行几何预检" },
+            brief: { en: "Turn a pose proposal into an executable pregrasp and grasp", zh: "把姿态建议变成可执行预抓与抓取" },
+            summary: {
+              en: "For every raw pose, the ranker tests usable horizontal jaw axes. It estimates the target extent along each axis, computes an engage point from the observed cloud, solves pregrasp and grasp IK, and predicts both the approach corridor and bilateral closure before any real close motion.",
+              zh: "对每个原始姿态，排序器会测试可用的水平夹爪轴。系统沿每个轴估计目标范围，从观测点云计算接触位置，求解预抓和抓取 IK，并在真实闭合前预测接近通道和双侧闭合。",
+            },
+            functions: ["grasp_execution.candidate_choices()", "evaluate_grasp_shapes.candidate_jaw_axes()", "evaluate_grasp_shapes.ik_site_multiseed()", "evaluate_grasp_shapes.grasp_preflight_metrics()", "evaluate_grasp_shapes.pad_proxy_metrics()"],
+            inputs: {
+              en: ["One raw pose, planning target points, current robot joints, gripper geometry, and IK limits", "Observed target extent, grasp gap/z bias, preclose clearance, and pad collision proxies"],
+              zh: ["一个原始姿态、规划目标点、当前机器人关节、夹爪几何和 IK 上限", "观测目标范围、grasp gap/z bias、预闭合净空和夹垫碰撞代理"],
+            },
+            process: {
+              en: ["Enumerate horizontal jaw axes derived from the pose.", "Project the target cloud onto each jaw axis to obtain centre, half-width, and vertical range.", "Compute engage on the near side plus grasp gap and preclose clearance; place pregrasp above engage.", "Use multiseed IK for the leading candidates and ordinary IK later.", "Sweep current→pregrasp→grasp against the target cloud and robot geometry.", "Predict gripper aperture, bilateral pad support, closure width error, target shift, and side-centre offset."],
+              zh: ["枚举由姿态导出的水平夹爪轴。", "把目标点云投影到每个夹爪轴，得到中心、半宽和垂直范围。", "在近侧加 grasp gap 与预闭合净空计算 engage，并在其上方设置 pregrasp。", "对靠前候选使用多初值 IK，后续候选使用普通 IK。", "用目标点云和机器人几何扫掠当前→预抓→抓取路径。", "预测夹爪开度、双侧夹垫支撑、闭合宽度误差、目标位移和侧面中心偏移。"],
+            },
+            decisions: {
+              en: ["Reject unusable jaw axes, IK above the 18/14 mm limits, rotation error above 0.40 rad, unsafe preclose path, or infeasible bilateral closure.", "The preflight is geometric and observation-derived; default geometric mode does not clone-probe simulator object truth."],
+              zh: ["拒绝不可用夹爪轴、超过 18/14 mm 的 IK、超过 0.40 rad 的旋转误差、不安全预闭合路径或不可行双侧闭合。", "预检来自观测几何；默认 geometric 模式不会通过克隆仿真读取物体真值。"],
+            },
+            outputs: {
+              en: ["CandidateChoice records with engage/qpose feasibility and pad-contact metrics", "A preliminary score combining IK, centre, height, pad, and source-order terms"],
+              zh: ["包含 engage/qpose 可行性和夹垫接触指标的 CandidateChoice", "结合 IK、中心、高度、夹垫和来源顺序项的初步分数"],
+            },
+            formula: {
+              en: "preliminary score = IK/rotation error + centre penalties + pad penalty + candidate-order term",
+              zh: "初步分数 = IK/旋转误差 + 中心惩罚 + 夹垫惩罚 + 候选顺序项",
+            },
+            next: {
+              en: "Preflight-feasible choices still have to avoid clutter and avoid repeating a failed physical grasp.",
+              zh: "预检可行候选仍需避开障碍，并避免重复之前物理失败的抓取。",
+            },
+          },
+          {
+            title: { en: "Hard-filter clutter conflicts and failed duplicates", zh: "硬过滤障碍冲突与失败重复候选" },
+            brief: { en: "Unsafe or previously disproven grasps cannot be rescued by score", zh: "不安全或已被实证失败的抓取不能靠分数恢复" },
+            summary: {
+              en: "The workflow removes candidates whose gripper corridor intersects observed clutter, whose jaw axis points too strongly into a blocker, whose IK/preclose/closure checks fail, or whose centre and jaw direction match a previous failed execution.",
+              zh: "工作流移除夹爪通道与已观测障碍相交、夹爪轴过度指向障碍、IK/预闭合/闭合检查失败，或中心和夹爪方向与之前失败执行相似的候选。",
+            },
+            functions: ["workflow.choice_clutter_conflict()", "workflow.blocker_axis_penalty()", "workflow.candidate_matches_failed()", "workflow.select_candidate_with_easy_constraints()"],
+            inputs: {
+              en: ["CandidateChoice list, object occupancies, target planning cloud, and failed candidate signatures", "Geometric IK limits, blocker-axis hard threshold, and closure/preclose flags"],
+              zh: ["CandidateChoice 列表、物体占用、目标规划点云和失败候选签名", "几何 IK 上限、障碍轴硬门限和闭合/预闭合标记"],
+            },
+            process: {
+              en: ["Remove candidates within 15 mm centre distance and 15° jaw-axis difference of a failed signature.", "Test the swept gripper corridor against observed clutter.", "Measure alignment between the jaw axis and direction to the nearest blocker.", "Reject hard blocker-axis conflict, rough IK, infeasible candidate, unsafe preclose path, or absent predicted bilateral closure.", "Log a concrete reason for every quick rejection."],
+              zh: ["移除与失败签名中心距离 ≤ 15 mm 且夹爪轴差 ≤ 15° 的候选。", "检查夹爪扫掠通道与已观测障碍的相交。", "测量夹爪轴与最近障碍方向的对齐度。", "拒绝硬障碍轴冲突、粗糙 IK、不可行候选、不安全预闭合路径或缺少预测双侧闭合。", "为每个快速淘汰记录具体原因。"],
+            },
+            decisions: {
+              en: ["Hard reasons include target_cloud_in_preclose_path, no_predicted_bilateral_closure, ik_error_too_large, and clutter_aabb_in_gripper_path.", "No safe survivor returns no_candidate_satisfied_non_target_constraints and may route back to active rescan/clearing."],
+              zh: ["硬原因包括 target_cloud_in_preclose_path、no_predicted_bilateral_closure、ik_error_too_large 和 clutter_aabb_in_gripper_path。", "没有安全存活候选时返回 no_candidate_satisfied_non_target_constraints，并可能回到主动重扫/清障。"],
+            },
+            outputs: {
+              en: ["A safe candidate pool plus per-candidate rejection audit", "No physical command has executed yet"],
+              zh: ["安全候选池及逐候选淘汰审计", "此时尚未执行任何物理抓取指令"],
+            },
+            formula: {
+              en: "failed duplicate ⇔ centre distance ≤ 15 mm AND jaw-axis angle ≤ 15°",
+              zh: "失败重复 ⇔ 中心距离 ≤ 15 mm 且夹爪轴夹角 ≤ 15°",
+            },
+            next: {
+              en: "The safe pool is ordered lexicographically with grasp stability ahead of the original network score.",
+              zh: "安全候选池随后按字典序排序，并把抓取稳定性放在原始网络分数之前。",
+            },
+          },
+          {
+            title: { en: "Rank stability first and choose one grasp", zh: "稳定性优先排序并选择一个抓取" },
+            brief: { en: "Bilateral side-centre contact outranks edge-biased poses", zh: "双侧面中心接触优先于边缘姿态" },
+            summary: {
+              en: "Selection is not simply the highest GraspNet score. Candidates that predict both fixed and moving pad support form the best tier. Within a tier, contact closer to the side-face centre, lower blocker-axis alignment, smaller target-centre distance, and lower IK error win before the final scalar score.",
+              zh: "选择并不是简单取 GraspNet 最高分。预测固定夹垫和移动夹垫都能支撑目标的候选属于最佳层级；同层内依次优先侧面中心偏移更小、障碍轴对齐更低、目标中心距离更小和 IK 误差更低，最后才比较标量总分。",
+            },
+            functions: ["workflow.grasp_stability_rank_key()", "workflow.select_candidate_with_easy_constraints()", "evaluate_grasp_shapes.pad_proxy_metrics()"],
+            inputs: {
+              en: ["Hard-safe candidates with bilateral contacts, side_center_offset_norm, axis_alignment, centre distance, IK errors, and total score", "Default selection_mode = geometric"],
+              zh: ["带双侧接触、side_center_offset_norm、axis_alignment、中心距离、IK 误差和总分的硬安全候选", "默认 selection_mode = geometric"],
+            },
+            process: {
+              en: ["Assign support_tier 0 for both pads, 1 for one pad, and 2 for no predicted pad support.", "Build the lexicographic key.", "Sort ascending and choose the first candidate.", "Log source, support tier, side-centre offset, axis penalty, and final score."],
+              zh: ["双夹垫支撑设 support_tier 0，单夹垫为 1，无预测夹垫支撑为 2。", "建立字典序排序键。", "按升序排序并选择第一个候选。", "记录来源、支撑层级、侧面中心偏移、轴惩罚和最终分数。"],
+            },
+            decisions: {
+              en: ["A lower original GraspNet score cannot overtake a worse support tier.", "Default geometric mode selects from observation-derived metrics and disables physical clone probing."],
+              zh: ["更低的原始 GraspNet 分数不能越过更差的支撑层级。", "默认 geometric 模式只依据观测推导指标选择，并禁用物理克隆探测。"],
+            },
+            outputs: {
+              en: ["One CandidateChoice with pose, jaw axis, engage point, and execution parameters", "A fully auditable stability-first rank key"],
+              zh: ["一个包含姿态、夹爪轴、engage 点和执行参数的 CandidateChoice", "可完整审计的稳定性优先排序键"],
+            },
+            formula: {
+              en: "rank key = (support tier, side-centre offset, blocker-axis alignment, centre distance, pre+grasp IK error, total score)",
+              zh: "排序键 = (支撑层级, 侧面中心偏移, 障碍轴对齐, 中心距离, 预抓+抓取 IK 误差, 总分)",
+            },
+            next: {
+              en: "Only this top safe candidate proceeds to the live pregrasp, close, and lift sequence.",
+              zh: "只有这个最高排名安全候选进入真实预抓、闭合和抬升序列。",
+            },
+          },
+          {
+            title: { en: "Execute pregrasp, close, and staged lift", zh: "执行预抓、闭合和分段抬升" },
+            brief: { en: "Live contacts and non-target motion can veto every stage", zh: "每个阶段都可被实时接触和非目标运动否决" },
+            summary: {
+              en: "The robot approaches the selected engage pose, closes the gripper under contact audit, and lifts through 40, 90, and 140 mm goals while retaining grip force. Every stage records target contacts, non-target contacts, and obstacle motion.",
+              zh: "机器人接近选中的 engage 姿态，在接触审计下闭合夹爪，并保持夹持力依次抬升到 40、90 和 140 mm 目标。每个阶段都会记录目标接触、非目标接触和障碍运动。",
+            },
+            functions: ["workflow.attempt_candidate_with_easy_constraints()", "evaluate_grasp_shapes.attempt_candidate_from_state()", "evaluate_grasp_shapes.target_finger_contact_count()", "evaluate_grasp_shapes.required_lift_distance()"],
+            inputs: {
+              en: ["Selected pose/jaw/engage, planning target points, live MuJoCo robot state, and episode audit", "Gripper close force, lift waypoints, contact tolerances, and optional recorder/viewer"],
+              zh: ["选中姿态/夹爪轴/engage、规划目标点、实时 MuJoCo 机器人状态和整回合审计", "夹爪闭合力、抬升 waypoint、接触容差和可选录像器/查看器"],
+            },
+            process: {
+              en: ["Execute the already preflighted approach and preclose path.", "Close for CLOSE_STEPS while auditing contacts and measure fixed/moving pad separation.", "Count target-finger contacts and optionally create the benchmark latch when contact permits.", "Solve and execute sequential lifts of +40, +90, and +140 mm while maintaining close force.", "Hold for 900 simulation steps and record the minimum target height reached during the hold."],
+              zh: ["执行已经预检的接近与预闭合路径。", "在接触审计下闭合 CLOSE_STEPS，并测量固定/移动夹垫间距。", "统计目标-夹指接触；接触允许时可建立基准 latch。", "保持闭合力，依次求解并执行 +40、+90、+140 mm 抬升。", "保持 900 个仿真步，并记录保持期间目标达到的最低高度。"],
+            },
+            decisions: {
+              en: ["Unexpected non-target contact or motion is retained in the attempt and episode audit even if the target later rises.", "Loss of target contact, insufficient retained lift, or unstable final height produces a stage-specific failure."],
+              zh: ["即使目标后来抬起，意外非目标接触或运动仍会保留在本次尝试和整回合审计中。", "目标接触丢失、保持抬升不足或最终高度异常都会产生阶段特定失败。"],
+            },
+            outputs: {
+              en: ["Close contacts, pad distance, target-finger contact count, lift trace, min/final Z, and all clutter events", "A provisional stable_lift or execution failure reason"],
+              zh: ["闭合接触、夹垫距离、目标-夹指接触数、抬升轨迹、最低/最终 Z 和全部障碍事件", "暂定 stable_lift 或执行失败原因"],
+            },
+            formula: null,
+            next: {
+              en: "The final step compares retained lift against an observation-derived requirement, applies bounded retry rules, and audits the entire episode.",
+              zh: "最后一步把保持抬升量与观测推导要求比较，应用有界重试规则，并审计整个回合。",
+            },
+          },
+          {
+            title: { en: "Verify stable lift, retry bounded alternatives, and audit", zh: "验证稳定抬升、有限重试并完成审计" },
+            brief: { en: "Success depends on retained lift and the whole episode", zh: "成功取决于保持抬升和整回合证据" },
+            summary: {
+              en: "A target is successful only when it remains above the required lift, has enough finger contacts, and ends at a sane height. Failed grasp signatures are excluded before any retry. The final episode result also preserves all earlier non-target disturbances.",
+              zh: "只有目标保持抬升超过要求、拥有足够夹指接触且最终高度合理时才成功。任何重试前都会排除失败抓取签名；最终回合结果还会保留此前所有非目标扰动。",
+            },
+            functions: ["evaluate_grasp_shapes.required_lift_distance()", "workflow.candidate_signature()", "workflow.can_reactive_clear()", "workflow.episode_safety_summary()"],
+            inputs: {
+              en: ["start_z, minimum held z, final_z, observed target height, contact count, and failure reason", "Attempt budgets, postclose-failure budget, failed signatures, and episode-wide contact/motion history"],
+              zh: ["start_z、保持期间最低 z、final_z、观测目标高度、接触数和失败原因", "尝试预算、闭合后失败预算、失败签名和整回合接触/运动历史"],
+            },
+            process: {
+              en: ["Compute required_lift from the observed target cloud and lift_delta = min_z − start_z.", "Require lift_delta > required_lift, target-finger contacts ≥ SUCCESS_MIN_CLOSE_CONTACTS, and finite final/min heights below the sanity ceiling.", "On dropped_or_not_lifted, no_grasp_contact, or preclose_collision, store the candidate centre/jaw signature.", "If budgets remain, rescan/reselect while excluding similar signatures; otherwise decide whether a blocker-related reason permits one reactive clear.", "Aggregate every attempt's peak non-target contacts and motion before writing the final result."],
+              zh: ["从观测目标点云计算 required_lift，并计算 lift_delta = min_z − start_z。", "要求 lift_delta > required_lift、目标-夹指接触数 ≥ SUCCESS_MIN_CLOSE_CONTACTS，且 final/min 高度有限并低于合理上限。", "出现 dropped_or_not_lifted、no_grasp_contact 或 preclose_collision 时，保存候选中心/夹爪轴签名。", "预算仍有剩余时，排除相似签名后重扫/重选；否则判断障碍相关原因是否允许一次反应式清障。", "写最终结果前聚合所有尝试中的非目标接触峰值和运动。"],
+            },
+            decisions: {
+              en: ["stable_lift requires all three physical checks, not merely positive final Z.", "A final successful lift does not erase an earlier prohibited non-target disturbance.", "one_shot_grasp is true only when success occurs with exactly one close attempt."],
+              zh: ["stable_lift 必须同时满足三个物理检查，而不是只看 final Z 为正。", "最终抬升成功不会抹去更早的违规非目标扰动。", "只有恰好一次闭合尝试即成功时，one_shot_grasp 才为真。"],
+            },
+            outputs: {
+              en: ["success/stable_lift or a precise failure reason", "one_shot_grasp, grasp/close attempts, contacts, lift metrics, disturbance maxima, pushes, relocations, rescans, and timing"],
+              zh: ["success/stable_lift 或精确失败原因", "one_shot_grasp、抓取/闭合尝试数、接触、抬升指标、扰动最大值、推动、搬移、重扫和耗时"],
+            },
+            formula: {
+              en: "success = (min_z − start_z > required_lift) AND enough finger contacts AND sane final height",
+              zh: "成功 = (min_z − start_z > required_lift) 且夹指接触足够 且最终高度合理",
+            },
+            next: {
+              en: "The episode ends only after this whole-episode audit. A retry always re-enters perception/ranking rather than replaying a stale physical command.",
+              zh: "回合只在整回合审计后结束；任何重试都会重新进入感知/排序，而不是重放过期物理指令。",
+            },
+          },
+        ],
+      },
+    };
+
+    const LANGUAGE_STORAGE_KEY = "search-eat-07-doc-language";
+
+    function savedLanguage() {
+      try {
+        return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "zh" ? "zh" : "en";
+      } catch (_error) {
+        return "en";
+      }
+    }
+
+    function saveLanguage(language) {
+      try {
+        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      } catch (_error) {
+        // Local file privacy settings may disable storage; current-page switching still works.
+      }
+    }
 
     let activeSection = flowData[0];
     let selectedNode = null;
-    let detailLanguage = "zh";
+    let detailLanguage = savedLanguage();
+    let activeStoryline = "known";
+    let activeStoryStep = 0;
     let zoom = 1;
     const nodeWidth = 210;
     const nodeHeight = 72;
@@ -1475,14 +2953,35 @@
     }
 
     function catalogKindLabel(kind) {
+      const english = detailLanguage === "en";
+      const labels = english
+        ? {
+            cli: "CLI argument",
+            constant: "Constant",
+            class: "Type",
+            function: "Function",
+            method: "Method",
+            nested: "Nested function"
+          }
+        : {
+            cli: "CLI 参数",
+            constant: "常量",
+            class: "类型",
+            function: "函数",
+            method: "方法",
+            nested: "内部函数"
+          };
+      return labels[kind] || kind;
+    }
+
+    function catalogScopeLabel(scope) {
+      if (detailLanguage !== "en") return scope;
       return ({
-        cli: "CLI 参数",
-        constant: "常量",
-        class: "类型",
-        function: "函数",
-        method: "方法",
-        nested: "内部函数"
-      })[kind] || kind;
+        "运行时": "Runtime",
+        "场景": "Scenes",
+        "工具": "Tools",
+        "测试": "Tests"
+      })[scope] || scope;
     }
 
     const catalogWordMeanings = Object.freeze({
@@ -1577,6 +3076,13 @@
       return translated || "对应数据";
     }
 
+    function catalogEnglishLabel(name, omit = new Set()) {
+      const words = catalogTokens(name)
+        .filter((token) => !omit.has(token.toLowerCase()))
+        .map((token) => token.toLowerCase());
+      return words.join(" ") || "the corresponding data";
+    }
+
     function catalogUnit(name) {
       const upper = String(name || "").toUpperCase();
       if (upper.includes("RGBA")) return "数值是归一化 RGBA 颜色分量";
@@ -1590,11 +3096,53 @@
       return "";
     }
 
+    function catalogUnitEnglish(name) {
+      const upper = String(name || "").toUpperCase();
+      if (upper.includes("RGBA")) return "the value contains normalized RGBA components";
+      if (upper.includes("RGBD_WIDTH") || upper.includes("RGBD_HEIGHT")) return "the unit is pixels";
+      if (upper.includes("GRID_RESOLUTION")) return "the spatial unit is metres per grid cell";
+      if (upper.includes("FOVY") || upper.includes("_DEG") || upper.includes("DEGREES") || upper.includes("AZIMUTH") || upper.includes("ELEVATION")) return "the angular unit is degrees";
+      if (upper.includes("SECONDS") || upper.includes("HOLD_SECONDS")) return "the time unit is seconds";
+      if (/(RATIO|FRACTION|PROB|WEIGHT|COS|COVERAGE|CONFIDENCE)/.test(upper)) return "the value is a dimensionless ratio or weight";
+      if (/(POINTS|SAMPLES|VIEWS|STEPS|CANDIDATES|OBJECTS|ATTEMPTS|SHOVES)$/.test(upper)) return "the value is a discrete count";
+      if (/(DISTANCE|MARGIN|CLEARANCE|RADIUS|GAP|_DZ|HEIGHT|WIDTH|EXTENT|LIFT|TRAVEL|ADVANCE|OVERSHOOT|KEEP_OUT|TOLERANCE)$/.test(upper)) return "the spatial unit is metres";
+      return "";
+    }
+
     function catalogParameterMeaning(entry) {
       const name = String(entry.name || "");
       const upper = name.toUpperCase();
       const detail = String(entry.detail || "");
       const isCli = entry.kind === "cli";
+      if (detailLanguage === "en") {
+        const origin = isCli
+          ? "Provided by the operator on the command line; the shown default is used when omitted"
+          : detail.startsWith("cfg.")
+            ? `Referenced from the core setting ${detail}`
+            : entry.source === "core/config.py"
+              ? "Configured in core/config.py"
+              : `Defined by ${entry.source} when the module loads`;
+        let purpose = "";
+        if (upper.includes("ENABLED") || detail === "True" || detail === "False") {
+          purpose = `controls whether ${catalogEnglishLabel(name, new Set(["enabled"]))} is enabled`;
+        } else if (upper.includes("_MAX_") || upper.startsWith("MAX_")) {
+          purpose = `sets the maximum allowed ${catalogEnglishLabel(name, new Set(["max"]))}`;
+        } else if (upper.includes("_MIN_") || upper.startsWith("MIN_")) {
+          purpose = `sets the minimum required ${catalogEnglishLabel(name, new Set(["min"]))}`;
+        } else if (upper.endsWith("_RANGE")) {
+          purpose = `sets the allowed bounds for ${catalogEnglishLabel(name, new Set(["range"]))}`;
+        } else if (upper.endsWith("_OFFSETS")) {
+          purpose = `stores joint offsets for ${catalogEnglishLabel(name, new Set(["offsets"]))}`;
+        } else if (upper.endsWith("_RATIO") || upper.endsWith("_FRACTION")) {
+          purpose = `sets the proportion represented by ${catalogEnglishLabel(name, new Set(["ratio", "fraction"]))}`;
+        } else if (upper.endsWith("_MARGIN") || upper.endsWith("_CLEARANCE")) {
+          purpose = `sets the safety allowance for ${catalogEnglishLabel(name, new Set(["margin", "clearance"]))}`;
+        } else {
+          purpose = `controls or describes ${catalogEnglishLabel(name)} in the workflow`;
+        }
+        const unit = catalogUnitEnglish(name);
+        return `${origin}; physical meaning: it ${purpose}${unit ? `; ${unit}` : ""}.`;
+      }
       const origin = isCli
         ? "由操作员通过命令行提供；省略时采用右侧所示默认配置"
         : detail.startsWith("cfg.")
@@ -1635,6 +3183,43 @@
     }
 
     function catalogFunctionMeaning(entry) {
+      if (detailLanguage === "en") {
+        const tokens = catalogTokens(entry.name);
+        const verb = (tokens[0] || "").toLowerCase();
+        const actionVerbs = new Set([
+          "get", "set", "build", "make", "create", "generate", "rank", "choose",
+          "select", "check", "validate", "compute", "calculate", "capture", "render",
+          "perceive", "merge", "execute", "run", "write", "load", "save"
+        ]);
+        const object = catalogEnglishLabel(
+          (actionVerbs.has(verb) ? tokens.slice(1) : tokens).join("_")
+        );
+        const templates = {
+          get: `Gets ${object} from the supplied input or current state`,
+          set: `Updates ${object} to the requested state`,
+          build: `Builds structured ${object} from the supplied evidence`,
+          make: `Creates ${object} from the supplied input`,
+          create: `Creates ${object} from the supplied input`,
+          generate: `Generates ${object} candidates or data`,
+          rank: `Scores and ranks ${object} using current evidence`,
+          choose: `Chooses ${object} under the stated constraints`,
+          select: `Selects ${object} under the stated constraints`,
+          check: `Checks whether ${object} satisfies its conditions`,
+          validate: `Validates ${object} and reports the reason`,
+          compute: `Computes ${object} from the supplied input`,
+          calculate: `Calculates ${object} from the supplied input`,
+          capture: `Controls the sensor and captures ${object}`,
+          render: `Renders ${object} from the current camera state`,
+          perceive: `Extracts ${object} from sensor input`,
+          merge: `Fuses ${object} from multiple input sources`,
+          execute: `Executes the ${object} action and returns safety evidence`,
+          run: `Runs the complete ${object} step`,
+          write: `Writes ${object} to the requested output`,
+          load: `Loads ${object} from an external source`,
+          save: `Saves ${object} to the requested location`
+        };
+        return `${templates[verb] || `Processes ${object} using the inputs shown in the signature`}. The signature shows inputs and defaults.`;
+      }
       const sourceMeaning = String(entry.meaning || "");
       if (catalogHasChinese(sourceMeaning) && !sourceMeaning.startsWith("按名称直接表示：")) {
         return `作用：${sourceMeaning.replace(/^中文[:：]\s*/, "")}`;
@@ -1678,6 +3263,9 @@
     function catalogMeaning(entry) {
       if (catalogGroup(entry.kind) === "parameter") return catalogParameterMeaning(entry);
       if (entry.kind === "class") {
+        if (detailLanguage === "en") {
+          return `Data role: groups the state associated with ${catalogEnglishLabel(entry.name)}; fields and defaults are shown in the definition.`;
+        }
         const sourceMeaning = String(entry.meaning || "");
         if (catalogHasChinese(sourceMeaning) && !sourceMeaning.startsWith("按名称直接表示：")) {
           return `数据意义：${sourceMeaning}`;
@@ -1718,7 +3306,13 @@
       const fragment = document.createDocumentFragment();
       if (!filtered.length) {
         const row = document.createElement("tr");
-        const cell = appendCatalogCell(row, "没有符合当前条件的条目。", "catalog-empty");
+        const cell = appendCatalogCell(
+          row,
+          detailLanguage === "en"
+            ? "No entries match the current filters."
+            : "没有符合当前条件的条目。",
+          "catalog-empty"
+        );
         cell.colSpan = 5;
         fragment.appendChild(row);
       } else {
@@ -1738,7 +3332,7 @@
           nameCell.appendChild(nameCode);
           const scope = document.createElement("div");
           scope.className = "catalog-detail";
-          scope.textContent = entry.scope;
+          scope.textContent = catalogScopeLabel(entry.scope);
           nameCell.appendChild(scope);
           row.appendChild(nameCell);
 
@@ -1761,7 +3355,90 @@
       }
 
       catalogBody.replaceChildren(fragment);
-      catalogResultCount.textContent = `显示 ${filtered.length} / ${catalogEntries.length} 项`;
+      catalogResultCount.textContent = detailLanguage === "en"
+        ? `Showing ${filtered.length} / ${catalogEntries.length} entries`
+        : `显示 ${filtered.length} / ${catalogEntries.length} 项`;
+    }
+
+    function storyText(value) {
+      if (value == null) return "";
+      if (typeof value === "string") return value;
+      return value[detailLanguage] || value.en || value.zh || "";
+    }
+
+    function fillStoryList(elementId, items) {
+      const list = document.getElementById(elementId);
+      list.replaceChildren();
+      for (const textValue of items || []) {
+        const item = document.createElement("li");
+        item.textContent = textValue;
+        list.appendChild(item);
+      }
+    }
+
+    function renderStoryline() {
+      const english = detailLanguage === "en";
+      const storyline = storylineData[activeStoryline];
+      const steps = storyline.steps;
+      activeStoryStep = Math.min(activeStoryStep, Math.max(0, steps.length - 1));
+      document.getElementById("story-known-toggle").textContent = storyText(storylineData.known.label);
+      document.getElementById("story-hidden-toggle").textContent = storyText(storylineData.hidden.label);
+      document.getElementById("story-clearing-toggle").textContent = storyText(storylineData.clearing.label);
+      document.getElementById("story-grasp-toggle").textContent = storyText(storylineData.grasp.label);
+      document.querySelectorAll(".story-scenario").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.story === activeStoryline));
+      });
+
+      storySteps.replaceChildren();
+      steps.forEach((step, index) => {
+        const button = document.createElement("button");
+        button.className = "story-step";
+        button.type = "button";
+        button.dataset.step = String(index);
+        button.setAttribute("aria-current", index === activeStoryStep ? "step" : "false");
+        const number = document.createElement("span");
+        number.className = "story-step-number";
+        number.textContent = String(index + 1);
+        const copy = document.createElement("span");
+        const title = document.createElement("span");
+        title.className = "story-step-title";
+        title.textContent = storyText(step.title);
+        const brief = document.createElement("span");
+        brief.className = "story-step-brief";
+        brief.textContent = storyText(step.brief);
+        copy.append(title, brief);
+        button.append(number, copy);
+        button.addEventListener("click", () => {
+          activeStoryStep = index;
+          replaceViewHash(`story-${activeStoryline}-${index + 1}`);
+          renderStoryline();
+        });
+        storySteps.appendChild(button);
+      });
+
+      const step = steps[activeStoryStep];
+      document.getElementById("story-step-eyebrow").textContent = english
+        ? `${storyText(storyline.label)} · Step ${activeStoryStep + 1} of ${steps.length}`
+        : `${storyText(storyline.label)} · 第 ${activeStoryStep + 1}/${steps.length} 步`;
+      document.getElementById("story-step-title").textContent = storyText(step.title);
+      document.getElementById("story-step-summary").textContent = storyText(step.summary);
+      const functions = document.getElementById("story-functions");
+      functions.replaceChildren();
+      for (const functionName of step.functions || []) {
+        const tag = document.createElement("span");
+        tag.className = "story-function";
+        tag.textContent = functionName;
+        functions.appendChild(tag);
+      }
+      fillStoryList("story-input-list", step.inputs[detailLanguage]);
+      fillStoryList("story-output-list", step.outputs[detailLanguage]);
+      fillStoryList("story-process-list", step.process[detailLanguage]);
+      fillStoryList("story-decision-list", step.decisions[detailLanguage]);
+      const formulaBlock = document.getElementById("story-formula-block");
+      const formula = storyText(step.formula);
+      formulaBlock.hidden = !formula;
+      document.getElementById("story-formula").textContent = formula;
+      document.getElementById("story-next").textContent = storyText(step.next);
     }
 
     function initializeCatalog() {
@@ -1782,14 +3459,49 @@
       renderCatalog();
     }
 
+    function replaceViewHash(hash) {
+      try {
+        const url = new URL(window.location.href);
+        url.hash = hash;
+        window.history.replaceState(null, "", url);
+      } catch (_error) {
+        // Local-file previews may restrict history updates; view switching still works.
+      }
+    }
+
     function setCatalogOpen(open) {
+      if (open) setStoryOpen(false);
       appRoot.classList.toggle("catalog-open", open);
       catalogPage.hidden = !open;
       document.getElementById("catalog-toggle").setAttribute("aria-pressed", String(open));
       if (open) {
+        replaceViewHash("catalog");
         renderCatalog();
         requestAnimationFrame(() => catalogSearch.focus());
       } else {
+        if (window.location.hash === "#catalog") replaceViewHash("");
+        requestAnimationFrame(fitDiagram);
+      }
+    }
+
+    function setStoryOpen(open) {
+      if (open) {
+        appRoot.classList.remove("catalog-open");
+        catalogPage.hidden = true;
+        document.getElementById("catalog-toggle").setAttribute("aria-pressed", "false");
+      }
+      appRoot.classList.toggle("story-open", open);
+      storyPage.hidden = !open;
+      document.getElementById("story-toggle").setAttribute("aria-pressed", String(open));
+      if (open) {
+        if (!window.location.hash.startsWith("#story")) replaceViewHash("story");
+        renderStoryline();
+        requestAnimationFrame(() => {
+          const activeStep = storySteps.querySelector('[aria-current="step"]');
+          if (activeStep) activeStep.focus();
+        });
+      } else {
+        if (window.location.hash.startsWith("#story")) replaceViewHash("");
         requestAnimationFrame(fitDiagram);
       }
     }
@@ -2104,14 +3816,32 @@
 
     function renderLanguageUI() {
       const english = detailLanguage === "en";
-      const decisionCount = flowData.reduce((sum, section) => sum + section.nodes.filter((node) => node.kind === "decision").length, 0);
       document.documentElement.lang = english ? "en" : "zh-CN";
       document.title = english ? "Complete RGB-D Active-View, Clearing, and Grasp Task Flow" : "RGB-D 主动视角、清障与抓取完整任务流程图";
       document.getElementById("page-title").textContent = english ? "Complete RGB-D Active-View, Clearing, and Grasp Task Flow" : "RGB-D 主动视角、清障与抓取完整任务流程图";
       document.getElementById("page-subtitle").textContent = english ? "Scan → Active View → Clear → Rescan → Grasp → Audit · Select a node for exact code logic" : "Scan → Active View → Clear → Rescan → Grasp → Audit · 点击节点查看真实函数、输入、条件与输出";
-      document.getElementById("stage-chip").textContent = english ? `${flowData.length} stages` : `${flowData.length} 个阶段`;
-      document.getElementById("decision-total").textContent = english ? `${decisionCount} decisions` : `${decisionCount} 个判断`;
-      document.getElementById("observation-chip").textContent = english ? "Robot-observable information only" : "仅使用机器人可观测信息";
+      document.getElementById("beginner-link").textContent = english ? "Beginner guide" : "新手导览";
+      document.getElementById("story-toggle").textContent = english ? "Storyline" : "故事线";
+      document.getElementById("story-toolbar-toggle").textContent = english ? "Story" : "故事";
+      document.getElementById("story-toolbar-toggle").title = english ? "Open the detailed storyline" : "打开详细故事线";
+      document.getElementById("story-toolbar-toggle").setAttribute("aria-label", document.getElementById("story-toolbar-toggle").title);
+      document.getElementById("story-title").textContent = english ? "Detailed task storyline" : "详细任务故事线";
+      document.getElementById("story-description").textContent = english
+        ? "Follow one episode in time order. Each step exposes the real inputs, functions, candidate funnel, equations, rejection reasons, outputs, and feedback used by the current implementation."
+        : "按一次任务的时间顺序阅读。每一步都展开当前实现中的真实输入、函数、候选漏斗、公式、淘汰原因、输出和反馈。";
+      document.getElementById("story-close").textContent = english ? "Back to flowchart" : "返回流程图";
+      document.getElementById("story-scenarios").setAttribute("aria-label", english ? "Choose a detailed storyline" : "选择详细故事线");
+      document.getElementById("story-steps").setAttribute("aria-label", english ? "Storyline steps" : "故事线步骤");
+      document.getElementById("story-input-heading").textContent = english ? "Inputs available now" : "当前可用输入";
+      document.getElementById("story-output-heading").textContent = english ? "Outputs and state changes" : "输出与状态变化";
+      document.getElementById("story-process-heading").textContent = english ? "Internal program flow" : "程序内部流程";
+      document.getElementById("story-decision-heading").textContent = english ? "Decision and rejection gates" : "判断与淘汰门控";
+      document.getElementById("story-formula-heading").textContent = english ? "Ranking equation or ordering rule" : "排序公式或顺序规则";
+      document.getElementById("story-next-heading").textContent = english ? "Feedback and next branch" : "反馈与下一分支";
+      const storyLanguageToggle = document.getElementById("story-language-toggle");
+      storyLanguageToggle.textContent = english ? "中" : "EN";
+      storyLanguageToggle.title = english ? "切换故事线为中文" : "Switch the storyline to English";
+      storyLanguageToggle.setAttribute("aria-label", storyLanguageToggle.title);
       document.getElementById("catalog-toggle").textContent = english ? "Functions & parameters" : "函数与参数";
       document.getElementById("catalog-toolbar-toggle").textContent = english ? "Index" : "总览";
       document.getElementById("catalog-toolbar-toggle").title = english ? "View all functions and parameters" : "查看全部函数与参数";
@@ -2131,6 +3861,46 @@
       toggle.textContent = english ? "中" : "EN";
       toggle.title = english ? "切换整个流程图为中文" : "Switch the entire flowchart to English";
       toggle.setAttribute("aria-label", toggle.title);
+      const catalogLanguageToggle = document.getElementById("catalog-language-toggle");
+      catalogLanguageToggle.textContent = english ? "中" : "EN";
+      catalogLanguageToggle.title = english ? "切换函数与参数总览为中文" : "Switch the functions and parameters index to English";
+      catalogLanguageToggle.setAttribute("aria-label", catalogLanguageToggle.title);
+      document.getElementById("catalog-title").textContent = english ? "Project functions and parameters" : "项目函数与参数总览";
+      document.getElementById("catalog-description").textContent = english
+        ? "Covers all Python source in 07, including runtime, scenes, tools, and tests. Parameter rows explain source, physical meaning, and confirmed units; function rows explain inputs, actions, and direct outputs."
+        : "覆盖 07 的全部 Python 源码，包括运行时、场景、工具和测试。变量行说明数据来源、物理意义和可确认的单位；函数行说明输入、动作和直接输出。";
+      document.getElementById("catalog-summary").setAttribute("aria-label", english ? "Project symbol statistics" : "项目符号统计");
+      document.getElementById("catalog-close").textContent = english ? "Back to flowchart" : "返回流程图";
+      document.getElementById("catalog-total-label").textContent = english ? "All entries" : "全部条目";
+      document.getElementById("catalog-functions-label").textContent = english ? "Functions & methods" : "函数与方法";
+      document.getElementById("catalog-parameters-label").textContent = english ? "Parameters & constants" : "参数与常量";
+      document.getElementById("catalog-classes-label").textContent = english ? "Data types" : "数据类型";
+      document.getElementById("catalog-files-label").textContent = english ? "Python files" : "Python 文件";
+      document.getElementById("catalog-search-label").textContent = english ? "Search name, meaning, signature, or source" : "搜索名称、意义、签名或来源";
+      document.getElementById("catalog-kind-label").textContent = english ? "Category" : "类别";
+      document.getElementById("catalog-scope-label").textContent = english ? "Scope" : "范围";
+      document.getElementById("catalog-module-label").textContent = english ? "Source module" : "源码模块";
+      document.getElementById("catalog-kind-all").textContent = english ? "All categories" : "全部类别";
+      document.getElementById("catalog-kind-parameter").textContent = english ? "Parameters & constants" : "参数与常量";
+      document.getElementById("catalog-kind-function").textContent = english ? "Functions & methods" : "函数与方法";
+      document.getElementById("catalog-kind-class").textContent = english ? "Data types" : "数据类型";
+      document.getElementById("catalog-scope-all").textContent = english ? "All scopes" : "全部范围";
+      document.getElementById("catalog-scope-runtime").textContent = english ? "Runtime" : "运行时";
+      document.getElementById("catalog-scope-scenes").textContent = english ? "Scenes" : "场景";
+      document.getElementById("catalog-scope-tools").textContent = english ? "Tools" : "工具";
+      document.getElementById("catalog-scope-tests").textContent = english ? "Tests" : "测试";
+      document.getElementById("catalog-module-all").textContent = english ? "All modules" : "全部模块";
+      catalogSearch.placeholder = english ? "For example: active_view, workspace, --case…" : "例如 active_view、工作区、--case…";
+      document.getElementById("catalog-result-help").textContent = english
+        ? "Parameters show source, workflow role, and confirmed units; functions show input basis, action, and direct result."
+        : "变量说明来源、流程作用和可确认的单位；函数说明输入依据、执行动作和直接结果。";
+      document.getElementById("catalog-head-kind").textContent = english ? "Category" : "类别";
+      document.getElementById("catalog-head-name").textContent = english ? "Name" : "名称";
+      document.getElementById("catalog-head-meaning").textContent = english ? "Source and physical meaning / function role" : "来源与物理意义 / 函数作用";
+      document.getElementById("catalog-head-detail").textContent = english ? "Default / function signature" : "默认值 / 函数签名";
+      document.getElementById("catalog-head-source").textContent = english ? "Source" : "来源";
+      renderStoryline();
+      renderCatalog();
       applySearch();
     }
 
@@ -2146,6 +3916,20 @@
       zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     }
 
+    function toggleLanguage() {
+      detailLanguage = detailLanguage === "zh" ? "en" : "zh";
+      saveLanguage(detailLanguage);
+      renderLanguageUI();
+      renderChapterList();
+      renderDiagram();
+      if (selectedNode && inspector.classList.contains("has-selection")) {
+        const selectedGroup = diagram.querySelector(`[data-node-id="${selectedNode.id}"]`);
+        if (selectedGroup) selectNode(selectedNode, selectedGroup);
+      } else {
+        resetInspector();
+      }
+    }
+
     function fitDiagram() {
       const width = Number(diagram.dataset.width || 1);
       const height = Number(diagram.dataset.height || 1);
@@ -2159,31 +3943,37 @@
     document.getElementById("zoom-out").addEventListener("click", () => setZoom(zoom - 0.1));
     document.getElementById("fit").addEventListener("click", fitDiagram);
     document.getElementById("print").addEventListener("click", () => window.print());
+    document.getElementById("story-toggle").addEventListener("click", () => {
+      setStoryOpen(!appRoot.classList.contains("story-open"));
+    });
+    document.getElementById("story-toolbar-toggle").addEventListener("click", () => setStoryOpen(true));
+    document.getElementById("story-close").addEventListener("click", () => setStoryOpen(false));
+    document.getElementById("story-language-toggle").addEventListener("click", toggleLanguage);
+    document.querySelectorAll(".story-scenario").forEach((button) => {
+      button.addEventListener("click", () => {
+        activeStoryline = button.dataset.story;
+        activeStoryStep = 0;
+        replaceViewHash(`story-${activeStoryline}-1`);
+        renderStoryline();
+      });
+    });
     document.getElementById("catalog-toggle").addEventListener("click", () => {
       setCatalogOpen(!appRoot.classList.contains("catalog-open"));
     });
     document.getElementById("catalog-toolbar-toggle").addEventListener("click", () => setCatalogOpen(true));
     document.getElementById("catalog-close").addEventListener("click", () => setCatalogOpen(false));
+    document.getElementById("catalog-language-toggle").addEventListener("click", toggleLanguage);
     [catalogSearch, catalogKind, catalogScope, catalogModule].forEach((control) => {
       control.addEventListener(control === catalogSearch ? "input" : "change", renderCatalog);
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && appRoot.classList.contains("catalog-open")) {
         setCatalogOpen(false);
+      } else if (event.key === "Escape" && appRoot.classList.contains("story-open")) {
+        setStoryOpen(false);
       }
     });
-    document.getElementById("language-toggle").addEventListener("click", () => {
-      detailLanguage = detailLanguage === "zh" ? "en" : "zh";
-      renderLanguageUI();
-      renderChapterList();
-      renderDiagram();
-      if (selectedNode && inspector.classList.contains("has-selection")) {
-        const selectedGroup = diagram.querySelector(`[data-node-id="${selectedNode.id}"]`);
-        if (selectedGroup) selectNode(selectedNode, selectedGroup);
-      } else {
-        resetInspector();
-      }
-    });
+    document.getElementById("language-toggle").addEventListener("click", toggleLanguage);
     search.addEventListener("input", applySearch);
     inspector.addEventListener("click", (event) => {
       if (event.target.closest(".inspector-close")) {
@@ -2211,7 +4001,18 @@
     renderChapterList();
     renderDiagram();
     resetInspector();
-    requestAnimationFrame(fitDiagram);
+    const storyRoute = window.location.hash.match(/^#story-(known|hidden|clearing|grasp)-(\d+)$/);
+    if (storyRoute) {
+      activeStoryline = storyRoute[1];
+      activeStoryStep = Math.max(0, Number(storyRoute[2]) - 1);
+      setStoryOpen(true);
+    } else if (window.location.hash === "#story") {
+      setStoryOpen(true);
+    } else if (window.location.hash === "#catalog") {
+      setCatalogOpen(true);
+    } else {
+      requestAnimationFrame(fitDiagram);
+    }
   </script>
 </body>
 </html>

@@ -35,7 +35,22 @@ class RelocationPlan:
 
 
 def support_anchored_pickup_height(occupancy: ObservedOccupancy) -> float:
-    """Estimate a stable side-centre grasp height from observed support/top."""
+    """Estimate a stable side-centre grasp height from observed support/top.
+
+    English contract / 英文契约:
+        Purpose: ``support_anchored_pickup_height`` implements the support anchored pickup height step.
+        Inputs: ``occupancy``.
+        Output: Returns ``float``.
+        Flow: directly calls ``max``, ``float``, ``np.percentile``, ``np.clip``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``support_anchored_pickup_height`` 实现支撑`anchored``pickup``height`步骤。
+        输入：``occupancy``。
+        输出：返回 ``float``。
+        流程：直接调用 ``max``、``float``、``np.percentile``、``np.clip``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     observed_top = max(
         float(occupancy.raw_maxs[2]),
@@ -53,6 +68,24 @@ def support_anchored_pickup_height(occupancy: ObservedOccupancy) -> float:
 
 
 def _polygon_axes(polygon: np.ndarray) -> list[np.ndarray]:
+    """Implement the module's polygon axes operation.
+
+    实现本模块的`polygon``axes`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_polygon_axes`` implements the polygon axes step.
+        Inputs: ``polygon``.
+        Output: Returns ``list[np.ndarray]``.
+        Flow: directly calls ``range``, ``len``, ``np.array``, ``float``, ``np.linalg.norm``, ``axes.append``; contains 2 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_polygon_axes`` 实现`polygon``axes`步骤。
+        输入：``polygon``。
+        输出：返回 ``list[np.ndarray]``。
+        流程：直接调用 ``range``、``len``、``np.array``、``float``、``np.linalg.norm``、``axes.append``；包含 2 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     axes = []
     for index in range(len(polygon)):
         edge = polygon[(index + 1) % len(polygon)] - polygon[index]
@@ -64,7 +97,22 @@ def _polygon_axes(polygon: np.ndarray) -> list[np.ndarray]:
 
 
 def polygons_intersect(a: np.ndarray, b: np.ndarray, margin: float = 0.0) -> bool:
-    """Return whether two convex XY polygons overlap under a safety margin."""
+    """Return whether two convex XY polygons overlap under a safety margin.
+
+    English contract / 英文契约:
+        Purpose: ``polygons_intersect`` implements the polygons intersect step.
+        Inputs: ``a``, ``b``, ``margin``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``np.asarray``, ``_polygon_axes``, ``float``, ``proj_a.max``, ``proj_b.min``, ``proj_b.max``; contains 2 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``polygons_intersect`` 实现`polygons``intersect`步骤。
+        输入：``a``、``b``、``margin``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``np.asarray``、``_polygon_axes``、``float``、``proj_a.max``、``proj_b.min``、``proj_b.max``；包含 2 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     poly_a = np.asarray(a, dtype=np.float64)
     poly_b = np.asarray(b, dtype=np.float64)
@@ -77,6 +125,24 @@ def polygons_intersect(a: np.ndarray, b: np.ndarray, margin: float = 0.0) -> boo
 
 
 def translated_polygon(occupancy: ObservedOccupancy, center_xy: np.ndarray) -> np.ndarray:
+    """Implement the module's translated polygon operation.
+
+    实现本模块的`translated``polygon`功能。
+
+    English contract / 英文契约:
+        Purpose: ``translated_polygon`` implements the translated polygon step.
+        Inputs: ``occupancy``, ``center_xy``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.asarray``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``translated_polygon`` 实现`translated``polygon`步骤。
+        输入：``occupancy``、``center_xy``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.asarray``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     delta = np.asarray(center_xy, dtype=np.float64)[:2] - occupancy.obb_center_xy
     return occupancy.obb_corners_xy + delta
 
@@ -92,7 +158,22 @@ def placement_is_free(
     target_margin: float = 0.035,
     object_margin: float = 0.012,
 ) -> bool:
-    """Validate an on-platform OBB placement against observed occupancies."""
+    """Validate an on-platform OBB placement against observed occupancies.
+
+    English contract / 英文契约:
+        Purpose: ``placement_is_free`` implements the placement is free step.
+        Inputs: ``blocker``, ``center_xy``, ``target``, ``others``, ``platform_bounds``, ``edge_margin``, ``target_margin``, ``object_margin``.
+        Output: Returns ``bool``.
+        Flow: directly calls ``translated_polygon``, ``np.any``, ``polygons_intersect``; contains 5 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``placement_is_free`` 实现`placement``is``free`步骤。
+        输入：``blocker``、``center_xy``、``target``、``others``、``platform_bounds``、``edge_margin``、``target_margin``、``object_margin``。
+        输出：返回 ``bool``。
+        流程：直接调用 ``translated_polygon``、``np.any``、``polygons_intersect``；包含 5 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
 
     polygon = translated_polygon(blocker, center_xy)
     x_range, y_range = platform_bounds
@@ -114,6 +195,24 @@ def placement_is_free(
 
 
 def _jaw_candidates(occupancy: ObservedOccupancy, candidate_jaws: Iterable[np.ndarray] | None) -> list[np.ndarray]:
+    """Implement the module's jaw candidates operation.
+
+    实现本模块的`jaw``candidates`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_jaw_candidates`` implements the jaw candidates step.
+        Inputs: ``occupancy``, ``candidate_jaws``.
+        Output: Returns ``list[np.ndarray]``.
+        Flow: directly calls ``np.asarray(jaw, dtype=np.float64).reshape``, ``np.asarray``, ``len``, ``np.linalg.norm``, ``np.array``, ``candidates.append``; contains 6 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_jaw_candidates`` 实现`jaw``candidates`步骤。
+        输入：``occupancy``、``candidate_jaws``。
+        输出：返回 ``list[np.ndarray]``。
+        流程：直接调用 ``np.asarray(jaw, dtype=np.float64).reshape``、``np.asarray``、``len``、``np.linalg.norm``、``np.array``、``candidates.append``；包含 6 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     candidates: list[np.ndarray] = []
     for jaw in candidate_jaws or ():
         vector = np.asarray(jaw, dtype=np.float64).reshape(-1)
@@ -165,7 +264,22 @@ def plan_blocker_relocation(
     grid_step: float = 0.020,
     max_grasp_width: float = cfg.BLOCKER_MAX_GRASP_WIDTH,
 ) -> RelocationPlan | None:
-    """Plan the nearest safe blocker pickup and on-platform placement."""
+    """Plan the nearest safe blocker pickup and on-platform placement.
+
+    English contract / 英文契约:
+        Purpose: ``plan_blocker_relocation`` implements the plan blocker relocation step.
+        Inputs: ``blocker_occupancy``, ``target_occupancy``, ``other_occupancies``, ``robot_state``, ``platform_bounds``, ``candidate_jaws``, ``reachability``, ``diagnostics``, ``grid_step``, ``max_grasp_width``.
+        Output: Returns ``RelocationPlan | None``.
+        Flow: directly calls ``float``, ``len``, ``diagnostics.update``, ``max``, ``support_anchored_pickup_height``, ``getattr``; contains 13 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``plan_blocker_relocation`` 实现规划障碍搬移步骤。
+        输入：``blocker_occupancy``、``target_occupancy``、``other_occupancies``、``robot_state``、``platform_bounds``、``candidate_jaws``、``reachability``、``diagnostics``、``grid_step``、``max_grasp_width``。
+        输出：返回 ``RelocationPlan | None``。
+        流程：直接调用 ``float``、``len``、``diagnostics.update``、``max``、``support_anchored_pickup_height``、``getattr``；包含 13 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
 
     del robot_state  # Included in the public contract; kinematics use the callback.
     blocker = blocker_occupancy

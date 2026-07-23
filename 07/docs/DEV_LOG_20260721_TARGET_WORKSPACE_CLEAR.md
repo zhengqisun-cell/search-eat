@@ -137,10 +137,22 @@ bootstrap scan / 初始扫描
 -> survey-gated raw-bound push assessment / 补扫门控的原始边界推动评估
 -> moving + friction-lag swept guards / 随动与摩擦滞后扫掠守卫
 -> force-tapered incremental push / 渐减推力的分段推动
--> RGB-D verification / RGB-D 重扫验证
+-> key-view RGB-D revisit and matched verification / 关键视角 RGB-D 重访与同条件验证
 -> GraspNet, or observation-only axis fallback for the exact unsupported CPU backend
    / GraspNet；仅在明确不支持 CPU 后端时使用观测点云主轴回退
 ```
+
+Before a normal clear action, the workflow records up to three diverse camera
+joint poses that contributed at least 80% of the selected target evidence.
+After clearing, those poses are revisited through the unchanged occupancy and
+contact guards. Target motion is then checked using only the matched pre/post
+view clouds; the full fused cloud remains a compatibility fallback when old
+scan metadata has no revisit poses.
+
+普通清障前，工作流记录最多三个关节姿态不同、合计贡献至少 80% 目标证据的
+关键相机视角。清障后，这些姿态仍通过原有占用与接触守卫重访；目标是否移动
+只比较重访方向对应的清障前后点云。仅当旧扫描没有可重访元数据时，才兼容
+回退到完整融合点云比较。
 
 The conservative push contact height combines the support plane and raw
 vertical extent; it never uses a thin robust top slice alone. Uncertain

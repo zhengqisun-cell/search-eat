@@ -6,6 +6,24 @@ import numpy as np
 
 
 def point_cloud(points: np.ndarray, colors: np.ndarray | None = None):
+    """Implement the module's point cloud operation.
+
+    实现本模块的点`cloud`功能。
+
+    English contract / 英文契约:
+        Purpose: ``point_cloud`` implements the point cloud step.
+        Inputs: ``points``, ``colors``.
+        Output: Returns explicit-path values shaped as: referenced runtime value.
+        Flow: directly calls ``o3d.geometry.PointCloud``, ``o3d.utility.Vector3dVector``, ``np.asarray``, ``np.repeat``, ``np.array``, ``len``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``point_cloud`` 实现点`cloud`步骤。
+        输入：``points``、``colors``。
+        输出：返回显式路径产生的值，形式为：运行时引用值。
+        流程：直接调用 ``o3d.geometry.PointCloud``、``o3d.utility.Vector3dVector``、``np.asarray``、``np.repeat``、``np.array``、``len``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     import open3d as o3d  # type: ignore
 
     cloud = o3d.geometry.PointCloud()
@@ -17,6 +35,24 @@ def point_cloud(points: np.ndarray, colors: np.ndarray | None = None):
 
 
 def sample_box_surface(center: np.ndarray, rot: np.ndarray, half: np.ndarray, count: int) -> np.ndarray:
+    """Implement the module's sample box surface operation.
+
+    实现本模块的`sample``box``surface`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sample_box_surface`` implements the sample box surface step.
+        Inputs: ``center``, ``rot``, ``half``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``max``, ``np.random.uniform``, ``faces.append``, ``np.vstack``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``sample_box_surface`` 实现`sample``box``surface`步骤。
+        输入：``center``、``rot``、``half``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``max``、``np.random.uniform``、``faces.append``、``np.vstack``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     per_face = max(count // 6, 1)
     faces = []
     grids = [
@@ -36,12 +72,48 @@ def sample_box_surface(center: np.ndarray, rot: np.ndarray, half: np.ndarray, co
 
 
 def sample_sphere_surface(center: np.ndarray, radius: float, count: int) -> np.ndarray:
+    """Implement the module's sample sphere surface operation.
+
+    实现本模块的`sample``sphere``surface`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sample_sphere_surface`` implements the sample sphere surface step.
+        Inputs: ``center``, ``radius``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.random.normal``, ``np.linalg.norm``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``sample_sphere_surface`` 实现`sample``sphere``surface`步骤。
+        输入：``center``、``radius``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.random.normal``、``np.linalg.norm``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     v = np.random.normal(size=(count, 3))
     v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
     return center + radius * v
 
 
 def sample_ellipsoid_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
+    """Implement the module's sample ellipsoid surface operation.
+
+    实现本模块的`sample``ellipsoid``surface`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sample_ellipsoid_surface`` implements the sample ellipsoid surface step.
+        Inputs: ``center``, ``rot``, ``size``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``np.random.normal``, ``np.linalg.norm``, ``np.asarray``; contains 0 decision/iteration nodes.
+        Side effects: no direct external-state write was detected.
+
+    中文契约：
+        用途：``sample_ellipsoid_surface`` 实现`sample``ellipsoid``surface`步骤。
+        输入：``center``、``rot``、``size``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``np.random.normal``、``np.linalg.norm``、``np.asarray``；包含 0 个判断或循环节点。
+        副作用：未检测到直接外部状态写入。
+    """
     v = np.random.normal(size=(count, 3))
     v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
     local = v * np.asarray(size[:3], dtype=float)
@@ -49,6 +121,24 @@ def sample_ellipsoid_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarr
 
 
 def sample_cylinder_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
+    """Implement the module's sample cylinder surface operation.
+
+    实现本模块的`sample``cylinder``surface`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sample_cylinder_surface`` implements the sample cylinder surface step.
+        Inputs: ``center``, ``rot``, ``size``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``float``, ``max``, ``int``, ``np.random.uniform``, ``np.column_stack``, ``np.cos``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``sample_cylinder_surface`` 实现`sample``cylinder``surface`步骤。
+        输入：``center``、``rot``、``size``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``float``、``max``、``int``、``np.random.uniform``、``np.column_stack``、``np.cos``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     radius, half_height = float(size[0]), float(size[1])
     side_count = max(int(count * 0.65), 1)
     cap_count = max((count - side_count) // 2, 1)
@@ -68,6 +158,24 @@ def sample_cylinder_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarra
 
 
 def sample_capsule_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
+    """Implement the module's sample capsule surface operation.
+
+    实现本模块的`sample``capsule``surface`功能。
+
+    English contract / 英文契约:
+        Purpose: ``sample_capsule_surface`` implements the sample capsule surface step.
+        Inputs: ``center``, ``rot``, ``size``, ``count``.
+        Output: Returns ``np.ndarray``.
+        Flow: directly calls ``float``, ``max``, ``int``, ``np.random.uniform``, ``np.column_stack``, ``np.cos``; contains 1 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``sample_capsule_surface`` 实现`sample``capsule``surface`步骤。
+        输入：``center``、``rot``、``size``、``count``。
+        输出：返回 ``np.ndarray``。
+        流程：直接调用 ``float``、``max``、``int``、``np.random.uniform``、``np.column_stack``、``np.cos``；包含 1 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     radius, half_height = float(size[0]), float(size[1])
     side_count = max(int(count * 0.45), 1)
     cap_count = max((count - side_count) // 2, 1)
@@ -88,6 +196,24 @@ def sample_capsule_surface(center: np.ndarray, rot: np.ndarray, size: np.ndarray
 
 
 def _geom_ids_for_name(mujoco, model, name: str) -> list[int]:
+    """Implement the module's geom ids for name operation.
+
+    实现本模块的`geom``ids``for``name`功能。
+
+    English contract / 英文契约:
+        Purpose: ``_geom_ids_for_name`` implements the geom ids for name step.
+        Inputs: ``mujoco``, ``model``, ``name``.
+        Output: Returns ``list[int]``.
+        Flow: directly calls ``mujoco.mj_name2id``, ``SystemExit``, ``range``, ``model.geom``, ``geom_name.startswith``, ``ids.append``; contains 5 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``_geom_ids_for_name`` 实现`geom``ids``for``name`步骤。
+        输入：``mujoco``、``model``、``name``。
+        输出：返回 ``list[int]``。
+        流程：直接调用 ``mujoco.mj_name2id``、``SystemExit``、``range``、``model.geom``、``geom_name.startswith``、``ids.append``；包含 5 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     if name != "target":
         gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name)
         if gid < 0:
@@ -105,6 +231,24 @@ def _geom_ids_for_name(mujoco, model, name: str) -> list[int]:
 
 
 def scene_point_cloud(mujoco, model, data, geom_names: list[str], points_per_geom: int):
+    """Implement the module's scene point cloud operation.
+
+    实现本模块的`scene`点`cloud`功能。
+
+    English contract / 英文契约:
+        Purpose: ``scene_point_cloud`` implements the scene point cloud step.
+        Inputs: ``mujoco``, ``model``, ``data``, ``geom_names``, ``points_per_geom``.
+        Output: Returns explicit-path values shaped as: called-function result.
+        Flow: directly calls ``np.array``, ``_geom_ids_for_name``, ``max``, ``len``, ``model.geom``, ``geom_name.startswith``; contains 7 decision/iteration nodes.
+        Side effects: may update mutable inputs or runtime objects.
+
+    中文契约：
+        用途：``scene_point_cloud`` 实现`scene`点`cloud`步骤。
+        输入：``mujoco``、``model``、``data``、``geom_names``、``points_per_geom``。
+        输出：返回显式路径产生的值，形式为：函数调用结果。
+        流程：直接调用 ``np.array``、``_geom_ids_for_name``、``max``、``len``、``model.geom``、``geom_name.startswith``；包含 7 个判断或循环节点。
+        副作用：可能更新可变输入或运行时对象。
+    """
     all_points = []
     all_colors = []
     colors = {

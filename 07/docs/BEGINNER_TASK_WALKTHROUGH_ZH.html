@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>07 项目如何运行：新手导览</title>
+  <title>How Search-Eat 07 works: beginner guide</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -83,6 +83,21 @@
       border-radius: 10px;
       padding: 9px 13px;
       background: var(--surface);
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+    .language-toggle {
+      color: var(--accent);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 13px;
+      background: var(--surface);
+      cursor: pointer;
+      font-weight: 700;
     }
     .memory-line {
       border-left: 4px solid var(--accent);
@@ -239,7 +254,7 @@
     @media (max-width: 700px) {
       .page { width: min(100% - 20px, 1180px); padding-top: 18px; }
       .topbar, .section-head { align-items: stretch; flex-direction: column; }
-      .back-link { align-self: flex-start; }
+      .top-actions, .back-link { align-self: flex-start; }
       .section { padding: 17px; }
       .step-detail { grid-template-columns: 1fr; }
       .fact { grid-template-columns: 78px 1fr; }
@@ -253,19 +268,22 @@
   <main class="page">
     <header class="topbar">
       <div>
-        <h1>07 项目如何运行：新手导览</h1>
-        <p class="subtitle">先把专业词翻译成白话，再沿着两个真实任务故事走一遍。这里讲“为什么这样做”，详细函数和门限留在工程流程图里。</p>
+        <h1 id="page-title">How Search-Eat 07 works: beginner guide</h1>
+        <p class="subtitle" id="page-subtitle">First translate the technical terms into plain language, then follow two real task stories. This page explains why; the engineering flowchart retains exact functions and thresholds.</p>
       </div>
-      <a class="back-link" href="RGBD_ACTIVE_VIEW_FLOWCHART.html">查看工程详细流程图</a>
+      <div class="top-actions">
+        <button class="language-toggle" id="language-toggle" type="button">EN</button>
+        <a class="back-link" id="back-link" href="RGBD_ACTIVE_VIEW_FLOWCHART.html">Open the engineering flowchart</a>
+      </div>
     </header>
 
-    <p class="memory-line"><strong>只需先记住：</strong>机器人反复执行“看清楚 → 判断是否安全 → 必要时移开障碍 → 重新看 → 抓取 → 检查整回合是否安全”。</p>
+    <p class="memory-line"><strong id="memory-label">只需先记住：</strong><span id="memory-text">机器人反复执行“看清楚 → 判断是否安全 → 必要时移开障碍 → 重新看 → 抓取 → 检查整回合是否安全”。</span></p>
 
     <section class="section" aria-labelledby="terms-title">
       <div class="section-head">
         <div>
           <h2 id="terms-title">把专业词翻译成白话</h2>
-          <p>点击一个词，只看它在本项目里究竟代表什么。</p>
+          <p id="terms-help">点击一个词，只看它在本项目里究竟代表什么。</p>
         </div>
       </div>
       <div class="term-grid" id="term-grid"></div>
@@ -279,21 +297,21 @@
       <div class="section-head">
         <div>
           <h2 id="stories-title">沿着真实任务故事走一遍</h2>
-          <p>两种情况共用同一套代码，但走过的分支不同。点击步骤可查看系统当时看到了什么、决定了什么。</p>
+          <p id="stories-help">两种情况共用同一套代码，但走过的分支不同。点击步骤可查看系统当时看到了什么、决定了什么。</p>
         </div>
-        <div class="legend" aria-label="步骤类型图例">
-          <span class="legend-item"><span class="legend-dot observe"></span>观察</span>
-          <span class="legend-item"><span class="legend-dot decide"></span>判断</span>
-          <span class="legend-item"><span class="legend-dot act"></span>物理动作</span>
+        <div class="legend" id="legend" aria-label="步骤类型图例">
+          <span class="legend-item"><span class="legend-dot observe"></span><span id="legend-observe">观察</span></span>
+          <span class="legend-item"><span class="legend-dot decide"></span><span id="legend-decide">判断</span></span>
+          <span class="legend-item"><span class="legend-dot act"></span><span id="legend-act">物理动作</span></span>
         </div>
       </div>
 
-      <div class="scenario-controls" aria-label="选择任务故事">
-        <button class="scenario-button" type="button" data-scenario="visible" aria-pressed="true">故事 A：目标直接可见</button>
-        <button class="scenario-button" type="button" data-scenario="hidden" aria-pressed="false">故事 B：目标完全被挡</button>
+      <div class="scenario-controls" id="scenario-controls" aria-label="Select a task story">
+        <button class="scenario-button" id="scenario-visible" type="button" data-scenario="visible" aria-pressed="true">故事 A：目标直接可见</button>
+        <button class="scenario-button" id="scenario-hidden" type="button" data-scenario="hidden" aria-pressed="false">故事 B：目标完全被挡</button>
       </div>
 
-      <div class="steps" id="steps" aria-label="当前故事步骤"></div>
+      <div class="steps" id="steps" aria-label="Current story steps"></div>
 
       <div class="step-detail" aria-live="polite">
         <div class="step-detail-main">
@@ -302,17 +320,17 @@
           <p class="scenario-result" id="scenario-result"></p>
         </div>
         <dl class="facts">
-          <div class="fact"><dt>系统输入</dt><dd id="step-input"></dd></div>
-          <div class="fact"><dt>关键判断</dt><dd id="step-decision"></dd></div>
-          <div class="fact"><dt>产生结果</dt><dd id="step-output"></dd></div>
-          <div class="fact"><dt>接下来</dt><dd id="step-next"></dd></div>
+          <div class="fact"><dt id="fact-input">系统输入</dt><dd id="step-input"></dd></div>
+          <div class="fact"><dt id="fact-decision">关键判断</dt><dd id="step-decision"></dd></div>
+          <div class="fact"><dt id="fact-output">产生结果</dt><dd id="step-output"></dd></div>
+          <div class="fact"><dt id="fact-next">接下来</dt><dd id="step-next"></dd></div>
         </dl>
       </div>
     </section>
   </main>
 
   <script>
-    const terms = [
+    const termsZh = [
       ["RGB-D", "彩色照片，加上每个像素离相机有多远。系统由此把二维画面还原成三维空间。"],
       ["点云", "许多带有 XYZ 坐标的三维小点。目标和每个障碍都分别保存自己的点云。"],
       ["分割", "判断画面中的像素属于哪个障碍。本项目的目标用洋红色 RGB 阈值识别，障碍使用 geom-id segmentation。"],
@@ -329,7 +347,7 @@
       ["安全守卫", "动作前检查观测占用，动作中监控接触；发现危险就拒绝、停止或回撤。"]
     ];
 
-    const stories = {
+    const storiesZh = {
       visible: {
         result: "典型结果：没有必要移动障碍，系统直接从观测进入抓取。",
         steps: [
@@ -358,6 +376,52 @@
       }
     };
 
+    const termsEn = [
+      ["RGB-D", "A colour image plus the distance from the camera at every pixel. The system uses both to reconstruct 3D space from a 2D image."],
+      ["Point cloud", "A collection of small 3D points with XYZ coordinates. The target and every obstacle keep separate point clouds."],
+      ["Segmentation", "Assigns image pixels to objects. This project identifies the magenta target with RGB thresholds and obstacles with geom-id segmentation."],
+      ["Occupancy", "An estimate of which small 3D cells are occupied, built from points the robot actually observed rather than an object's true simulator pose."],
+      ["OBB", "An oriented bounding box that can rotate with an object. It fits angled obstacles more closely than a world-axis-aligned box."],
+      ["Active view / NBV", "Instead of following a fixed camera order, the system uses missing evidence to choose the next most useful camera pose."],
+      ["LOS", "Line of sight. It checks whether an obstacle blocks the camera's ray to a target or hidden search region."],
+      ["IK", "Inverse kinematics. It converts a desired camera or gripper pose into robot joint angles."],
+      ["Planning cloud", "A conservative completion added around real target points for planning and collision checks only. It is never passed to GraspNet as observed evidence."],
+      ["GraspNet", "Proposes grasp poses from genuinely visible target points. Project-specific safety filters still verify every proposal."],
+      ["Blocker", "A non-target obstacle that hides the target, sits too close to it, or occupies the gripper's working space."],
+      ["Clearing", "Selects a short push for suitable large stable obstacles, or pick-and-place for small graspable obstacles."],
+      ["Rescan", "Acquires fresh RGB-D after every clearing action. The system does not assume an object moved exactly as planned or reuse stale grasp candidates."],
+      ["Safety guard", "Checks observed occupancy before motion and monitors contact during motion. Unsafe evidence causes rejection, stopping, or retreat."]
+    ];
+
+    const storiesEn = {
+      visible: {
+        result: "Typical result: no obstacle motion is needed, so the system proceeds from observation directly to grasping.",
+        steps: [
+          ["observe", "Bootstrap scan", "The wrist camera observes from initial poses", "The robot first moves through the bootstrap observation poses and captures aligned colour, depth, and obstacle segmentation images.", "MuJoCo scene, wrist camera, and bootstrap observation joint poses", "Whether the scan path is safe and whether motion causes contact", "Single-view RGB-D point clouds for the target and each obstacle", "Fuse all successful views"],
+          ["observe", "Fuse observations", "Combine several 3D images", "Target points and per-obstacle points are fused separately. The system then builds obstacle occupancy, robust bounds, and confidence.", "All successful scan views", "Whether enough obstacle points exist and whether different views agree", "Target cloud, obstacle occupancy, and uncertainty", "Decide whether the target is sufficiently observed"],
+          ["decide", "Is another view needed?", "Seeing the target is not enough by itself", "The system checks missing target surfaces, nearby-obstacle reliability, and whether a boundary view is still useful.", "Real target point count, six-face coverage, and nearby-obstacle confidence", "Generate an active view when evidence is weak; otherwise stop scanning", "A new camera candidate or uncertainty_resolved", "Check whether the target workspace is graspable"],
+          ["decide", "Check target workspace", "The arm needs free space around the target", "A capability region around the target is checked. An obstacle can block gripper approach even when it does not fully hide the target.", "Planning target cloud and observed obstacle occupancy", "Whether any blocker intersects the capability region", "A sufficiently clear and accessible target workspace", "Generate grasp candidates"],
+          ["decide", "Generate and filter grasps", "GraspNet proposes; safety rules decide", "GraspNet receives only genuinely observed target points. IK, obstacle clearance, open-jaw approach, and predicted bilateral closure then filter candidates.", "Observed target cloud, planning cloud, robot state, and obstacle occupancy", "Whether a safe, reachable candidate is predicted to pinch the target", "The highest-ranked safe grasp pose", "Execute physical closure and lift"],
+          ["act", "Grasp and lift", "Execute with live contact and motion guards", "The robot performs pregrasp, approach, closure, and lift while recording target contact, non-target contact, and obstacle motion.", "Selected grasp pose and jaw aperture", "Whether both fingers contact the target and the required lift height is reached", "One-shot success or a stage-specific failure", "Audit the episode on success; otherwise use bounded retry"],
+          ["decide", "Whole-episode safety audit", "The last frame alone cannot define success", "All attempts are combined. A successful final lift is still rejected if unacceptable non-target contact or motion occurred earlier.", "All grasp attempts, clearing records, and timing", "Task success with no episode-level safety violation", "Final success/failure, reason, and optional JSON", "End the episode"]
+        ]
+      },
+      hidden: {
+        result: "Typical result: safe views still cannot reveal the target, so an observed occluder is moved before scanning and grasp planning restart.",
+        steps: [
+          ["observe", "Bootstrap scan finds no target", "Only obstacles and unexplored space are visible", "The initial views do not provide enough target points, but obstacle clouds and already-covered platform regions are retained.", "Bootstrap wrist-camera RGB-D", "Whether the target point count is below the usable minimum", "Insufficient target evidence and a list of visible obstacles", "Expand environment coverage"],
+          ["observe", "Wide environment survey", "Confirm that views are genuinely different", "Wide-angle poses are selected for new platform coverage. The survey stops only after both coverage and successful-view requirements are met.", "Covered platform grid and wide-view candidates", "Whether a view is safe and adds target or obstacle evidence", "Broader obstacle and workspace evidence", "Build hidden search regions behind obstacles"],
+          ["decide", "Hypothesize hidden target space", "Form a hypothesis without reading true target pose", "Search shadows are projected behind observed obstacles along camera rays. They represent unobserved regions where the target may exist.", "Observed obstacle bounds and camera positions", "Whether one or more shadows can be inspected", "Hidden-target search hypotheses", "Choose active views that look into the shadows"],
+          ["observe", "Active-view search", "Look into shadows from above or from the side", "Candidates are ranked by frustum coverage, line of sight, and gain, then checked by path and live contact guards.", "Search shadows, obstacle occupancy, visited views, and low-gain views", "Whether a useful and executable view remains", "Fresh RGB-D evidence or active-view exhaustion", "If still hidden, decide whether physical reveal is allowed"],
+          ["decide", "Reveal-space gate", "Not seeing the target does not immediately authorize a push", "Physical clearing is requested only when reveal is enabled, active views are exhausted, observed occluders exist, and target evidence remains insufficient.", "Active-view audit, target count, unknown ratio, and occluders", "Whether every reveal condition is satisfied", "likely_occluders and reveal_required", "Choose push or relocation"],
+          ["decide", "Choose clearing action", "Large stable objects usually push; small compact objects may relocate", "Observed OBB, grasp width, height, support ratio, and confidence determine the action. Uncertain occupancy is normally rejected.", "Candidate obstacle occupancy, dimensions, confidence, and search priority", "Push, relocate, or reject because evidence is insufficient", "Preferred action plus any compatible fallback", "Execute one guarded clearing action"],
+          ["act", "Move one occluder", "Planning and execution share safety bounds", "Push planning checks platform limits, search shadows, other obstacles, IK, and robot geometry. Relocation checks pickup, transit, and placement paths.", "Latest observation, selected obstacle, and action plan", "Whether motion is reachable and whether contact or effort guards trigger", "Measured push/relocation evidence or an explicit failure reason", "Discard stale plans and rescan"],
+          ["observe", "Complete post-clear rescan", "Never assume motion exactly matched the plan", "The RGB-D, occupancy, and active-view process restarts. Relocation also verifies the obstacle near its planned placement.", "The physically changed scene and pending-clear evidence", "Whether the target appears, placement verifies, or more clearing is required", "A fresh planning state", "When usable, clear the workspace and regenerate grasps"],
+          ["decide", "Generate and execute grasp", "The final path rejoins the visible-target workflow", "Once the target is visible and its workspace is clear, GraspNet generation, safety filtering, execution, and episode audit run from fresh evidence.", "Fresh observed target cloud after clearing", "Candidate safety, lift success, and whole-episode safety", "Final success or a complete failure reason", "End the episode"]
+        ]
+      }
+    };
+
     function unpack(raw) {
       return {
         kind: raw[0], title: raw[1], short: raw[2], explanation: raw[3],
@@ -376,11 +440,40 @@
     const stepOutput = document.getElementById("step-output");
     const stepNext = document.getElementById("step-next");
     const scenarioResult = document.getElementById("scenario-result");
+    const LANGUAGE_STORAGE_KEY = "search-eat-07-doc-language";
+
+    function savedLanguage() {
+      try {
+        return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "zh" ? "zh" : "en";
+      } catch (_error) {
+        return "en";
+      }
+    }
+
+    function saveLanguage(language) {
+      try {
+        window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      } catch (_error) {
+        // Local file privacy settings may disable storage; this page still switches.
+      }
+    }
+
+    let language = savedLanguage();
     let activeScenario = "visible";
     let activeStep = 0;
+    let activeTerm = 0;
+
+    function currentTerms() {
+      return language === "en" ? termsEn : termsZh;
+    }
+
+    function currentStories() {
+      return language === "en" ? storiesEn : storiesZh;
+    }
 
     function selectTerm(index) {
-      const [name, description] = terms[index];
+      activeTerm = index;
+      const [name, description] = currentTerms()[index];
       termName.textContent = name;
       termDescription.textContent = description;
       document.querySelectorAll(".term-button").forEach((button, buttonIndex) => {
@@ -388,22 +481,26 @@
       });
     }
 
-    terms.forEach(([name], index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "term-button";
-      button.setAttribute("aria-pressed", index === 0 ? "true" : "false");
-      const strong = document.createElement("strong");
-      strong.textContent = name;
-      const hint = document.createElement("span");
-      hint.textContent = "点击看白话解释";
-      button.append(strong, hint);
-      button.addEventListener("click", () => selectTerm(index));
-      termGrid.appendChild(button);
-    });
+    function renderTerms() {
+      termGrid.replaceChildren();
+      currentTerms().forEach(([name], index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "term-button";
+        button.setAttribute("aria-pressed", index === activeTerm ? "true" : "false");
+        const strong = document.createElement("strong");
+        strong.textContent = name;
+        const hint = document.createElement("span");
+        hint.textContent = language === "en" ? "Select for a plain explanation" : "点击看白话解释";
+        button.append(strong, hint);
+        button.addEventListener("click", () => selectTerm(index));
+        termGrid.appendChild(button);
+      });
+      selectTerm(activeTerm);
+    }
 
     function renderStory() {
-      const story = stories[activeScenario];
+      const story = currentStories()[activeScenario];
       stepsEl.replaceChildren();
       story.steps.map(unpack).forEach((step, index) => {
         const button = document.createElement("button");
@@ -413,7 +510,7 @@
         if (index === activeStep) button.setAttribute("aria-current", "step");
         const indexLabel = document.createElement("span");
         indexLabel.className = "step-index";
-        indexLabel.textContent = `第 ${index + 1} 步`;
+        indexLabel.textContent = language === "en" ? `Step ${index + 1}` : `第 ${index + 1} 步`;
         const title = document.createElement("span");
         title.className = "step-title";
         title.textContent = step.title;
@@ -438,6 +535,45 @@
       scenarioResult.textContent = story.result;
     }
 
+    function renderLanguageUI() {
+      const english = language === "en";
+      document.documentElement.lang = english ? "en" : "zh-CN";
+      document.title = english ? "How Search-Eat 07 works: beginner guide" : "07 项目如何运行：新手导览";
+      document.getElementById("page-title").textContent = english ? "How Search-Eat 07 works: beginner guide" : "07 项目如何运行：新手导览";
+      document.getElementById("page-subtitle").textContent = english
+        ? "First translate the technical terms into plain language, then follow two real task stories. This page explains why; the engineering flowchart retains exact functions and thresholds."
+        : "先把专业词翻译成白话，再沿着两个真实任务故事走一遍。这里讲“为什么这样做”，详细函数和门限留在工程流程图里。";
+      document.getElementById("back-link").textContent = english ? "Open the engineering flowchart" : "查看工程详细流程图";
+      document.getElementById("memory-label").textContent = english ? "Remember this first: " : "只需先记住：";
+      document.getElementById("memory-text").textContent = english
+        ? "The robot repeats: observe clearly → decide whether it is safe → move an obstacle when needed → observe again → grasp → audit the whole episode."
+        : "机器人反复执行“看清楚 → 判断是否安全 → 必要时移开障碍 → 重新看 → 抓取 → 检查整回合是否安全”。";
+      document.getElementById("terms-title").textContent = english ? "Technical terms in plain language" : "把专业词翻译成白话";
+      document.getElementById("terms-help").textContent = english ? "Select a term to see what it means in this project." : "点击一个词，只看它在本项目里究竟代表什么。";
+      document.getElementById("stories-title").textContent = english ? "Walk through real task stories" : "沿着真实任务故事走一遍";
+      document.getElementById("stories-help").textContent = english
+        ? "Both stories use the same code but follow different branches. Select a step to inspect what the system observed and decided."
+        : "两种情况共用同一套代码，但走过的分支不同。点击步骤可查看系统当时看到了什么、决定了什么。";
+      document.getElementById("legend-observe").textContent = english ? "Observe" : "观察";
+      document.getElementById("legend-decide").textContent = english ? "Decide" : "判断";
+      document.getElementById("legend-act").textContent = english ? "Physical action" : "物理动作";
+      document.getElementById("legend").setAttribute("aria-label", english ? "Step type legend" : "步骤类型图例");
+      document.getElementById("scenario-visible").textContent = english ? "Story A: target directly visible" : "故事 A：目标直接可见";
+      document.getElementById("scenario-hidden").textContent = english ? "Story B: target fully occluded" : "故事 B：目标完全被挡";
+      document.getElementById("scenario-controls").setAttribute("aria-label", english ? "Select a task story" : "选择任务故事");
+      document.getElementById("steps").setAttribute("aria-label", english ? "Current story steps" : "当前故事步骤");
+      document.getElementById("fact-input").textContent = english ? "System input" : "系统输入";
+      document.getElementById("fact-decision").textContent = english ? "Key decision" : "关键判断";
+      document.getElementById("fact-output").textContent = english ? "Output" : "产生结果";
+      document.getElementById("fact-next").textContent = english ? "Next" : "接下来";
+      const toggle = document.getElementById("language-toggle");
+      toggle.textContent = english ? "中" : "EN";
+      toggle.title = english ? "切换新手导览为中文" : "Switch the beginner guide to English";
+      toggle.setAttribute("aria-label", toggle.title);
+      renderTerms();
+      renderStory();
+    }
+
     document.querySelectorAll(".scenario-button").forEach((button) => {
       button.addEventListener("click", () => {
         activeScenario = button.dataset.scenario;
@@ -449,8 +585,13 @@
       });
     });
 
-    selectTerm(0);
-    renderStory();
+    document.getElementById("language-toggle").addEventListener("click", () => {
+      language = language === "en" ? "zh" : "en";
+      saveLanguage(language);
+      renderLanguageUI();
+    });
+
+    renderLanguageUI();
   </script>
 </body>
 </html>
