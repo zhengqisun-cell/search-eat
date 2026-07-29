@@ -1,0 +1,240 @@
+% Concise problem-statement section for the research paper.
+%
+% Inputs:
+%   - Shared notation and packages declared in main.tex.
+%   - The observation and safety boundaries of the evaluated system.
+%
+% Output:
+%   - A compact definition of the problem, admissible information, objective,
+%     assumptions, and claim boundary.
+%
+% Method details belong in method.tex.
+
+\section{Problem Statement}
+\label{sec:problem-statement}
+
+\subsection{Motivation and Objective}
+
+Occluded tabletop grasping is a partially observable manipulation problem. An
+eye-in-hand RGB-D camera may observe only a small part of the target and its
+surroundings, while camera motion, physical clearing, and grasping can all
+collide with observed geometry or enter space that has not yet been explained
+by sensing. Consequently, unseen space cannot be treated as free, and hidden
+simulator state cannot be used to choose the next action.
+
+We consider an SO-101 manipulator with a wrist-mounted RGB-D camera and a
+parallel-jaw gripper operating above a bounded, calibrated platform. Each
+episode contains one designated target and an unknown arrangement of movable
+non-target objects. The objective is to select observations, necessary
+clearing actions, and a final grasp from the robot's observation history so
+that the target is stably lifted within finite sensing and manipulation
+budgets, while avoiding unplanned disturbance.
+
+The problem couples three requirements:
+
+\begin{enumerate}
+  \item represent target geometry, non-target occupancy, free space, and
+  unresolved space from incomplete multi-view observations;
+  \item acquire additional information only through reachable camera motions
+  that are safe with respect to observed occupancy;
+  \item when sensing alone is insufficient, modify the scene conservatively
+  and verify the outcome through new observations before grasping.
+\end{enumerate}
+
+The objective is not to clear the entire platform. Once the target is
+localized, only non-target occupancy that constrains its manipulation workspace
+should be moved. Physical reveal actions are considered only when safe view
+search cannot resolve the hidden region.
+
+\subsection{System and Information Boundary}
+
+\subsubsection{System Under Study}
+
+The evaluated system is an observation-limited, heuristic, closed-loop nominal
+controller coupled to a simulator-only privileged safety shield. It is neither
+a reinforcement-learning policy nor a learned next-best-view policy. One
+controller is used across the evaluated task families without selecting a
+strategy from the scene name.
+
+\subsubsection{Nominal Online Information}
+
+The nominal planner and feedback controller may use:
+
+\begin{itemize}
+  \item current and historical RGB-D images and target, non-target, and
+  platform segmentation;
+  \item visible point clouds, observed occupancy, visible free space, unknown
+  space, occlusion evidence, and uncertainty derived from those observations;
+  \item executed camera poses, view history, and measured view contribution;
+  \item robot joint state, calibrated kinematics and collision geometry, joint
+  limits, camera calibration, and fixed platform bounds;
+  \item tracking error and state-conditioned joint-effort or motor-current
+  residuals during physical execution.
+\end{itemize}
+
+The nominal controller must not use hidden target or non-target poses, complete
+unobserved geometry, true mass or friction, scene-specific scripts,
+counterfactual simulator rollouts, or offline labels. MuJoCo contact identity,
+penetration distance, and \texttt{mj\_contactForce()} are prohibited as nominal
+planning or feedback-control signals.
+
+\subsubsection{Privileged Safety Intervention}
+
+The simulation retains one explicitly privileged safety mechanism. A shield
+may inspect MuJoCo contact identity only to replace an unsafe command with a
+generic abort and guarded retreat. The nominal controller receives no object
+name, geometry identifier, penetration distance, or contact force. After a
+successful retreat it rebuilds its belief from RGB-D observations.
+\texttt{mj\_contactForce()} is restricted to video and offline audit.
+
+The resulting claim is therefore observation-limited planning and feedback
+control with privileged simulation safety intervention, not completely
+privilege-free execution. A physical deployment must replace the simulator
+shield with a validated hardware collision monitor.
+
+\subsubsection{Out of Scope}
+
+The current formulation does not solve open-world recognition, imperfect
+instance segmentation, unknown robot dynamics, globally optimal rearrangement,
+reinforcement-learned active perception, or guaranteed zero-shot transfer to a
+physical robot.
+
+\subsection{Formal Formulation}
+
+\subsubsection{State, Observation, and History}
+
+Let the true scene state at time \(t\) be
+\begin{equation}
+  s_t =
+  \left(
+    q_t,
+    x_t^{\targetobj},
+    X_t^{\nontarget},
+    G,
+    P
+  \right),
+\end{equation}
+where \(q_t\) is the robot state, \(x_t^{\targetobj}\) and
+\(X_t^{\nontarget}\) are the hidden target and non-target states, \(G\) is the
+calibrated robot geometry, and \(P\) is the fixed platform. The nominal
+controller cannot directly access the hidden object states.
+
+At an executed camera pose it receives
+\begin{equation}
+  o_t =
+  \left(
+    I_t^{\mathrm{rgb}},
+    I_t^{\mathrm{depth}},
+    I_t^{\mathrm{seg}},
+    T_t^{\mathrm{camera}},
+    q_t,
+    f_t^{\mathrm{exec}},
+    b_t^{\mathrm{shield}}
+  \right),
+\end{equation}
+where \(f_t^{\mathrm{exec}}\) contains robot-observable tracking and calibrated
+effort residuals. The generic shield state
+\(b_t^{\mathrm{shield}}\in
+\{\mathrm{none},\mathrm{abort},\mathrm{retreat\_complete}\}\) can interrupt
+motion but exposes no contact identity or force. The available history is
+\begin{equation}
+  H_t = \{o_0,a_0,o_1,a_1,\ldots,o_t\}.
+\end{equation}
+All scene representations used by the nominal controller are beliefs derived
+from \(H_t\), not complete scene geometry.
+
+\subsubsection{Actions}
+
+The phase-dependent action space is
+\begin{equation}
+  \mathcal{A}
+  =
+  \mathcal{A}_{\mathrm{view}}
+  \cup
+  \mathcal{A}_{\mathrm{push}}
+  \cup
+  \mathcal{A}_{\mathrm{relocate}}
+  \cup
+  \mathcal{A}_{\mathrm{grasp}}
+  \cup
+  \{\mathrm{stop\text{-}failure}\}.
+\end{equation}
+The staged heuristic controller selects
+\begin{equation}
+  a_t = \pi(H_t;\theta),
+\end{equation}
+where \(\theta\) contains calibrated robot capabilities, safety thresholds,
+and finite action budgets. The implementation of \(\pi\) is described in
+Section~\ref{sec:method}.
+
+\subsubsection{Success and Objective}
+
+An episode succeeds only when the target has bilateral finger support and a
+stable lift, no unplanned non-target disturbance occurs, no hard safety failure
+or runtime failure occurs, and all view, clearing, and physical grasp-attempt
+budgets are respected. Target detection, a completed push, or gripper closure
+alone is not task success.
+
+Conceptually, the controller seeks
+\begin{equation}
+  \max_{\pi}
+  \quad
+  \Pr(\tasksuccess)
+  - \lambda_v N_{\mathrm{view}}
+  - \lambda_c N_{\mathrm{clear}}
+  - \lambda_g N_{\mathrm{grasp}}
+  - \lambda_t T,
+\end{equation}
+subject to
+\begin{align}
+  \mathrm{PlanningInputs}
+    &\subseteq H_t \cup \{G,P\},\\
+  D_{\mathrm{unplanned}}
+    &= 0,\\
+  \mathrm{PathIntersectsObservedOccupancy}
+    &= \mathrm{false},\\
+  N_{\mathrm{view}},N_{\mathrm{clear}},N_{\mathrm{grasp}}
+    &\leq \mathrm{ConfiguredBudgets}.
+\end{align}
+This expression defines the desired trade-off; it is not a learned reward
+function. Evaluation must report success, action counts, runtime, and safety
+violations separately.
+
+\subsection{Assumptions}
+
+\begin{itemize}
+  \item Robot kinematics, collision geometry, joint limits, camera calibration,
+  HOME state, and platform geometry are known with sufficient accuracy.
+  \item The current simulation provides accurate target, non-target, and
+  platform segmentation; depth can be transformed into the robot frame, and
+  unobserved space remains unknown.
+  \item Objects are rigid, initially platform-supported, and the designated
+  target is in principle graspable and liftable by the current gripper.
+  \item Joint-effort or motor-current measurements are synchronized with robot
+  state and are compared with a valid state-conditioned no-contact baseline
+  covering configuration, motion, gripper state, payload, voltage, and
+  temperature effects.
+  \item Outside that calibrated feedback envelope, execution must stop or use
+  an independently validated hardware guard; MuJoCo experiments use the
+  disclosed simulator-only shield.
+  \item Scene identity and random seed are offline evaluation metadata rather
+  than nominal controller inputs, and new RGB-D observations are available
+  after scene interaction.
+\end{itemize}
+
+Current conclusions apply first to simulation. Without physical experiments,
+perception, friction, contact, and control performance are not assumed to
+transfer directly to a real SO-101.
+
+\subsection{Claim Boundary}
+
+Before fixed batch evaluation and ablation are complete, the paper may claim
+that the implementation contains observation-derived scene beliefs, active
+viewing, conservative clearing, post-action verification, grasp preflight, and
+auditable failure handling. It may report individual demonstrations and
+interface-level tests.
+
+It must not claim a particular aggregate success rate, reliable solution of all
+multi-occluder scenes, superiority over a baseline, physical-robot validation,
+robustness to sensing errors, reinforcement learning, or globally optimal
+action sequences until the corresponding evidence exists.

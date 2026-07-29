@@ -134,6 +134,42 @@ with `numpy.vstack`. It also records:
 记录贡献视角集合、各视角可见点中位中心、所有相机视锥覆盖的平台网格并集、
 目标颜色和物体几何体 id。
 
+Each successful view also preserves the robot-kinematic wrist-camera position
+and the fine 8 mm workplane cells inside that view's frustum. These fields do
+not count as measured coverage. They let the planner test whether a still
+unknown target-sized region was hidden behind an observed obstacle from every
+relevant view.
+
+每个成功视角还会保留机器人运动学得到的腕部相机位置，以及该视角视锥内的
+8 mm 细台面网格。这些字段不直接计作实测覆盖，只用于判断一个仍未知且足以
+容纳目标的区域，是否在所有相关视角中都位于已观测障碍后方。
+
+### Target-placement hypothesis map / 目标位置假设图
+
+When the target is absent, `workspace_nbv.build_workspace_coverage()` erodes
+the unexplained workplane by the known minimum target footprint. It then
+classifies every surviving target-centre cell as:
+
+- unattributed: at least one relevant view has no observed blocker on the ray;
+- unverified shadow: blockers explain the rays, but lack two source views;
+- resolved shadow: every relevant ray is explained by sufficiently observed
+  blocker occupancy.
+
+Global NBV plans only around unattributed and unverified cells. It stops when
+the target is directly detected or when this search-priority set is empty.
+`TARGET_HYPOTHESIS_NBV_ENABLED=False` restores the former fixed-coverage stop.
+
+目标不可见时，系统先按已知目标最小占地尺寸过滤未知区，再将剩余位置分为
+未归因、待验证障碍阴影和已解决阴影。动态 NBV 只搜索前两类；目标出现或
+未解决集合为空时才停止。关闭对应开关可恢复旧固定覆盖率逻辑。
+
+Shadow tests use a 3D ray aimed at the nominal target-centre height. The ray
+must intersect both the observed XY OBB and the observed blocker Z range, so a
+low obstacle does not receive credit when the camera can see over it.
+
+阴影测试使用指向标称目标中心高度的三维射线；射线必须同时穿过障碍的观测
+XY OBB 和 Z 范围，低矮障碍不会在相机实际可越过时被误算为遮挡。
+
 Target points remain a dense visible cloud for GraspNet. Obstacle points are
 subsequently converted to robust occupancy, where voxelization removes excess
 duplicate surface samples.
@@ -235,13 +271,13 @@ candidates, uncertainty = active_view_planning.rank_active_view_candidates(
 )
 ```
 
-It then selects the first candidate whose `score >= --min-view-gain` (default
-`0.12`). `choose_active_view()` is a convenience wrapper, but the active loop
-in `workflow.py` currently performs ranking and threshold selection directly.
+It then selects the first safe candidate whose `score >= --min-view-gain`
+(default `0.12`). Ranking and threshold selection intentionally live in the
+active loop so action masks and failed-face feedback are audited in one place.
 
-当前主循环直接调用 `rank_active_view_candidates()`，再选择第一个分数不低于
-`--min-view-gain`（默认 `0.12`）的候选。`choose_active_view()` 是便捷封装，
-但当前 `workflow.py` 的主动视角循环没有直接使用它。
+当前主循环直接调用 `rank_active_view_candidates()`，再选择第一个安全且分数
+不低于 `--min-view-gain`（默认 `0.12`）的候选。排序和门限选择保留在主动
+视角循环内，使动作 mask 与失败视角反馈可以在同一位置审计。
 
 ### A. Target is partially visible / A. 目标部分可见
 

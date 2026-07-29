@@ -33,6 +33,11 @@ results. Internal planning does not consume MuJoCo object pose truth.
 
 - `config.py`: shared physical, perception, planning, and execution constants.
 - `rgbd_perception.py`, `clutter_perception.py`: RGB-D rendering and scan fusion.
+- `point_cloud_overlay.py`: event-driven XY/XZ visualization of accumulated
+  target, per-geom blocker, and platform observations. It rebuilds only after
+  successful scans and never feeds display data back into planning. /
+  以事件驱动方式显示累计目标、逐 geom 障碍和平台点云；仅在成功扫描后
+  重建，显示数据不会反馈到规划。
 - `active_view_planning.py`: observation-derived next-best-view planning.
 - `observed_occupancy.py`: robust voxels, percentile bounds, and XY OBBs.
 - `observed_path_safety.py`: robot path checks against observed occupancy.
@@ -57,8 +62,9 @@ results. Internal planning does not consume MuJoCo object pose truth.
 - `grasp_execution.py`, `evaluate_grasp_shapes.py`: candidate ranking, IK,
   observation-only open-path/bilateral-closure preflight, physical execution,
   overlays, and success checks.
-- `geometry_cloud.py`, `grasp_io.py`, `shape_scene.py`: internal geometry,
-  serialization, and base-scene helpers.
+- `geometry_cloud.py`, `grasp_io.py`: internal point-cloud geometry and body
+  pose conversion helpers. Historical shape-benchmark generation lives under
+  `recycle/`, outside the active runtime.
 - `model/`: SO-101 assets and base MJCF.
 
 No file in `core/` is a public program entry point.

@@ -1,0 +1,262 @@
+% Method section for the research paper.
+%
+% Inputs:
+%   - Observation history H_t and calibrated robot/platform models from the
+%     problem statement.
+%   - RGB-D segmentation, robot state, and execution feedback.
+%
+% Output:
+%   - A staged, observation-driven decision: acquire a view, clear an observed
+%     blocker, execute a verified grasp, or terminate safely.
+%
+% This section describes the nominal controller and separately identifies the
+% simulator-only privileged safety shield.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Closed-Loop Controller}
+
+The method maintains an observation-derived scene belief and repeatedly
+selects one of four operations: observe, clear, grasp, or stop safely. Each
+cycle performs:
+
+\begin{enumerate}
+  \item acquire and fuse RGB-D evidence;
+  \item estimate target evidence, non-target occupancy, free space, unknown
+  space, and target-workspace intrusion;
+  \item request another view when useful safe information remains;
+  \item otherwise plan one conservative clearing action when visibility or
+  grasp access remains blocked;
+  \item rescan after every physical scene change;
+  \item generate, preflight, and execute a grasp only from the updated belief.
+\end{enumerate}
+
+No commanded scene change is assumed to occur exactly. The result of camera
+motion, pushing, relocation, or grasping is accepted only through the
+corresponding observation or execution evidence.
+
+\subsection{Observation-Derived Scene Belief}
+
+\subsubsection{RGB-D Fusion}
+
+The wrist camera first acquires a small bootstrap observation from HOME. Valid
+depth pixels are back-projected through the calibrated camera pose and grouped
+by segmentation label. Successful later views are transformed into the same
+robot frame and fused with their source-view records. Invalid depth, points
+outside the platform, and views rejected by motion safety are not merged.
+
+For each observed object, the method stores voxel occupancy, robust percentile
+bounds, an XY oriented bounding box, vertical support, source views, and a
+confidence flag. Extreme coordinates are not repeatedly merged into a growing
+axis-aligned box. Disagreement between source views instead lowers occupancy
+confidence and can request a boundary-focused rescan.
+
+\subsubsection{Free, Occupied, and Unknown Space}
+
+Platform cells supported by valid depth rays are marked observed; segmented
+object voxels are occupied; cells without sufficient ray evidence remain
+unknown. Unknown space is never converted to free space merely because no
+object point was observed. Occlusion boundaries and connected unknown
+frontiers provide evidence for subsequent camera or reveal actions.
+
+\subsection{Active View Selection}
+
+\subsubsection{Target-Directed Next-Best View}
+
+When enough target points exist to estimate target geometry, the method
+constructs candidate views around unknown target surfaces and observed
+target--blocker boundaries. Candidate camera poses look toward the estimated
+target or occlusion region and are converted to joint configurations through
+multi-seed camera-pose inverse kinematics. Joint-template candidates remain
+only as a reachability fallback.
+
+Each candidate is rejected when it violates IK error limits, repeats a visited
+pose, lacks target or boundary frustum overlap, has poor line of sight, or
+requires an unsafe path through observed occupancy. For a retained candidate,
+the expected information gain is
+\begin{equation}
+  G_{\mathrm{target}}
+  =
+  \mathrm{clip}
+  \left(
+    U_{\mathrm{surface}} V_{\mathrm{visible}} - R_{\mathrm{repeat}},
+    0,1
+  \right),
+\end{equation}
+where \(U_{\mathrm{surface}}\) combines unknown-face, occlusion-boundary, and
+workspace evidence, \(V_{\mathrm{visible}}\) measures predicted visible target
+or boundary surface after frustum and line-of-sight checks, and
+\(R_{\mathrm{repeat}}\) penalizes previously explored directions. The highest
+safe candidate above the minimum gain threshold is executed.
+
+\subsubsection{Workspace Exploration for a Hidden Target}
+
+When target evidence is insufficient, target-directed scoring is unavailable.
+The method instead builds connected frontiers between observed and unknown
+platform cells. Candidate camera positions look toward frontier centers.
+For every IK- and path-safe candidate, ray tests remove cells occluded by
+observed voxels. The current workspace score is
+\begin{equation}
+  S_{\mathrm{workspace}}
+  =
+  G_{\mathrm{new}}
+  + 0.25 F_{\mathrm{frontier}}
+  + 0.10 D_{\mathrm{view}}
+  - 0.15 C_{\mathrm{motion}},
+\end{equation}
+where \(G_{\mathrm{new}}\) is the predicted fraction of newly visible platform
+cells, \(F_{\mathrm{frontier}}\) is coverage of the selected frontier,
+\(D_{\mathrm{view}}\) rewards pose diversity, and \(C_{\mathrm{motion}}\)
+penalizes joint travel. If Cartesian camera-pose IK yields no safe candidate,
+a frontier-bearing joint family is evaluated by the same observed-coverage
+test.
+
+\subsubsection{Execution and Gain Feedback}
+
+Before motion, the interpolated joint path is checked against object occupancy
+and known platform free space. During simulation motion, the separate safety
+shield may abort and retreat, but cannot rank candidates. A successfully
+reached view is fused and its actual target or workspace contribution is
+measured. Low-gain view names, faces, and nearby joint poses are suppressed
+before the candidate pool is regenerated. View search stops when the required
+evidence is obtained, no safe candidate exceeds the gain threshold, or the
+view budget is exhausted.
+
+\subsection{Clearing Decision}
+
+\subsubsection{When Clearing Is Allowed}
+
+If the target is localized, the method forms a target-centered manipulation
+workspace from observed target geometry and robot clearance requirements.
+Only observed non-target occupancy entering this workspace is eligible for
+clearing. If the target remains hidden, clearing is delayed until safe
+workspace exploration is exhausted; a reveal action may then operate only on
+observed likely occluders and must avoid pushing toward unresolved target
+shadows.
+
+\subsubsection{Push or Relocate}
+
+Eligible blockers are ranked from observed dimensions, support, occupancy
+confidence, gripper capacity, likely-occluder status, and reachability.
+Uncertain geometry is rejected unless completed exploration and stable raw
+RGB-D bounds support a conservative action.
+
+A compact blocker with predicted bilateral gripper support may be relocated.
+A compact single blocker may instead use distal gripper contact for a short,
+controlled push. Broad, tall, or coupled blockers are assigned a larger
+gripper-root contact surface. Adjacent large blockers may be pushed as one
+observed group only when their support and height relationship makes common
+motion plausible; a member shorter than half the other is not grouped.
+Current group motion is restricted to stable straight pushes rather than
+oblique pushes.
+
+\subsection{Push Planning and Execution}
+
+\subsubsection{Direction, Contact, and Travel}
+
+For target-workspace clearing, candidate planar directions move the complete
+selected occupancy toward the nearest feasible exit from the protected
+workspace. For hidden-target reveal, directions move the observed occluder
+away from its estimated shadow without entering unresolved target space.
+Candidates are rejected when the swept robot/contact geometry intersects the
+target, another protected occupancy, unknown unsafe space, or platform bounds.
+
+The intended force application region lies near the observed side center to
+reduce yaw moment. For coupled blockers, the taller eligible member is the
+directly contacted member while the swept geometry covers the full group.
+Contact height uses support-plane evidence and conservative vertical extent;
+a thin top-only observation cannot determine the push height.
+
+Push distance is not a fixed constant. It is the observed travel required for
+the complete selected occupancy to leave the protected workspace, plus a
+bounded allowance for observed contact lag, subject to reachability and
+platform limits. The planner solves contact, pre-contact, push-end, unloading,
+and retreat waypoints with consistent IK and path guards.
+
+\subsubsection{State-Conditioned Effort Feedback}
+
+Let \(e_t\) be the measured or simulated per-joint effort vector and let
+\(\hat e(z_t)\) be the median no-contact effort among nearby robot states
+\(z_t\), where \(z_t\) contains joint position, velocity, and tracking error.
+The execution residual is
+\begin{equation}
+  r_t = e_t - \hat e(z_t).
+\end{equation}
+The monitor may load a calibrated reference set or collect trusted no-contact
+samples during guarded approach. Residual magnitude, progress along the push
+axis, and tracking error distinguish approach, loading, sliding,
+low-resistance progress, and overload. The controller slows above the residual
+slowdown threshold, aborts above the applicable single/group threshold, and
+reduces load near the endpoint so that the terminal command falls below the
+estimated sliding-effort envelope.
+
+Expected contact is confirmed only when the planned TCP reaches the
+observation-derived contact plane and the effort/progress state indicates
+loading or motion. MuJoCo contact identity and
+\texttt{mj\_contactForce()} do not confirm nominal contact and do not control
+speed or stopping.
+
+\subsubsection{Interruption and Recovery}
+
+Any interruption follows one recovery path: stop the commanded advance,
+perform a guarded retreat toward HOME, and expose only whether retreat
+completed safely. A completed retreat requests RGB-D rescanning; contact object
+names do not select the next branch. In simulation, privileged contact identity
+may only trigger this generic safety abort. Detailed contact labels and force
+values remain offline audit data.
+
+\subsection{Blocker Relocation}
+
+Relocation is reserved for observed blockers that fit the gripper and admit a
+predicted bilateral grasp. Candidate blocker grasps use the same reachability,
+side-center, and clearance checks as target grasps. A platform grid is searched
+for the nearest placement whose translated observed bounding box remains
+inside the platform and avoids the target workspace and other occupancy.
+Pick, lift, high transit, place, release, and retreat paths all use consistent
+IK and observed-occupancy guards. A local RGB-D rescan verifies the placement;
+failed or inconsistent verification triggers broader rescanning rather than
+accepting the commanded pose.
+
+\subsection{Post-Clear Rescan and Replanning}
+
+After any push or relocation, the method first acquires a new HOME observation
+and safely revisits useful pre-clear directions when they remain reachable.
+Old and new points are associated by segmentation label and source view, but
+occupancy, target uncertainty, workspace intrusion, and candidate actions are
+recomputed from the updated evidence. The system never reuses a clearing or
+grasp decision solely because the preceding command reported completion.
+
+If the target workspace remains blocked, another bounded clearing cycle may be
+planned. If the target remains hidden, workspace exploration or conservative
+reveal resumes. Once current observations support sufficient target evidence
+and a clear workspace, control proceeds to grasp planning.
+
+\subsection{Grasp Selection and Execution}
+
+GraspNet supplies candidate target poses but does not select the executed
+grasp. Observation-derived geometric fallbacks may supplement an empty proposal
+set. Candidates are deduplicated and ranked by predicted bilateral support,
+side-center contact, center proximity, obstacle clearance, IK error, and the
+proposal score. Every retained candidate must pass:
+
+\begin{enumerate}
+  \item multi-seed IK for pregrasp and grasp waypoints;
+  \item open-gripper swept-path clearance against observed occupancy;
+  \item predicted closure aperture and bilateral finger support;
+  \item whole-path platform and joint-limit checks.
+\end{enumerate}
+
+Only candidates that reach physical closure consume the finite grasp-attempt
+budget. After closure, stable bilateral contact and sufficient lift determine
+task success. Earlier non-target contact or motion remains part of the
+whole-episode audit even if the final lift succeeds.
+
+\subsection{Termination and Audit}
+
+The controller terminates safely when no useful view, clearing action, or grasp
+remains, or when a configured budget is exhausted. It records the terminal
+reason, views, pushes, relocations, grasp attempts, execution residuals,
+generic shield interventions, and offline disturbance audit. Stage completion
+is never promoted to end-to-end success without the stable-lift and
+whole-episode safety conditions defined in Section~\ref{sec:problem-statement}.

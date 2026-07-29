@@ -40,10 +40,17 @@ flowchart TD
     H -->|广域普查充足| J[用raw RGB-D边界保守复核]
     G -->|Yes| K[rank_blocker_actions]
     J --> K
-    K --> L{大而宽底?}
-    L -->|Yes| M[execute_local_clear]
-    L -->|小且能稳定夹住| N[execute_blocker_relocation]
-    M --> O[plan_target_reveal_push]
+    K --> L{推动还是搬移?}
+    L -->|Push| M[execute_local_clear]
+    L -->|Relocate| N[execute_blocker_relocation]
+    M --> X{相邻大型障碍组?}
+    X -->|Yes| Y[更高成员 + fixed_root严格直推]
+    X -->|No| Z{紧凑单障碍?}
+    Z -->|Yes| AA[fixed_pad爪尖推动]
+    Z -->|No| AB[fixed_root根部宽面推动]
+    Y --> O[plan_target_reveal_push]
+    AA --> O
+    AB --> O
     O --> P[平台/阴影/其他障碍/IK/机器人几何检查]
     P -->|No safe plan| I
     P -->|Safe plan| Q[execute_push_plan]
@@ -148,6 +155,15 @@ flowchart TD
 - 高窄但尺寸较大：搬运容易倾倒，只尝试受保护的推动；
 - 既不好夹又不稳：若推动规划也过不了安全检查，就拒绝动作。
 
+这里有两个不同层次的决定：
+
+1. `assess_blocker_action()` 决定采用 `push` 还是 `relocate`；
+2. 只有已经决定 `push` 后，`scale_aware_push_contact_mode()` 才决定使用
+   爪尖垫片还是夹爪根部宽面。
+
+因此“小障碍优先搬移”不等于“小障碍绝不推动”。目标工作区门控可要求先推，
+搬移规划不可用时也可能回退到推动；这时紧凑单障碍会采用爪尖推动。
+
 `TARGET_SEARCH_RESPECT_SIZE_AWARE_ACTION=True` 表示：即使正在找隐藏目标，也依然尊重
 这个尺寸分类，不会无条件把所有障碍都推走。
 
@@ -177,7 +193,7 @@ flowchart TD
 
 ## 9. 单个障碍的揭露推动怎样规划
 
-主函数是 `push_clearance.plan_target_reveal_push()`。
+主函数是 `push_planning.plan_target_reveal_push()`。
 
 ### 9.1 先准备障碍几何
 
@@ -250,20 +266,49 @@ flowchart TD
 系统总是选更高的那个作为机器人直接接触点，另一个通过物体之间的接触
 被带动。若高度完全相同，名称用于确定性选择。
 
-`adjacent_group_direction_candidates()` 从“高障碍 -> 被动障碍”的传力方向开始，
-再向两侧扩展。`_group_direction_is_transmissive()` 要求推动方向与传力方向的余弦
-至少为 `0.50`，避免“机器人在推第一个，力却传不到第二个”。
+`adjacent_group_direction_candidates()` 当前只生成“高障碍 -> 被动障碍”的中心
+传力方向，不再生成斜推。`_group_direction_is_transmissive()` 要求推动方向与
+传力方向的余弦至少为 `0.999`。这是稳定优先模式：斜推容易让相邻障碍发生
+剪切、旋转或分离；严格直推不可达时，系统安全拒绝整组推动。
 
-整组距离候选是 `50 mm` 和 `80 mm`，比单障碍更大。每个成员都必须同时通过
-平台边界、隐藏目标阴影和机器人几何检查。
+整组推动距离不再固定为 `50 mm` 或 `80 mm`。系统用
+`required_group_workspace_exit_distance()` 计算让两个障碍都退出目标工作区所需
+的最小距离；`130 mm` 只是机械臂和平台允许的长行程上限。超过旧 `50 mm`
+短行程后，规划器至少每 `25 mm` 插入一个 IK 路点，并至少每 `4 mm` 检查一次
+整机、目标和障碍几何。
 
-当前只允许 `fixed_root_col` 对“直接接触的高障碍”发生最多 `4 mm` 的轻微擦碰。
-这是一个受限的整组推动例外，不表示夹爪根部是预期推面。预期推面仍然是
-`fixed_pad_col`；目标和被动障碍的机器人接触始终被禁止。
+整组推动明确使用 `fixed_root`，即 `fixed_root_col` 是直接接触较高障碍的计划
+推面，不再被描述为“意外轻擦”。`fixed_pad_col`、`moving_pad_col` 和
+`moving_root_col` 仍被禁止接触；目标和被动障碍也始终受保护。已废弃的
+“竖直双爪尖整组推动”已经从活动配置、规划、执行和测试中移除，防止
+5 自由度 SO-101 再次进入不可实现的固定竖直爪尖姿态分支。
+
+### 10.1 单障碍怎样选择爪尖或根部
+
+`scale_aware_push_contact_mode(blocker, member_count, estimated_height)` 只使用
+RGB-D 分割点云建立的占用尺寸：
+
+```text
+成员数 = 1
+且观测高度 <= 80 mm
+且稳健 XY 最大尺寸 <= 65 mm
+    -> fixed_pad（固定爪尖垫片）
+否则
+    -> fixed_root（固定夹爪根部宽面）
+```
+
+- `fixed_pad` 只允许 `fixed_pad_col` 接触当前障碍，两个根部仍是禁用几何；
+- `fixed_root` 只允许 `fixed_root_col` 接触当前直接受力障碍，垫片和活动根部
+  仍是禁用几何；
+- 成组障碍的 `member_count > 1`，因此一定不会误入爪尖模式；
+- 设置 `CLUTTER_PUSH_SCALE_AWARE_CONTACT=False` 可恢复全局统一接触模式。
+
+受力面选定后，同一个 `contact_mode` 会传给接触间隙、TCP site、IK、硬姿态
+复核、整机路径碰撞检查和执行器，避免“规划按爪尖、执行却碰根部”。
 
 ## 11. 推动是怎样实际执行的
 
-主函数是 `push_clearance.execute_push_plan()`。
+主函数是 `push_execution.execute_push_plan()`。
 
 ### 11.1 四个关节路点
 
@@ -321,7 +366,10 @@ flowchart TD
 - 夹垫已前进超过有界滞后包络，但努力量仍没证明物体在动；
 - viewer 被用户关闭。
 
-整组推动的力上限是 `12 N`，且前进更慢。单障碍使用独立的常规上限。
+整组推动的力代理中止上限是 `30 N`，且前进步进更细。它是安全停止上限，
+不是机器人主动施加的固定推力。长行程到达终点后先局部反向 `6 mm` 卸力，
+再原地抬高 `45 mm`，然后才严格返回 `HOME`，避免沿整段路径把障碍拖回目标区。
+单障碍使用独立的常规上限。
 
 ## 12. 什么是“有界滞后包络”
 
@@ -431,7 +479,7 @@ flowchart TD
 | `camera_pose_ik()` | 同时求相机位置和朝向；返回位置和角度误差。 |
 | `_rank_target_search_candidates()` | 对搜索视角计算视锥覆盖、视线和新工作区覆盖分数。 |
 | `rank_active_view_candidates()` | 入口：有目标点时查未知面，无目标点时转入障碍后搜索。 |
-| `choose_active_view()` | 在通过 mask 的视角中选分数最高者，或在低于最小收益时停止。 |
+| `workflow.py` 主动视角循环 | 在通过 mask 的排序结果中选择第一个达到最小收益的视角，并记录失败视角反馈。 |
 
 ### 15.3 `core/blocker_action_policy.py`
 
@@ -443,7 +491,7 @@ flowchart TD
 | `conservative_raw_push_stability()` | 用 raw RGB-D 宽度和平台支撑高度复核不确定大障碍。 |
 | `rank_blocker_actions()` | 按遮挡关系、占用稳定性、置信度和占地面积排序。 |
 
-### 15.4 `core/push_clearance.py`
+### 15.4 `core/push_planning.py` 和 `core/push_execution.py`
 
 | 函数/类 | 作用和返回含义 |
 |---|---|
@@ -456,13 +504,19 @@ flowchart TD
 | `blocker_push_contact_height()` | 根据平台支撑面和观测顶面估计侧面接触高度。 |
 | `select_adjacent_large_push_group()` | 找到符合间隙和高度比的最近大障碍对，选更高者直接接触。 |
 | `_prepared_group_members()` | 去重组成员，检查占用，必要时建立 raw-bounds 代理。 |
-| `_group_direction_is_transmissive()` | 检查推力是否真能从高障碍传到被动障碍。 |
-| `adjacent_group_direction_candidates()` | 在传力线周围生成一组确定性方向。 |
+| `_group_direction_is_transmissive()` | 用余弦 `0.999` 门限检查推力是否沿高障碍到被动障碍的中心传力线。 |
+| `adjacent_group_direction_candidates()` | 当前稳定模式只返回严格直推传力方向；斜推偏移为空。 |
+| `push_contact_mode()` | 读取全局 `fixed_pad/fixed_root` 接触配置，并对非法值安全回退。 |
+| `scale_aware_push_contact_mode()` | 根据成员数、观测高度和 XY 尺寸为当前推动选择爪尖或根部。 |
+| `adjacent_group_push_distance_limit()` | 仅给多成员 `fixed_root` 计划开放最高 `130 mm` 长行程。 |
+| `planned_push_geometry_samples()` | 让长推至少每 `4 mm` 做一次完整几何复核。 |
+| `_planned_push_segment_count()` | 让长推至少每 `25 mm` 拆出一个笛卡尔 IK 线段。 |
+| `_push_geometry_samples_per_segment()` | 把全程几何采样要求平均分配到各个 IK 线段。 |
 | `_translated_aabb_on_platform()` | 检查推后物体轮廓仍在平台内。有 occupancy 时实际用 OBB 角点。 |
 | `_unit()` / `_unique_dirs()` | 单位化方向，并删除几乎相同的方向。 |
 | `reveal_direction_candidates()` | 在 `-away` 周围生成揭露方向锥。 |
 | `reveal_contact_heights()` | 依支撑面高度生成 35%/50%/65% 接触高度。 |
-| `_push_position_site_name()` | 选择用哪个机器人 site 追踪推动位置，当前优先固定夹垫。 |
+| `_push_position_site_name()` | 按 `contact_mode` 选择 `fixed_pad` 或 `fixed_root_push` site。 |
 | `_push_position_target()` / `_push_stop_projection()` | 把几何接触/终点换成被追踪 site 的目标和停止投影。 |
 | `_push_grip_target()` | 返回推动时的有限夹口开度，避免夹爪中心偏离接触面。 |
 | `_push_lateral_offsets()` | 根据物体宽度把横向分数换成米制偏移。 |
@@ -475,7 +529,7 @@ flowchart TD
 | `push_ik_seed_candidates()` | 生成当前、HOME、中点和肩/肘偏转等确定性 IK 初值。 |
 | `_reveal_search_variants()` | 把横向、高度、接近间隙、上方高度、倾角和 IK 初值组合成搜索表。 |
 | `push_geometry_path_reason()` | 沿关节路径采样整机几何，返回首个碰撞/目标保护/推面错误理由。 |
-| `_push_forbidden_contact_geom_ids()` | 取得夹爪根部等不得成为推面的 geom id。 |
+| `_push_forbidden_contact_geom_ids()` | 按 `contact_mode` 取得除当前计划推面之外的禁用夹爪 geom。 |
 | `bounded_push_lag_limit()` | 根据占用置信度和支撑稳定性计算 8–18 mm 滞后上限。 |
 | `shove_lag_translations()` | 生成从最大滞后到理想跟随的多个物体位移样本。 |
 | `plan_target_reveal_push()` | 组合上述方向、接触、IK 和安全检查，返回最优 `PushPlan` 或 `None`。 |
@@ -527,21 +581,40 @@ flowchart TD
 | `conservative search push` | OBB 不确定，但广域普查和 raw RGB-D 已通过保守门控。 |
 | `adjacent group push candidate` | 两个大障碍符合整组推动条件。 |
 | `local clear candidate unavailable` | 该障碍的候选在平台、阴影、走廊、IK 或几何检查中被拒绝。 |
-| `local clear push` | 已选定一个可执行推动，后面列出距离、方向、滞后和 IK 误差。 |
+| `local clear push` | 已选定一个可执行推动，`contact_mode` 明确显示 `fixed_pad` 或 `fixed_root`，后面列出距离、方向、滞后和 IK 误差。 |
 | `local clear result` | 执行状态、力、实际位移、侧滑、努力量和停止原因。 |
 | `local clear rescan required` | 中断不被当成成功，但需用新 RGB-D 判断场景是否已改善。 |
 | `rescan after search clear` | 物理动作后已完成重扫，报告新目标点数。 |
 | `clear action unavailable` | 当前观测不足以证明任何物理清障动作安全。 |
 
-## 17. 重要的当前局限
+## 17. 2026-07-28 尺度分流回归结果
+
+这轮只验收“目标是否充分暴露”，不要求 GraspNet 和 GPU 抓取阶段完成：
+
+| 场景 | 结果 | 推动模式 |
+|---|---|---|
+| `adjacent_touching` | 目标暴露 | 1 次 `fixed_pad` |
+| `partial_occlusion` | 目标暴露 | 1 次 `fixed_pad` |
+| `x_partial_occlusion` | 目标暴露 | 2 次闭环 `fixed_pad` |
+| `dual_full_occlusion` | 目标暴露 | 1 次 `fixed_root` 整组推动 |
+
+原先六个 `root_contact_surface_too_short` 失败全部消失。未通过的 Y 向和多障碍
+场景现在停在真实的 IK、方向、目标保护区或第二障碍通道门控，而不是因为把小障碍
+错误分配给根部推面。完整数据见：
+
+```text
+results/exposure_regression/scale_aware_contact_20260728/SUMMARY.md
+```
+
+## 18. 重要的当前局限
 
 1. 搜索阴影是几何可能区域，不是目标概率地图。
-2. 当前候选排序优先小距离，所以一次 `35 mm` 推动可能只是第一步，必须依靠重扫闭环。
+2. 单障碍仍可能先执行有明确进展的短推，再依靠重扫决定第二段；组合根部推动才允许一次连续长行程。
 3. 电机努力量只能间接推断滑动，不能直接给出物体位移。
 4. 整组推动假设两物体的接触能稳定传力；实际滑动仍可能不对称。
 5. 搬移只适用于紧凑、可双侧夹持的障碍，不应用于大而高的遮挡物。
 
-## 18. 运行时允许和禁止的信息
+## 19. 运行时允许和禁止的信息
 
 允许：RGB-D、segmentation、多视角点云、观测 occupancy、相机位姿、机器人关节状态、
 机器人运动学、平台边界、执行期碰撞守卫和电机努力量。
@@ -551,7 +624,7 @@ flowchart TD
 
 例外：MuJoCo 真实障碍位移可用于视频字幕和离线审计，但不能反馈给规划器或停止逻辑。
 
-## 19. 最小调试命令
+## 20. 最小调试命令
 
 ```bash
 cd /home/zhengqi-sun/桌面/search-eat/07
@@ -567,10 +640,18 @@ MUJOCO_GL=egl ./run.sh \
 
 观看时重点对照第 16 节的日志，不要只用“物体最后看起来动了”来判断规划是否合法。
 
-## 20. 回退说明
+## 21. 回退说明
 
-本次只新增文档和 README 入口，没有修改运行逻辑。修改前 README 的副本、SHA256 和恢复命令保存在：
+最初建立本说明时的 README 副本、SHA256 和恢复命令保存在：
 
 ```text
 recycle/reveal_space_clearing_zh_20260722_160557/
 ```
+
+本次多障碍、严格直推和尺度感知接触说明修改前的五份文档保存在：
+
+```text
+recycle/rollback_docs_multi_obstacle_20260728/
+```
+
+目录内 `README.md` 给出了逐文件恢复命令。

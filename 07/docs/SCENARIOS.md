@@ -90,6 +90,30 @@ MUJOCO_GL=egl THINKGRASP_ROOT=/home/zhengqi-sun/桌面/ThinkGrasp-git \
 ./run.sh --case single_cube --no-gui --hold-seconds 0
 ```
 
+Audit only whether scanning and clearing expose the target, without loading
+GraspNet or executing a grasp:
+
+仅检查扫描和清障是否已经暴露目标，不加载 GraspNet，也不执行抓取：
+
+```bash
+MUJOCO_GL=egl ./run.sh \
+  --case full_occlusion \
+  --no-gui --hold-seconds 0 \
+  --max-unknown-surface-ratio 0.30 \
+  --stop-after-target-exposed \
+  --min-exposure-surface-ratio 0.70 \
+  --result-json results/diagnostics/full_occlusion_exposure.json
+```
+
+Exposure-only success requires enough observed target points, at least 70%
+observation-derived surface coverage, and no observed blocker inside the
+60 mm target workspace. These are point-cloud and occupancy checks; simulator
+object pose truth is not a policy input.
+
+暴露审计成功需要目标观测点数达标、基于观测估计的表面覆盖率至少为 70%，
+且目标周围 60 mm 工作区内没有观测障碍。这些都是点云和占用检查；仿真物体
+位姿真值不作为策略输入。
+
 Run with the MuJoCo viewer:
 
 ```bash
@@ -309,50 +333,49 @@ cannot safely enter between them. Selection uses only segmented RGB-D occupancy:
 the compensated XY gap must be no more than
 `ADJACENT_GROUP_PUSH_MAX_GAP`, both objects must be large, and the shorter
 object must be at least `ADJACENT_GROUP_PUSH_MIN_HEIGHT_RATIO` (default `0.50`)
-of the taller one. The taller observed blocker is always the sole intended pad
-contact, and accepted directions must point from it toward the passive member.
-The planner checks the translated endpoint of both occupancies against the
-platform and target workspace. Runtime contact with the passive member remains
-forbidden, while the existing motor-effort feedback and terminal force taper
-provide the smooth push. It searches a deterministic
-`0/+-15/+-30/+-45/+-55 degree` cone around the force line so the arm can use a
-target-outer approach when a straight push would sweep the gripper body across
-the target. The fixed pad contacts near the taller member's vertical side
-centre to reduce tipping moment. A group-only controlled brush may
-permit `fixed_root_col` to touch the selected taller blocker by at most one
-4 mm occupancy voxel; it is never an intended pushing face, and
-target/passive-blocker contact remains
-forbidden. The pad may advance only 4 mm before the actuator-effort observer
-must confirm sliding; excess penetration, force, or unconfirmed motion aborts
-the motion immediately. Coupled pushes use lower controller advance rates and
-a dedicated 12 N force-proxy stop. An otherwise clean group probe with an
-ambiguous effort
-signature is never marked successful: the arm retreats and RGB-D occupancy must
-confirm the displacement before another segment is planned. The same mandatory
-rescan applies when a clean group probe reaches its dedicated force limit.
-Long transport is executed as bounded 50 mm closed-loop segments,
-with a fresh RGB-D scan after every segment. Set
-`ADJACENT_GROUP_PUSH_ENABLED = False` to restore independent blocker planning.
+of the taller one. The taller observed blocker is the direct contact member.
+Stability-first mode accepts only the observed centre-to-centre force line:
+the push/transfer-direction cosine must be at least `0.999`, and angled group
+pushes are disabled. The coupled group uses the broad `fixed_root_col` as its
+explicit planned pusher; pads, the moving root, target, and passive blocker
+remain protected. The planner computes the exact observation-derived travel
+needed to move both occupancies out of the target workspace, up to a guarded
+`130 mm` ceiling. For travel above the legacy `50 mm` segment, it inserts a
+Cartesian IK waypoint at least every `25 mm` and audits geometry at least every
+`4 mm`. Coupled execution uses fine command increments, allows at most `4 mm`
+unconfirmed travel before effort must indicate sliding, and aborts at a `30 N`
+force proxy. At the endpoint it reverses locally by `6 mm`, lifts by `45 mm`,
+and only then returns HOME. Every successful action still invalidates stale
+geometry and requires fresh RGB-D scanning. Set
+`ADJACENT_GROUP_PUSH_ENABLED = False` to restore independent blocker planning;
+set `ADJACENT_GROUP_PUSH_LONG_STROKE_ENABLED = False` to restore the `50 mm`
+distance ceiling.
 
 当夹爪无法安全进入两个相邻大型障碍之间时，系统可将它们视为共同平移的一组。
 该判断只使用分割 RGB-D 占用：补偿观测分辨率后的 XY 间隙不得超过
 `ADJACENT_GROUP_PUSH_MAX_GAP`，两个物体都必须是大型障碍，且较矮者高度必须
 至少达到较高者的 `ADJACENT_GROUP_PUSH_MIN_HEIGHT_RATIO`（默认 `0.50`）。
-系统始终只让夹垫接触观测高度更高的障碍，并要求推动方向从高障碍指向被动成员。
-规划会同时检查两个占用的终点是否留在平台内并退出目标工作区；执行时仍禁止
-夹爪直接接触被动成员，并复用现有电机负载反馈和终点降力控制实现平滑推动。
-规划器会围绕传力线搜索确定性的 `0/±15/±30/±45/±55 度`
-方向锥，使直推会让夹爪本体扫过目标时，机械臂可改从目标外侧接近。
-固定夹垫在较高障碍的侧面中心附近施力，以降低倾倒力矩；
-仅在整组推动时，可允许 `fixed_root_col` 与选中高障碍发生最多
-1 个 4 mm 占用体素的受控轻擦，但它绝不是预期推面；目标和
-被动障碍接触仍被禁止。夹垫最多只能先进 4 mm，之后必须由关节
-电机努力量观测器确认
-物体已滑动；超深、超力或移动未确认都会立即中止。耦合推动另外使用
-较低控制推进率和 12 N 力代理上限。若整组探测没有非法接触、但电流特征
-仍模糊，系统绝不宣布成功，
-而是回撤并要求 RGB-D 占用确认位移。无非法接触的整组探测若触发独立力上限，
-也强制重扫。长距离搬运被分为最多
-50 mm 的闭环段，每段后
-重新 RGB-D 扫描。将
-`ADJACENT_GROUP_PUSH_ENABLED = False` 可恢复逐个障碍规划。
+系统始终只让固定夹爪根部宽面接触观测高度更高的障碍，并要求推动方向从高障碍指向被动成员。
+稳定优先模式只接受观测到的两物体中心传力线：推动方向与传力方向的余弦必须
+至少为 `0.999`，斜向整组推动被禁用。组合障碍明确使用 `fixed_root_col`
+根部宽面接触较高成员；垫片、活动根部、目标和被动障碍仍受保护。
+规划器根据观测几何在线计算让两个占用都退出目标工作区所需的距离，上限为
+`130 mm`。超过旧 `50 mm` 短行程时，至少每 `25 mm` 插入一个笛卡尔 IK
+路点，并至少每 `4 mm` 复核一次整机几何。执行采用更细的指令步进；推面最多
+前进 `4 mm` 就必须由电机努力量确认滑动，并在力代理达到 `30 N` 时中止。
+到达终点后先局部反向 `6 mm`、抬高 `45 mm`，再返回 HOME。成功动作仍会
+使旧几何失效并强制重新 RGB-D 扫描。将
+`ADJACENT_GROUP_PUSH_ENABLED = False` 可恢复逐个障碍规划；将
+`ADJACENT_GROUP_PUSH_LONG_STROKE_ENABLED = False` 可恢复 `50 mm` 距离上限。
+
+Straight-push contact is also scale-aware. A single blocker uses the fixed
+fingertip pad only when its RGB-D-derived height is at most `80 mm` and its
+maximum robust XY extent is at most `65 mm`. Coupled, tall, or broad blockers
+use the configured broad root face. The selected mode is propagated through
+contact gap, TCP site, IK, orientation audit, geometry checks, and execution.
+Set `CLUTTER_PUSH_SCALE_AWARE_CONTACT = False` to restore the global mode.
+
+直推受力面还会按尺度选择。只有 RGB-D 观测高度不超过 `80 mm`、稳健 XY
+最大尺寸不超过 `65 mm` 的单障碍才使用固定爪尖垫片；成组、高大或宽障碍
+使用配置的根部宽面。选中的模式会贯穿接触间隙、TCP site、IK、硬姿态复核、
+几何检查和执行。将 `CLUTTER_PUSH_SCALE_AWARE_CONTACT = False` 可恢复全局模式。

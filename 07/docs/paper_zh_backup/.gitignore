@@ -1,0 +1,16 @@
+# LaTeX 编译产物；论文源文件为 main.tex 及其引入的章节文件。
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
+*.xdv
+main.pdf

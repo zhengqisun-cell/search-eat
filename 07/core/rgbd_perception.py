@@ -287,39 +287,6 @@ def rgbd_target_point_cloud_multiview(
     }
 
 
-def rgbd_scene_point_cloud(
-    mujoco,
-    model,
-    data,
-    camera_name: str = "wrist_cam",
-    width: int = RGBD_WIDTH,
-    height: int = RGBD_HEIGHT,
-    min_z: float = PLAT_TOP - 0.01,
-):
-    """Implement the module's rgbd scene point cloud operation.
-
-    实现本模块的`rgbd``scene`点`cloud`功能。
-
-    English contract / 英文契约:
-        Purpose: ``rgbd_scene_point_cloud`` implements the rgbd scene point cloud step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``camera_name``, ``width``, ``height``, ``min_z``.
-        Output: Returns explicit-path values shaped as: called-function result.
-        Flow: directly calls ``render_wrist_rgbd``, ``camera_points``, ``point_cloud``, ``rgb[valid].astype``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``rgbd_scene_point_cloud`` 实现`rgbd``scene`点`cloud`步骤。
-        输入：``mujoco``、``model``、``data``、``camera_name``、``width``、``height``、``min_z``。
-        输出：返回显式路径产生的值，形式为：函数调用结果。
-        流程：直接调用 ``render_wrist_rgbd``、``camera_points``、``point_cloud``、``rgb[valid].astype``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    rgb, depth = render_wrist_rgbd(mujoco, model, data, camera_name, width, height)
-    world = camera_points(mujoco, model, data, rgb, depth, camera_name)
-    valid = (depth > 0.04) & (depth < 1.0) & (world[:, :, 2] > min_z)
-    return point_cloud(world[valid], rgb[valid].astype(np.float64) / 255.0)
-
-
 def save_perception_preview(path: Path, rgb: np.ndarray, mask: np.ndarray, points: np.ndarray) -> None:
     """Implement the module's save perception preview operation.
 

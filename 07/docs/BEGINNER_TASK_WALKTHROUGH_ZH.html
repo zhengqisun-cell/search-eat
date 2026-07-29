@@ -342,7 +342,7 @@
       ["规划点云", "在真实目标点之外加一个保守补全盒，只用于避碰和规划；不会冒充真实观测送给 GraspNet。"],
       ["GraspNet", "根据真实可见目标点云提出若干抓取姿态，之后还要通过项目自己的安全筛选。"],
       ["Blocker", "挡住目标、靠目标太近，或占据抓取工作区的非目标障碍。"],
-      ["清障", "根据障碍大小和稳定性选择短距离推动，或把小障碍夹起搬走。"],
+      ["清障", "先决定推动还是搬移；推动时再判断是单障碍还是相邻大障碍组，并按观测尺寸选择爪尖或根部宽面。"],
       ["重扫", "任何清障后都重新获取 RGB-D，不假设物体完全按计划移动，也不继续使用清障前的抓取候选。"],
       ["安全守卫", "动作前检查观测占用，动作中监控接触；发现危险就拒绝、停止或回撤。"]
     ];
@@ -369,7 +369,8 @@
           ["observe", "主动视角搜索", "尝试从上方或侧面看进阴影", "候选视角通过视锥、视线和得分排名；选中后还必须通过路径守卫和运动接触守卫。", "搜索阴影、障碍占用、已访问和低收益视角", "是否还有达到门限且实际可执行的新视角", "新的真实 RGB-D 证据，或主动视角耗尽", "仍看不到时判断是否允许物理揭露"],
           ["decide", "揭露空间门控", "不会因为看不见就立即乱推", "只有功能开启、主动视角已经耗尽、存在观测遮挡物且目标证据仍不足时，才请求物理清障。", "主动视角审计、目标点数、未知表面比例和遮挡物", "所有 reveal 条件是否同时满足", "likely_occluders 与 reveal_required", "选择推还是搬"],
           ["decide", "选择清障动作", "大而宽底通常推，小而紧凑通常搬", "系统根据观测 OBB、夹爪宽度、物体高度和支撑比例决定动作。不确定占用通常拒绝，严格普查后的大型障碍才有保守推动回退。", "候选障碍 occupancy、尺寸、信心和搜索优先级", "推动、搬移，或因证据不足拒绝动作", "首选动作和可兼容的回退动作", "执行受保护的短距离清障"],
-          ["act", "移开一个遮挡物", "规划与执行都受安全边界限制", "推动会检查平台边界、搜索阴影、其他障碍、IK 和整机几何；搬移会检查抓取、运输和放置路径。", "最新观测、选中障碍和动作规划", "动作是否安全可达，执行中是否触发接触或努力量守卫", "实际推动/搬移记录，或明确失败原因", "丢弃旧计划并重新扫描"],
+          ["decide", "确定推动结构和受力面", "小单障碍用爪尖，大障碍组用根部直推", "若选择推动，系统先检查两个相邻大障碍能否组成稳定推动组。组合要求间隙不超过 18 mm、高度比至少 0.50，并且只沿两者中心传力线直推。没有组合时，单障碍高度不超过 80 mm 且 XY 最大尺寸不超过 65 mm 才使用 fixed_pad 爪尖；更大障碍使用 fixed_root 根部宽面。", "最新 RGB-D occupancy、成员数量、间隙、高度和 XY 尺寸", "是否组成相邻组；单障碍是否达到紧凑门限", "推动组、contact_mode 和对应接触白名单", "规划方向、离开目标工作区所需距离和完整 IK 路径"],
+          ["act", "移开一个或一组遮挡物", "规划与执行都受安全边界限制", "推动会检查平台边界、目标保护区、其他障碍、IK 和整机几何。组合推动最多按观测需求规划 130 mm 连续长行程，至少每 25 mm 插入 IK 路点，并以 30 N 为安全中止上限；搬移则检查抓取、运输和放置路径。", "最新观测、选中障碍、contact_mode 和动作规划", "动作是否安全可达，执行中是否触发接触、努力量或非目标运动守卫", "实际推动/搬移记录，或明确失败原因", "丢弃旧计划并重新扫描"],
           ["observe", "清障后完整重扫", "不相信物体完全按计划移动", "系统重新执行 RGB-D、占用和主动视角流程；搬移还要验证障碍是否出现在预期位置附近。", "清障后的真实场景和 pending_clear 证据", "目标是否出现、位置验证是否通过、是否还需要再次清障", "全新的规划状态", "目标可用后检查工作区并生成抓取"],
           ["decide", "生成并执行抓取", "后半段回到与故事 A 相同的主线", "目标可见且工作区清理完成后，系统重新生成 GraspNet 候选、安全筛选、执行抓取并进行全回合审计。", "清障后重新观测的真实目标点云", "候选是否安全、抓取是否抬升成功、整回合是否无违规", "最终成功或带完整原因的失败", "回合结束"]
         ]
@@ -388,7 +389,7 @@
       ["Planning cloud", "A conservative completion added around real target points for planning and collision checks only. It is never passed to GraspNet as observed evidence."],
       ["GraspNet", "Proposes grasp poses from genuinely visible target points. Project-specific safety filters still verify every proposal."],
       ["Blocker", "A non-target obstacle that hides the target, sits too close to it, or occupies the gripper's working space."],
-      ["Clearing", "Selects a short push for suitable large stable obstacles, or pick-and-place for small graspable obstacles."],
+      ["Clearing", "Chooses push or relocation, then decides whether a push concerns one blocker or an adjacent large-blocker group and selects fingertip-pad or broad-root contact from observed scale."],
       ["Rescan", "Acquires fresh RGB-D after every clearing action. The system does not assume an object moved exactly as planned or reuse stale grasp candidates."],
       ["Safety guard", "Checks observed occupancy before motion and monitors contact during motion. Unsafe evidence causes rejection, stopping, or retreat."]
     ];
@@ -415,7 +416,8 @@
           ["observe", "Active-view search", "Look into shadows from above or from the side", "Candidates are ranked by frustum coverage, line of sight, and gain, then checked by path and live contact guards.", "Search shadows, obstacle occupancy, visited views, and low-gain views", "Whether a useful and executable view remains", "Fresh RGB-D evidence or active-view exhaustion", "If still hidden, decide whether physical reveal is allowed"],
           ["decide", "Reveal-space gate", "Not seeing the target does not immediately authorize a push", "Physical clearing is requested only when reveal is enabled, active views are exhausted, observed occluders exist, and target evidence remains insufficient.", "Active-view audit, target count, unknown ratio, and occluders", "Whether every reveal condition is satisfied", "likely_occluders and reveal_required", "Choose push or relocation"],
           ["decide", "Choose clearing action", "Large stable objects usually push; small compact objects may relocate", "Observed OBB, grasp width, height, support ratio, and confidence determine the action. Uncertain occupancy is normally rejected.", "Candidate obstacle occupancy, dimensions, confidence, and search priority", "Push, relocate, or reject because evidence is insufficient", "Preferred action plus any compatible fallback", "Execute one guarded clearing action"],
-          ["act", "Move one occluder", "Planning and execution share safety bounds", "Push planning checks platform limits, search shadows, other obstacles, IK, and robot geometry. Relocation checks pickup, transit, and placement paths.", "Latest observation, selected obstacle, and action plan", "Whether motion is reachable and whether contact or effort guards trigger", "Measured push/relocation evidence or an explicit failure reason", "Discard stale plans and rescan"],
+          ["decide", "Choose push structure and contact surface", "Fingertip for a compact singleton; root face for a large coupled load", "When pushing is selected, the system first tests whether two adjacent large blockers form a stable group. A group requires at most 18 mm gap, at least 0.50 height ratio, and a nearly collinear centre-to-centre push. Otherwise a single blocker uses fixed_pad only when height is at most 80 mm and maximum XY extent is at most 65 mm; larger blockers use fixed_root.", "Latest RGB-D occupancy, member count, gap, height, and XY dimensions", "Whether a pair forms a group and whether a singleton meets both compact thresholds", "Push group, contact_mode, and its contact whitelist", "Plan direction, exact workspace-exit distance, and full IK path"],
+          ["act", "Move one blocker or one coupled group", "Planning and execution share safety bounds", "Push planning checks platform limits, target keepout, other obstacles, IK, and robot geometry. A group may use an observation-derived continuous stroke up to 130 mm, with an IK waypoint at least every 25 mm and a 30 N safety abort ceiling. Relocation checks pickup, transit, and placement paths.", "Latest observation, selected blocker, contact_mode, and action plan", "Whether motion is reachable and whether contact, effort, or non-target-motion guards trigger", "Measured push/relocation evidence or an explicit failure reason", "Discard stale plans and rescan"],
           ["observe", "Complete post-clear rescan", "Never assume motion exactly matched the plan", "The RGB-D, occupancy, and active-view process restarts. Relocation also verifies the obstacle near its planned placement.", "The physically changed scene and pending-clear evidence", "Whether the target appears, placement verifies, or more clearing is required", "A fresh planning state", "When usable, clear the workspace and regenerate grasps"],
           ["decide", "Generate and execute grasp", "The final path rejoins the visible-target workflow", "Once the target is visible and its workspace is clear, GraspNet generation, safety filtering, execution, and episode audit run from fresh evidence.", "Fresh observed target cloud after clearing", "Candidate safety, lift success, and whole-episode safety", "Final success or a complete failure reason", "End the episode"]
         ]

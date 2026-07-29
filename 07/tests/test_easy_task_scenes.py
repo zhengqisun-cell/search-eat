@@ -78,6 +78,25 @@ class EasyMedianSceneTests(unittest.TestCase):
         self.assertEqual(len(CASES["median_partial_multi_occlusion"].objects), 2)
         self.assertEqual(len(CASES["median_full_multi_occlusion"].objects), 3)
 
+    def test_dual_full_occlusion_has_two_touching_aligned_blockers(self):
+        """双障碍诊断场景应紧贴、等深，并覆盖目标所在的 Y 中线。"""
+
+        case = CASES["dual_full_occlusion"]
+        self.assertEqual(case.family, "full_multi_occluder_diagnostic")
+        self.assertEqual(len(case.objects), 2)
+        positive, negative = case.objects
+
+        self.assertAlmostEqual(positive.pos[0] - positive.size[0], negative.pos[0] - negative.size[0])
+        self.assertAlmostEqual(positive.pos[0] + positive.size[0], negative.pos[0] + negative.size[0])
+        self.assertAlmostEqual(positive.pos[1] - positive.size[1], 0.0)
+        self.assertAlmostEqual(negative.pos[1] + negative.size[1], 0.0)
+        self.assertLessEqual(negative.pos[1] - negative.size[1], TARGET_POS[1])
+        self.assertGreaterEqual(positive.pos[1] + positive.size[1], TARGET_POS[1])
+        self.assertGreaterEqual(
+            min(positive.size[2], negative.size[2]) / max(positive.size[2], negative.size[2]),
+            0.5,
+        )
+
     def test_negative_y_partial_occlusion_is_a_true_workspace_mirror(self):
         """负 Y 用例镜像成功基准的工作区方位，不改变其物理属性。"""
 

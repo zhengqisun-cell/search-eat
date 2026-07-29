@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,12 +11,10 @@ from scipy.spatial.transform import Rotation as R
 
 import config as cfg
 import graspnet_from_mujoco as bridge
-from shape_scene import SHAPES, make_shape_xml
+import point_cloud_overlay
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-BASE_XML = SCRIPT_DIR / "model" / "grasp_scene.xml"
-RESULTS_DIR = SCRIPT_DIR / "results"
 PLAT_TOP = cfg.PLAT_TOP
 HOME = np.array(cfg.HOME, dtype=float)
 GRIP_OPEN = cfg.GRIP_OPEN
@@ -188,116 +184,6 @@ def ik_tcp(mujoco, model, data, tcp_id, gripper_body_id, pos, jaw_axis, grip, se
             break
     mujoco.mj_forward(model, data)
     pos_err = float(np.linalg.norm(np.asarray(pos) - data.site_xpos[tcp_id]))
-    rot_err = float(np.linalg.norm(np.cross(data.xmat[gripper_body_id].reshape(3, 3)[:, 0], jaw_axis)))
-    return q.copy(), pos_err, rot_err
-
-
-def visual_finger_geom(model, mesh_name: str) -> int:
-    """Implement the module's visual finger geom operation.
-
-    实现本模块的`visual``finger``geom`功能。
-
-    English contract / 英文契约:
-        Purpose: ``visual_finger_geom`` implements the visual finger geom step.
-        Inputs: ``model``, ``mesh_name``.
-        Output: Returns ``int``.
-        Flow: directly calls ``range``, ``model.mesh``, ``RuntimeError``; contains 2 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``visual_finger_geom`` 实现`visual``finger``geom`步骤。
-        输入：``model``、``mesh_name``。
-        输出：返回 ``int``。
-        流程：直接调用 ``range``、``model.mesh``、``RuntimeError``；包含 2 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    for geom_id in range(model.ngeom):
-        mesh_id = model.geom_dataid[geom_id]
-        if mesh_id >= 0 and model.mesh(mesh_id).name == mesh_name and model.geom_group[geom_id] == 2:
-            return geom_id
-    raise RuntimeError(f"visual finger mesh not found: {mesh_name}")
-
-
-def finger_tip(model, data, geom_id: int) -> np.ndarray:
-    """Implement the module's finger tip operation.
-
-    实现本模块的`finger``tip`功能。
-
-    English contract / 英文契约:
-        Purpose: ``finger_tip`` implements the finger tip step.
-        Inputs: ``model``, ``data``, ``geom_id``.
-        Output: Returns ``np.ndarray``.
-        Flow: directly calls ``data.geom_xmat[geom_id].reshape``, ``world[world[:, 2] < np.percentile(world[:, 2], 20)].mean``, ``np.percentile``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``finger_tip`` 实现`finger``tip`步骤。
-        输入：``model``、``data``、``geom_id``。
-        输出：返回 ``np.ndarray``。
-        流程：直接调用 ``data.geom_xmat[geom_id].reshape``、``world[world[:, 2] < np.percentile(world[:, 2], 20)].mean``、``np.percentile``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    mesh_id = model.geom_dataid[geom_id]
-    verts = model.mesh_vert[model.mesh_vertadr[mesh_id]:model.mesh_vertadr[mesh_id] + model.mesh_vertnum[mesh_id]]
-    world = verts @ data.geom_xmat[geom_id].reshape(3, 3).T + data.geom_xpos[geom_id]
-    return world[world[:, 2] < np.percentile(world[:, 2], 20)].mean(axis=0)
-
-
-def ik_fixed_tip(
-    mujoco,
-    model,
-    data,
-    fixed_geom_id: int,
-    gripper_body_id: int,
-    pos: np.ndarray,
-    jaw_axis: np.ndarray,
-    grip: float,
-    seed: np.ndarray,
-    iters: int = 900,
-    lam: float = 0.06,
-):
-    """Implement the module's ik fixed tip operation.
-
-    实现本模块的逆运动学`fixed``tip`功能。
-
-    English contract / 英文契约:
-        Purpose: ``ik_fixed_tip`` implements the ik fixed tip step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``fixed_geom_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``iters``, ``lam``.
-        Output: Returns explicit-path values shaped as: tuple.
-        Flow: directly calls ``np.asarray(seed, dtype=float).copy``, ``np.asarray``, ``range``, ``mujoco.mj_forward``, ``finger_tip``, ``data.xmat[gripper_body_id].reshape``; contains 2 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``ik_fixed_tip`` 实现逆运动学`fixed``tip`步骤。
-        输入：``mujoco``、``model``、``data``、``fixed_geom_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``iters``、``lam``。
-        输出：返回显式路径产生的值，形式为：元组。
-        流程：直接调用 ``np.asarray(seed, dtype=float).copy``、``np.asarray``、``range``、``mujoco.mj_forward``、``finger_tip``、``data.xmat[gripper_body_id].reshape``；包含 2 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    q = np.asarray(seed, dtype=float).copy()
-    q[5] = grip
-    data.qpos[:6] = q
-    for _ in range(iters):
-        mujoco.mj_forward(model, data)
-        tip = finger_tip(model, data, fixed_geom_id)
-        ep = np.asarray(pos) - tip
-        body_rot = data.xmat[gripper_body_id].reshape(3, 3)
-        eo = np.cross(body_rot[:, 0], jaw_axis)
-        jp = np.zeros((3, model.nv))
-        jr = np.zeros((3, model.nv))
-        mujoco.mj_jac(model, data, jp, None, tip, gripper_body_id)
-        mujoco.mj_jacBody(model, data, None, jr, gripper_body_id)
-        J = np.vstack([jp[:, :6], 0.70 * jr[:, :6]])
-        e = np.concatenate([ep, 0.70 * eo])
-        dq = J.T @ np.linalg.solve(J @ J.T + lam * np.eye(6), e)
-        q[:6] = np.clip(q[:6] + dq, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
-        q[5] = grip
-        data.qpos[:6] = q
-        if np.linalg.norm(ep) < 0.004 and np.linalg.norm(eo) < 0.04:
-            break
-    mujoco.mj_forward(model, data)
-    tip = finger_tip(model, data, fixed_geom_id)
-    pos_err = float(np.linalg.norm(np.asarray(pos) - tip))
     rot_err = float(np.linalg.norm(np.cross(data.xmat[gripper_body_id].reshape(3, 3)[:, 0], jaw_axis)))
     return q.copy(), pos_err, rot_err
 
@@ -2337,28 +2223,6 @@ def draw_scene_overlay(mujoco, viewer, overlay, reset: bool = True) -> None:
     _add_capsule(mujoco, scene, beacon, beacon + np.array([0.0, 0.0, cfg.STAGE_BEACON_HEIGHT]), 0.003, stage_rgba)
 
 
-def draw_grasp_overlay(mujoco, viewer, pose: np.ndarray | None, jaw: np.ndarray | None, reset: bool = True) -> None:
-    """Implement the module's draw grasp overlay operation.
-
-    实现本模块的`draw`抓取`overlay`功能。
-
-    English contract / 英文契约:
-        Purpose: ``draw_grasp_overlay`` implements the draw grasp overlay step.
-        Inputs: ``mujoco``, ``viewer``, ``pose``, ``jaw``, ``reset``.
-        Output: Returns ``None``.
-        Flow: directly calls ``draw_scene_overlay``, ``make_grasp_overlay``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``draw_grasp_overlay`` 实现`draw`抓取`overlay`步骤。
-        输入：``mujoco``、``viewer``、``pose``、``jaw``、``reset``。
-        输出：返回 ``None``。
-        流程：直接调用 ``draw_scene_overlay``、``make_grasp_overlay``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    draw_scene_overlay(mujoco, viewer, make_grasp_overlay(pose, jaw), reset=reset)
-
-
 def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
     """Burn recorder status text into one RGB frame.
 
@@ -2387,7 +2251,11 @@ def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
 
     if overlay is None:
         return frame
-    lines = [str(line) for line in _overlay_dict(overlay).get("status_lines", []) if str(line)]
+    lines = [
+        str(line)[:72]
+        for line in _overlay_dict(overlay).get("status_lines", [])
+        if str(line)
+    ][:18]
     if not lines:
         return frame
 
@@ -2396,7 +2264,7 @@ def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
     image = Image.fromarray(np.asarray(frame, dtype=np.uint8), mode="RGB")
     draw = ImageDraw.Draw(image, "RGBA")
     try:
-        font = ImageFont.truetype("DejaVuSansMono.ttf", 15)
+        font = ImageFont.truetype("DejaVuSansMono.ttf", 14)
     except OSError:
         font = ImageFont.load_default()
 
@@ -2418,12 +2286,151 @@ def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
     )
     y = margin + padding
     for index, (line, line_height) in enumerate(zip(lines, line_heights)):
-        color = (116, 224, 170, 255) if index == 0 else (245, 247, 248, 255)
+        upper = line.upper()
+        if "SIM COLLISION: NONE" in upper:
+            color = (116, 224, 170, 255)
+        elif "SIM COLLISION:" in upper:
+            color = (255, 132, 112, 255)
+        elif index == 0:
+            color = (116, 196, 255, 255)
+        else:
+            color = (245, 247, 248, 255)
         draw.text((margin + padding, y), line, fill=color, font=font)
         y += line_height + line_gap
     # Recorder frames outlive this temporary PIL image. Keep an owned copy so
     # later font-cache or image-buffer reuse cannot corrupt queued video data.
     return np.asarray(image, dtype=np.uint8).copy()
+
+
+def _video_value(value: object, limit: int = 56) -> str:
+    """Return one compact, stable value for the recorded status board.
+
+    English contract / 英文契约:
+        Purpose: format arrays, lists, and long messages as one bounded line.
+        Inputs: arbitrary display value and maximum character count.
+        Output: compact string no longer than ``limit``.
+        Side effects: none; the source value is not modified.
+
+    中文契约：
+        用途：把数组、列表和长错误信息压缩成有界单行文本。
+        输入：任意显示值和最大字符数。
+        输出：长度不超过 ``limit`` 的字符串。
+        副作用：无，不修改原始值。
+    """
+
+    if isinstance(value, float):
+        text = f"{value:.4f}"
+    elif isinstance(value, np.ndarray):
+        text = np.array2string(value, precision=3, separator=",", suppress_small=True)
+    else:
+        text = str(value)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: max(limit - 3, 0)] + "..."
+
+
+def _robot_body_ids_for_video(model) -> set[int]:
+    """Infer robot bodies from actuated joints for display-only contact audit.
+
+    English contract / 英文契约:
+        Purpose: identify the robot body tree without scene-specific names.
+        Inputs: loaded MuJoCo model.
+        Output: body ids belonging to actuated joints, their ancestors, and
+            fixed descendants; unactuated object free joints remain excluded.
+        Side effects: none.
+
+    中文契约：
+        用途：不依赖场景专用名称识别机器人 body 树。
+        输入：已加载的 MuJoCo 模型。
+        输出：受驱动关节、其祖先和固定子节点的 body id；不包含无执行器的
+            物体自由关节。
+        副作用：无。
+    """
+
+    body_ids: set[int] = set()
+    actuator_trnid = np.asarray(model.actuator_trnid)
+    for joint_id in actuator_trnid[:, 0] if actuator_trnid.ndim == 2 else ():
+        if int(joint_id) < 0:
+            continue
+        body_id = int(model.jnt_bodyid[int(joint_id)])
+        while body_id > 0:
+            body_ids.add(body_id)
+            body_id = int(model.body_parentid[body_id])
+    # Include fixed child bodies such as finger collision proxies.
+    changed = True
+    while changed:
+        changed = False
+        for body_id in range(1, int(model.nbody)):
+            if body_id in body_ids:
+                continue
+            if int(model.body_parentid[body_id]) in body_ids:
+                body_ids.add(body_id)
+                changed = True
+    return body_ids
+
+
+def _geom_name(model, geom_id: int) -> str:
+    """Return a readable MuJoCo geom name for video diagnostics.
+
+    English contract / 英文契约:
+        Purpose: produce a stable contact label for one geometry.
+        Inputs: MuJoCo model and geometry id.
+        Output: declared geom name or ``geom_<id>`` fallback.
+        Side effects: none.
+
+    中文契约：
+        用途：为接触录像生成稳定几何体标签。
+        输入：MuJoCo 模型和 geom id。
+        输出：已有 geom 名称，匿名时返回 ``geom_<id>``。
+        副作用：无。
+    """
+
+    try:
+        name = str(model.geom(int(geom_id)).name or "")
+    except Exception:
+        name = ""
+    return name or f"geom_{int(geom_id)}"
+
+
+def video_collision_status_lines(model, data, robot_body_ids: set[int]) -> list[str]:
+    """Describe current penetrating robot contacts for the video only.
+
+    English contract / 英文契约:
+        Purpose: summarize current penetrating robot contacts for offline video.
+        Inputs: MuJoCo model/data and robot body-id set.
+        Output: one ``SIM COLLISION`` status line with up to two contact pairs.
+        Side effects: none. MuJoCo truth is not returned to planning, guards,
+            or control. Positive-distance margin contacts are omitted.
+
+    中文契约：
+        用途：为离线录像汇总当前机器人穿透接触。
+        输入：MuJoCo 模型、data 和机器人 body id 集合。
+        输出：一行 ``SIM COLLISION`` 状态，最多列出两组接触。
+        副作用：无；接触真值不反馈给规划、守卫或控制，正距离 margin
+            接触不会显示。
+    """
+
+    contacts: list[str] = []
+    for index in range(int(data.ncon)):
+        contact = data.contact[index]
+        if float(contact.dist) > 0.0:
+            continue
+        geom1 = int(contact.geom1)
+        geom2 = int(contact.geom2)
+        body1 = int(model.geom_bodyid[geom1])
+        body2 = int(model.geom_bodyid[geom2])
+        if body1 not in robot_body_ids and body2 not in robot_body_ids:
+            continue
+        penetration_mm = max(-1000.0 * float(contact.dist), 0.0)
+        contacts.append(
+            f"{_geom_name(model, geom1)}<->{_geom_name(model, geom2)}"
+            f" ({penetration_mm:.2f} mm)"
+        )
+    if not contacts:
+        return ["SIM COLLISION: NONE"]
+    summary = "; ".join(contacts[:2])
+    if len(contacts) > 2:
+        summary += f"; +{len(contacts) - 2} more"
+    return [f"SIM COLLISION: {len(contacts)} | {summary}"]
 
 
 class OffscreenRecorder:
@@ -2434,26 +2441,37 @@ class OffscreenRecorder:
     yuv420p MP4 for ``.mp4``. MP4 output requires the system ``ffmpeg`` binary.
     """
 
-    def __init__(self, mujoco, model, path: Path, width: int = 480, height: int = 360, every: int = 40, show_collision: bool = False):
+    def __init__(
+        self,
+        mujoco,
+        model,
+        path: Path,
+        width: int = 480,
+        height: int = 360,
+        every: int = 40,
+        show_collision: bool = False,
+        show_point_cloud: bool = False,
+    ):
         """Implement the module's init operation.
 
         实现本模块的`init`功能。
 
         English contract / 英文契约:
             Purpose: ``OffscreenRecorder.__init__`` implements the init step.
-            Inputs: ``self``, ``mujoco``, ``model``, ``path``, ``width``, ``height``, ``every``, ``show_collision``.
+            Inputs: ``self``, ``mujoco``, ``model``, ``path``, ``width``, ``height``, ``every``, ``show_collision``, ``show_point_cloud``.
             Output: Returns ``None``.
             Flow: directly calls ``Path``, ``max``, ``int``, ``mujoco.Renderer``, ``mujoco.MjvCamera``, ``mujoco.MjvOption``; contains 1 decision/iteration nodes.
             Side effects: may update mutable inputs or runtime objects.
 
         中文契约：
             用途：``OffscreenRecorder.__init__`` 实现`init`步骤。
-            输入：``self``、``mujoco``、``model``、``path``、``width``、``height``、``every``、``show_collision``。
+            输入：``self``、``mujoco``、``model``、``path``、``width``、``height``、``every``、``show_collision``、``show_point_cloud``。
             输出：返回 ``None``。
             流程：直接调用 ``Path``、``max``、``int``、``mujoco.Renderer``、``mujoco.MjvCamera``、``mujoco.MjvOption``；包含 1 个判断或循环节点。
             副作用：可能更新可变输入或运行时对象。
         """
         self.mujoco = mujoco
+        self.model = model
         self.path = Path(path)
         self.every = max(int(every), 1)
         self.step = 0
@@ -2461,6 +2479,17 @@ class OffscreenRecorder:
         self.width = int(width)
         self.height = int(height)
         self.frame_duration_ms = 60
+        self.started_at = time.perf_counter()
+        self.latest_stage = "initializing"
+        self.latest_stage_fields: dict[str, object] = {}
+        self.sticky_fields: dict[str, object] = {}
+        self.last_data = None
+        self.stage_snapshot_repeats = 4
+        self.show_point_cloud = bool(show_point_cloud)
+        self.point_cloud_panel: np.ndarray | None = None
+        self.point_cloud_panel_width = max(190, min(280, int(self.width * 0.44)))
+        self.point_cloud_panel_height = max(145, min(210, int(self.height * 0.44)))
+        self.robot_body_ids = _robot_body_ids_for_video(model)
         self.renderer = mujoco.Renderer(model, height, width)
         self.camera = mujoco.MjvCamera()
         self.camera.type = mujoco.mjtCamera.mjCAMERA_FREE
@@ -2471,6 +2500,154 @@ class OffscreenRecorder:
         self.opt = mujoco.MjvOption()
         if show_collision:
             self.opt.geomgroup[3] = 1
+
+    def update_stage(self, stage: str, fields: dict[str, object] | None = None) -> None:
+        """Persist the latest workflow event for all subsequent video frames.
+
+        English contract / 英文契约:
+            Purpose: retain the latest workflow event and preserve an otherwise
+                motionless decision stage as a short video snapshot.
+            Inputs: stage label and optional terminal-log fields.
+            Output: ``None``.
+            Side effects: updates recorder-local text state and may append
+                display-only hold frames after recording has started.
+
+        中文契约：
+            用途：保存最新工作流事件，并把无后续运动的决策阶段保留为短静帧。
+            输入：阶段名称及可选终端日志字段。
+            输出：``None``。
+            副作用：更新录像器内部文字状态；录像开始后可能追加只读静帧。
+        """
+
+        self.latest_stage = str(stage)
+        self.latest_stage_fields = dict(fields or {})
+        for key in ("case", "cycle", "attempt", "candidate", "blocker"):
+            if key in self.latest_stage_fields:
+                self.sticky_fields[key] = self.latest_stage_fields[key]
+        # A decision-only stage may have no following simulation step. Preserve
+        # a short readable snapshot so stages such as final exposure audit do
+        # not disappear between two motion sequences.
+        # 纯决策阶段后面可能没有仿真步；保留短暂静帧，避免“暴露成功”等
+        # 阶段在两段运动之间一闪而过或完全没有进入录像。
+        if self.last_data is not None:
+            self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
+
+    def update_point_cloud(
+        self,
+        scan: dict[str, object],
+        *,
+        view_name: str = "",
+        view_count: int = 0,
+    ) -> None:
+        """Refresh the cached observed-environment panel after one RGB-D scan.
+
+        English contract / 英文契约:
+            Purpose: rebuild the lightweight panel only when perception changes.
+            Inputs: merged observation dictionary and latest view metadata.
+            Output: ``None``.
+            Side effects: replaces the recorder-local panel and may append a
+                short frame snapshot; it does not change planning state.
+
+        中文契约：
+            用途：仅在感知结果变化时重建轻量点云面板。
+            输入：融合观测字典和最新视角元数据。
+            输出：``None``。
+            副作用：替换录像器内部面板并可追加短静帧，不改变规划状态。
+        """
+
+        if not self.show_point_cloud:
+            return
+        self.point_cloud_panel = point_cloud_overlay.build_observed_cloud_panel(
+            scan,
+            width=self.point_cloud_panel_width,
+            height=self.point_cloud_panel_height,
+            view_name=view_name,
+            view_count=view_count,
+        )
+        if self.last_data is not None:
+            self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
+
+    def _status_overlay(self, data, overlay=None) -> dict[str, object]:
+        """Merge global episode state with an existing scan/push/grasp overlay.
+
+        English contract / 英文契约:
+            Purpose: merge whole-episode stage context and per-frame collision
+                audit with an existing scan, push, or grasp overlay.
+            Inputs: current MuJoCo data and optional existing overlay.
+            Output: a new overlay dictionary capped to 18 readable status lines.
+            Side effects: none; the input overlay is not modified.
+
+        中文契约：
+            用途：在保留扫描、清障或抓取叠加层的同时，加入整回合阶段上下文
+                和逐帧碰撞审计。
+            输入：当前 MuJoCo data 和可选既有 overlay。
+            输出：最多包含 18 行可读状态的新 overlay 字典。
+            副作用：无，不修改输入 overlay。
+        """
+
+        # ``_overlay_dict(None)`` intentionally returns the historical
+        # pregrasp overlay for old call sites. A recorder stage snapshot has no
+        # geometry overlay, so treating None as an empty dictionary prevents
+        # that compatibility default from overwriting the real workflow stage.
+        # 旧调用中 ``None`` 会兼容性地变成 pregrasp；录像阶段静帧没有几何
+        # overlay，必须按空字典处理，避免错误覆盖真实阶段名称。
+        info = {} if overlay is None else dict(_overlay_dict(overlay))
+        active_stage = str(info.get("stage") or self.latest_stage)
+        lines = [f"STAGE | {active_stage.upper()}"]
+        if self.sticky_fields:
+            context = "  ".join(
+                f"{key}={_video_value(value, 24)}"
+                for key, value in self.sticky_fields.items()
+            )
+            lines.append(context)
+        lines.append(
+            f"time: wall={time.perf_counter() - self.started_at:.1f}s"
+            f"  sim={float(data.time):.2f}s  frame={len(self.frames) + 1}"
+        )
+        lines.extend(video_collision_status_lines(self.model, data, self.robot_body_ids))
+        if self.latest_stage != active_stage:
+            lines.append(f"event: {self.latest_stage}")
+        for key, value in list(self.latest_stage_fields.items())[:6]:
+            if key in self.sticky_fields and self.sticky_fields[key] == value:
+                continue
+            lines.append(f"{key}: {_video_value(value)}")
+
+        existing = [str(line) for line in info.get("status_lines", []) if str(line)]
+        for line in existing:
+            if line not in lines:
+                lines.append(line)
+        info["stage"] = active_stage
+        info["status_lines"] = lines[:18]
+        return info
+
+    def _append_frame(self, data, overlay=None, repeat: int = 1) -> None:
+        """Render one owned frame and append optional hold-frame copies.
+
+        English contract / 英文契约:
+            Purpose: render one annotated RGB frame and optional readable holds.
+            Inputs: current MuJoCo data, optional overlay, and repeat count.
+            Output: ``None``.
+            Side effects: renders the scene and appends owned RGB copies to the
+                recorder queue.
+
+        中文契约：
+            用途：渲染一帧带注释 RGB 图像，并按需复制为可读停留帧。
+            输入：当前 MuJoCo data、可选 overlay 和重复帧数。
+            输出：``None``。
+            副作用：渲染场景并把独立 RGB 帧加入录像队列。
+        """
+
+        status_overlay = self._status_overlay(data, overlay)
+        self.renderer.update_scene(data, camera=self.camera, scene_option=self.opt)
+        draw_scene_overlay(self.mujoco, self, status_overlay, reset=False)
+        frame = point_cloud_overlay.composite_observed_cloud_panel(
+            self.renderer.render().copy(),
+            self.point_cloud_panel if self.show_point_cloud else None,
+        )
+        frame = burn_status_lines(frame, status_overlay)
+        self.frames.append(frame)
+        for _ in range(max(int(repeat), 1) - 1):
+            self.frames.append(frame.copy())
 
     @property
     def user_scn(self):
@@ -2534,14 +2711,11 @@ class OffscreenRecorder:
             流程：直接调用 ``self.renderer.update_scene``、``draw_scene_overlay``、``self.renderer.render().copy``、``self.renderer.render``、``self.frames.append``、``burn_status_lines``；包含 2 个判断或循环节点。
             副作用：可能更新可变输入或运行时对象。
         """
+        self.last_data = data
         self.step += 1
         if self.step % self.every:
             return True
-        self.renderer.update_scene(data, camera=self.camera, scene_option=self.opt)
-        if overlay is not None:
-            draw_scene_overlay(self.mujoco, self, overlay, reset=False)
-        frame = self.renderer.render().copy()
-        self.frames.append(burn_status_lines(frame, overlay))
+        self._append_frame(data, overlay)
         return True
 
     def close(self) -> None:
@@ -3748,276 +3922,3 @@ def _attempt_candidate_live(
         "execution_clutter_events": list(audit.events),
         "execution_clutter_peak_motion": audit.motion_summary(),
     }
-
-
-def evaluate_shape(mujoco, Graspnet, shape_name: str, xml_path: Path, args) -> dict[str, object]:
-    """Implement the module's evaluate shape operation.
-
-    实现本模块的评估`shape`功能。
-
-    English contract / 英文契约:
-        Purpose: ``evaluate_shape`` implements the evaluate shape step.
-        Inputs: ``mujoco``, ``Graspnet``, ``shape_name``, ``xml_path``, ``args``.
-        Output: Returns ``dict[str, object]``.
-        Flow: directly calls ``Path.cwd``, ``os.chdir``, ``mujoco.MjModel.from_xml_path``, ``str``, ``mujoco.MjData``, ``mujoco.mj_forward``; contains 13 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``evaluate_shape`` 实现评估`shape`步骤。
-        输入：``mujoco``、``Graspnet``、``shape_name``、``xml_path``、``args``。
-        输出：返回 ``dict[str, object]``。
-        流程：直接调用 ``Path.cwd``、``os.chdir``、``mujoco.MjModel.from_xml_path``、``str``、``mujoco.MjData``、``mujoco.mj_forward``；包含 13 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(xml_path.parent)
-        model = mujoco.MjModel.from_xml_path(str(xml_path))
-        data = mujoco.MjData(model)
-        data.qpos[:6] = HOME
-        data.ctrl[:6] = HOME
-        mujoco.mj_forward(model, data)
-        settle(mujoco, model, data)
-    finally:
-        os.chdir(old_cwd)
-
-    if args.perception == "rgbd":
-        if args.observation_mode == "active":
-            perceived_raw = bridge.rgbd_target_point_cloud_multiview(mujoco, model, data)
-        else:
-            perceived_raw = bridge.rgbd_target_point_cloud(mujoco, model, data)
-        target_points = np.asarray(perceived_raw["points"], dtype=float)
-        stats = _cloud_stats(target_points)
-        center = np.asarray(stats["center"], dtype=float) if stats["center"] is not None else None
-        perceived = PerceivedTarget(
-            mode=args.perception,
-            target_cloud=perceived_raw["cloud"],
-            target_points=target_points,
-            scene_cloud=None,
-            center=center,
-            top=stats["top"],
-            bottom=stats["bottom"],
-            extent=stats["extent"],
-            visible_point_count=int(len(target_points)),
-            rgb=np.asarray(perceived_raw["rgb"]),
-            mask=np.asarray(perceived_raw["mask"]),
-        )
-        if args.save_perception_preview is not None:
-            preview = _preview_path(args.save_perception_preview, shape_name, getattr(args, "current_trial", 0))
-            bridge.save_perception_preview(
-                preview,
-                perceived.rgb,
-                perceived.mask,
-                perceived.target_points,
-            )
-        if perceived.visible_point_count < args.min_target_points:
-            return {
-                "shape": shape_name,
-                "xml": str(xml_path),
-                "perception_mode": perceived.mode,
-                "visible_point_count": perceived.visible_point_count,
-                "observed_center": stats["center"],
-                "observed_top": perceived.top,
-                "observed_bottom": perceived.bottom,
-                "observed_extent": perceived.extent,
-                "observation_mode": args.observation_mode,
-                "view_count": int(perceived_raw.get("view_count", 1)),
-                "views": perceived_raw.get("views", []),
-                "candidate_count": 0,
-                "attempted": 0,
-                "success": False,
-                "attempts": [{"reason": "target_not_visible"}],
-            }
-        cloud = perceived.target_cloud
-        target_pose = _object_pose_from_center(perceived.center)
-        execution_points = perceived.target_points
-    else:
-        cloud = bridge.scene_point_cloud(mujoco, model, data, ["target"], args.points_per_geom)
-        target_pose = bridge.body_pose(mujoco, model, data, "target_body")
-        target_points = np.asarray(cloud.points)
-        stats = _cloud_stats(target_points)
-        perceived = PerceivedTarget(
-            mode=args.perception,
-            target_cloud=cloud,
-            target_points=target_points,
-            scene_cloud=None,
-            center=np.asarray(stats["center"], dtype=float) if stats["center"] is not None else None,
-            top=stats["top"],
-            bottom=stats["bottom"],
-            extent=stats["extent"],
-            visible_point_count=int(len(target_points)),
-        )
-        execution_points = None
-
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(args.thinkgrasp_root)
-        graspnet = Graspnet()
-        poses, _, _ = graspnet.grasp_detection(cloud, {"target": target_pose})
-    finally:
-        os.chdir(old_cwd)
-
-    attempts = []
-    success = False
-    if args.candidate_index is None:
-        if args.rank_candidates:
-            ranked = rank_grasp_candidates(
-                mujoco,
-                model,
-                data,
-                poses,
-                execution_points,
-                args.perception,
-                args.max_candidates,
-            )
-            candidates = [(rank.index, rank.pose, rank) for rank in ranked]
-        else:
-            candidates = [(index, np.asarray(pose), None) for index, pose in enumerate(poses[: args.max_candidates])]
-    elif args.candidate_index < len(poses):
-        candidates = [(args.candidate_index, np.asarray(poses[args.candidate_index]), None)]
-    else:
-        candidates = []
-    for index, pose, rank in candidates:
-        record_path = None
-        if args.record_dir is not None:
-            record_path = args.record_dir / f"{shape_name}-trial{getattr(args, 'current_trial', 0) + 1:02d}-candidate{index:02d}.gif"
-        ok, info = attempt_candidate(
-            mujoco,
-            model,
-            np.asarray(pose),
-            target_points=execution_points,
-            perception_mode=args.perception,
-            preferred_jaw=None if rank is None else rank.jaw,
-            gui=args.gui,
-            hold_seconds=args.hold_seconds,
-            latch_grasp=args.latch_grasp,
-            show_collision=args.show_collision,
-            record_path=record_path,
-            record_every=args.record_every,
-            record_width=args.record_width,
-            record_height=args.record_height,
-        )
-        info["candidate_index"] = index
-        if rank is not None:
-            info.update(
-                {
-                    "ranking_score": rank.score,
-                    "ranking_base_score": rank.base_score,
-                    "ranking_center_penalty": rank.center_penalty,
-                    "ranking_z_penalty": rank.z_penalty,
-                    "ranking_pad_proxy_contacts_fixed": rank.pad_proxy_contacts_fixed,
-                    "ranking_pad_proxy_contacts_moving": rank.pad_proxy_contacts_moving,
-                    "ranking_pad_proxy_min_dist_fixed": rank.pad_proxy_min_dist_fixed,
-                    "ranking_pad_proxy_min_dist_moving": rank.pad_proxy_min_dist_moving,
-                    "ranking_pad_proxy_penalty": rank.pad_proxy_penalty,
-                    "ranking_pad_proxy_entry_penalty": rank.pad_proxy_entry_penalty,
-                    "ranking_pad_proxy_column_like": rank.pad_proxy_column_like,
-                    "ranking_center_distance": rank.center_distance,
-                    "ranking_center_distance_norm": rank.center_distance_norm,
-                    "ranking_feasible": rank.feasible,
-                    "ranking_engage": rank.engage.tolist(),
-                }
-            )
-        attempts.append(info)
-        if ok:
-            success = True
-            break
-
-    return {
-        "shape": shape_name,
-        "xml": str(xml_path),
-        "perception_mode": perceived.mode,
-        "visible_point_count": perceived.visible_point_count,
-        "observed_center": stats["center"],
-        "observed_top": perceived.top,
-        "observed_bottom": perceived.bottom,
-        "observed_extent": perceived.extent,
-        "observation_mode": args.observation_mode,
-        "view_count": int(perceived_raw.get("view_count", 1)) if args.perception == "rgbd" else 0,
-        "views": perceived_raw.get("views", []) if args.perception == "rgbd" else [],
-        "candidate_count": len(poses),
-        "rank_candidates": bool(args.rank_candidates) if args.candidate_index is None else False,
-        "attempted": len(attempts),
-        "success": success,
-        "attempts": attempts,
-    }
-
-
-def aggregate_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Implement the module's aggregate rows operation.
-
-    实现本模块的`aggregate``rows`功能。
-
-    English contract / 英文契约:
-        Purpose: ``aggregate_rows`` implements the aggregate rows step.
-        Inputs: ``rows``.
-        Output: Returns ``list[dict[str, object]]``.
-        Flow: directly calls ``names.append``, ``sum``, ``summary.append``, ``len``, ``max``, ``float``; contains 3 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``aggregate_rows`` 实现`aggregate``rows`步骤。
-        输入：``rows``。
-        输出：返回 ``list[dict[str, object]]``。
-        流程：直接调用 ``names.append``、``sum``、``summary.append``、``len``、``max``、``float``；包含 3 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    names = []
-    for row in rows:
-        if row["shape"] not in names:
-            names.append(row["shape"])
-    summary = []
-    for name in names:
-        group = [row for row in rows if row["shape"] == name]
-        wins = sum(1 for row in group if row["success"])
-        summary.append({
-            "shape": name,
-            "trials": len(group),
-            "successes": wins,
-            "success_rate": wins / max(len(group), 1),
-            "candidate_count_avg": float(np.mean([row["candidate_count"] for row in group])),
-            "attempted_avg": float(np.mean([row["attempted"] for row in group])),
-        })
-    return summary
-
-
-def write_summary_png(path: Path, rows: list[dict[str, object]]) -> None:
-    """Implement the module's write summary png operation.
-
-    实现本模块的`write``summary``png`功能。
-
-    English contract / 英文契约:
-        Purpose: ``write_summary_png`` implements the write summary png step.
-        Inputs: ``path``, ``rows``.
-        Output: Returns ``None``.
-        Flow: directly calls ``matplotlib.use``, ``path.parent.mkdir``, ``aggregate_rows``, ``str``, ``float``, ``plt.subplots``; contains 1 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``write_summary_png`` 实现`write``summary``png`步骤。
-        输入：``path``、``rows``。
-        输出：返回 ``None``。
-        流程：直接调用 ``matplotlib.use``、``path.parent.mkdir``、``aggregate_rows``、``str``、``float``、``plt.subplots``；包含 1 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    summary = aggregate_rows(rows)
-    names = [str(row["shape"]) for row in summary]
-    values = [float(row["success_rate"]) for row in summary]
-    colors = ["#2ca25f" if v > 0.5 else "#de2d26" for v in values]
-    fig, ax = plt.subplots(figsize=(7, 3.8))
-    ax.bar(names, values, color=colors)
-    ax.set_ylim(0, 1.1)
-    ax.set_ylabel("success rate")
-    ax.set_title("07 SO-101 GraspNet shape grasp test")
-    for idx, row in enumerate(summary):
-        label = f"{row['successes']}/{row['trials']}"
-        ax.text(idx, 0.08 if values[idx] else 0.02, label, ha="center", va="bottom", rotation=90, fontsize=8)
-    fig.tight_layout()
-    fig.savefig(path, dpi=180)
-    plt.close(fig)

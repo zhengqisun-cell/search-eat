@@ -66,6 +66,18 @@ GLOBAL_VIEW_IK_ANGULAR_ERROR = 0.22
 GLOBAL_VIEW_REPEAT_JOINT_DISTANCE = 0.10
 GLOBAL_VIEW_UNKNOWN_PATH_SAFE_Z = 0.23
 GLOBAL_VIEW_PLANNING_TIME_BUDGET = 3.0
+# Decide global-search completion from observation-derived target-placement
+# hypotheses instead of a fixed platform-coverage percentage. A grid cell is a
+# target hypothesis only when the nominal target footprint fits entirely in
+# currently unexplained workplane cells. A hypothesis is resolved only after it
+# is observed as free space or consistently attributed to a sufficiently
+# observed blocker shadow.
+# 全局搜索不再只看固定覆盖率，而是检查“还有没有足以容纳目标、且尚未解释
+# 的区域”。只有该区域被看到为空，或能稳定归因到已有足够多视角证据的障碍
+# 阴影，才算解决。
+TARGET_HYPOTHESIS_NBV_ENABLED = True
+TARGET_HYPOTHESIS_SHADOW_MARGIN = 0.004
+TARGET_HYPOTHESIS_MIN_BLOCKER_VIEWS = 2
 # After a clear action, revisit the small set of camera directions that
 # contributed most of the pre-clear target cloud. This makes target-change
 # verification compare like-for-like observations instead of a multi-view
@@ -75,6 +87,15 @@ GLOBAL_VIEW_PLANNING_TIME_BUDGET = 3.0
 POST_CLEAR_REVISIT_MAX_VIEWS = 3
 POST_CLEAR_REVISIT_TARGET_POINT_RATIO = 0.80
 POST_CLEAR_REVISIT_MIN_JOINT_DISTANCE = 0.10
+# A clear action can expose a different target face, so matched rescans may
+# contain fewer points even when they still describe the same object. Accept
+# that case only when the XY footprint nearly coincides and the observed center
+# moves by at most 8 mm. The normal point-retention gate remains the first path.
+# 清障会改变可见表面，因此同方向重扫的点数可能下降。只有 XY 投影高度
+# 重合且观测中心偏移不超过 8 mm 时，才允许几何身份门控补充确认同一目标；
+# 原有点数保持率门控仍是首选路径。
+POST_CLEAR_GEOMETRIC_IDENTITY_MAX_SHIFT = 0.008
+POST_CLEAR_GEOMETRIC_IDENTITY_MIN_XY_OVERLAP = 0.90
 # Run the broad survey only after the normal bootstrap cannot see enough target
 # points. Require several distinct successful views even when one wide frustum
 # already covers most platform cells, because obstacle shape confidence depends
@@ -129,6 +150,11 @@ TARGET_SYMMETRIC_COMPLETION_ENABLED = True
 TARGET_SYMMETRIC_COMPLETION_MIN_EXTENT = (0.024, 0.024, 0.025)
 TARGET_SYMMETRIC_COMPLETION_GRID = (5, 5, 4)
 TARGET_SYMMETRIC_COMPLETION_Z_ANCHOR = PLAT_TOP
+# Hidden-target placement hypotheses use the same public nominal target size as
+# conservative completion; this avoids a second independently tuned size.
+# 隐藏目标位置假设复用同一个公开目标标称尺寸，避免再维护一套手调尺寸。
+TARGET_HYPOTHESIS_MIN_EXTENT_XY = TARGET_SYMMETRIC_COMPLETION_MIN_EXTENT[:2]
+TARGET_HYPOTHESIS_MIN_HEIGHT = TARGET_SYMMETRIC_COMPLETION_MIN_EXTENT[2]
 
 # Active next-best-view sensing for easy tasks. The initial scan still uses the
 # normal bootstrap observation poses; any extra view is generated from the
@@ -247,6 +273,23 @@ CLUTTER_PUSH_EFFORT_RELEASE_RATIO = 0.78
 CLUTTER_PUSH_EFFORT_MIN_FOLLOW = 0.003
 CLUTTER_PUSH_EFFORT_RELEASE_SAMPLES = 3
 CLUTTER_PUSH_EFFORT_CLEAR_RATIO = 1.20
+# Runtime push control uses a state-conditioned motor-current residual.  The
+# baseline lookup compares joint position, velocity, and servo tracking error,
+# so gravity, commanded motion, and carried load are not mistaken for contact.
+# MuJoCo contact force is display/offline-audit data only.
+#
+# 运行时推动控制使用“状态相关电机电流残差”。基线检索同时比较关节位置、
+# 速度和伺服跟踪误差，避免把重力、正常动作或已有负载误认为接触。
+# MuJoCo 接触力只允许用于录像显示和离线审计。
+CLUTTER_PUSH_EFFORT_BASELINE_MAX_SAMPLES = 240
+CLUTTER_PUSH_EFFORT_BASELINE_NEIGHBORS = 12
+CLUTTER_PUSH_EFFORT_BASELINE_MIN_SAMPLES = 8
+CLUTTER_PUSH_EFFORT_STATE_Q_SCALE = 0.12
+CLUTTER_PUSH_EFFORT_STATE_V_SCALE = 0.60
+CLUTTER_PUSH_EFFORT_STATE_TRACKING_SCALE = 0.04
+CLUTTER_PUSH_EFFORT_SLOW_RESIDUAL = 0.80
+CLUTTER_PUSH_EFFORT_ABORT_RESIDUAL = 8.00
+ADJACENT_GROUP_PUSH_EFFORT_ABORT_RESIDUAL = 6.00
 # 12 mm minimum useful gap progress plus one 4 mm occupancy voxel.
 CLUTTER_PUSH_LOW_RESISTANCE_PROGRESS = 0.016
 # Motion inference confirms that the blocker is yielding; it is not evidence
@@ -254,8 +297,9 @@ CLUTTER_PUSH_LOW_RESISTANCE_PROGRESS = 0.016
 # observation-planned endpoint unless a force/collision guard aborts. Enabling
 # this switch restores the pre-20260720 early-stop behavior.
 CLUTTER_PUSH_STOP_ON_MOTION_INFERENCE = False
-CLUTTER_FORCE_SLOW_THRESH = 4.0
-CLUTTER_FORCE_ABORT_THRESH = 160.0
+# Current residual-controller step-size parameters. The obsolete simulator
+# force thresholds were removed; historical result files remain self-contained.
+# 当前电流残差控制器的步长参数。旧仿真接触力门限已移除，历史结果可自行解释。
 CLUTTER_SLOW_FACTOR = 0.5
 CLUTTER_MIN_ADVANCE = 0.08
 CLUTTER_RECOVER_FACTOR = 1.08
@@ -268,21 +312,49 @@ CLUTTER_PUSH_CONTACT_HEIGHT_FRACTION = 0.50
 CLUTTER_PUSH_CONTACT_HEIGHT_MIN = 0.012
 CLUTTER_PUSH_CONTACT_HEIGHT_MAX = 0.050
 CLUTTER_PUSH_REQUIRE_CONFIDENT_OCCUPANCY = True
+# Straight pushes use the broad fixed-jaw root face by default.  ``fixed_pad``
+# restores the previous fingertip-pad pusher without changing planner code.
+# 直推默认使用面积更大的固定夹爪根部受力面；改回 ``fixed_pad`` 即可恢复
+# 原爪尖垫片推动路径，无需删除任何实现。
+CLUTTER_PUSH_CONTACT_MODE = "fixed_root"
+# Select the physical pusher from observation-derived blocker scale. Compact
+# single blockers use the fingertip pad; tall, broad, or coupled blockers keep
+# the fixed-root face. Disabling this switch restores the global mode above.
+# 根据观测障碍尺度选择真实受力面：紧凑单障碍使用爪尖垫片，高大、宽大或
+# 成组障碍继续使用固定根部宽面。关闭该开关即可恢复上方全局模式。
+CLUTTER_PUSH_SCALE_AWARE_CONTACT = True
+CLUTTER_PUSH_PAD_MAX_HEIGHT = 0.080
+CLUTTER_PUSH_PAD_MAX_PLANAR_EXTENT = 0.065
 CLUTTER_PUSH_USE_FIXED_PAD_TCP = True
 CLUTTER_PUSH_CONTACT_SITE = "fixed_pad"
 CLUTTER_PUSH_ALLOWED_CONTACT_GEOMS = ("fixed_pad_col", "moving_pad_col")
+CLUTTER_PUSH_ROOT_CONTACT_SITE = "fixed_root_push"
+CLUTTER_PUSH_ROOT_ALLOWED_CONTACT_GEOMS = ("fixed_root_col",)
+CLUTTER_PUSH_ROOT_FORBIDDEN_CONTACT_GEOMS = (
+    "fixed_pad_col",
+    "moving_pad_col",
+    "moving_root_col",
+)
 # 推动时不要把夹爪张到物块外侧：SO-101 的 0.28 指令约对应 41 mm 垫片间距，
 # 旧值 0.60 约为 63 mm。这样 40-45 mm 的障碍会落在夹爪中心接触区域；
 # 如果任一夹爪根部可能撞到观测占用，几何守卫仍会拒绝该姿态。
 CLUTTER_PUSH_CENTERED_GRIP = True
 CLUTTER_PUSH_GRIP_TARGET = 0.28
 CLUTTER_PUSH_LEGACY_GRIP_TARGET = 0.60
+ADJACENT_GROUP_PUSH_MAX_GRIP_TARGET = 0.45
 CLUTTER_PUSH_EDGE_CONTACT_ENABLED = True
 CLUTTER_PUSH_EDGE_CONTACT_OVERHANG = 0.003
 # Ported from 06_active_search CONTACT_GAP. The original value describes the
 # fingertip FACE clearance. Our TCP is the fixed-pad centre, so its known half
 # depth must be added to preserve the same physical 8 mm standoff.
 CLUTTER_PUSH_PAD_HALF_DEPTH = 0.006
+CLUTTER_PUSH_ROOT_HALF_DEPTH = 0.006
+# Minimum root TCP height above the support plane.  The fixed and moving
+# fingertips extend about 64 mm below the broad root TCP in the admissible
+# straight-push roll family; 68 mm includes a small platform-clearance margin.
+# 根部 TCP 相对支撑面的最低高度。允许的直推滚转姿态下，两侧爪尖会比根部
+# TCP 低约 64 mm；取 68 mm 可留下少量平台净空。
+CLUTTER_PUSH_ROOT_MIN_HEIGHT_ABOVE_SUPPORT = 0.068
 CLUTTER_PUSH_PRECONTACT_FACE_GAP = 0.008
 CLUTTER_PUSH_PAD_CONTACT_GAP = CLUTTER_PUSH_PAD_HALF_DEPTH + CLUTTER_PUSH_PRECONTACT_FACE_GAP
 # `shove_distance` 表示物块需要移动的距离。夹爪指令额外加入 8 mm 接触间隙，
@@ -376,27 +448,41 @@ CLUTTER_LOCAL_CLEAR_PLAN_ATTEMPTS = 3
 ADJACENT_GROUP_PUSH_ENABLED = True
 ADJACENT_GROUP_PUSH_MAX_GAP = 0.018
 ADJACENT_GROUP_PUSH_MIN_HEIGHT_RATIO = 0.50
-ADJACENT_GROUP_PUSH_MIN_DIRECTION_COS = 0.50
-# Search around the high-to-low force line so the arm may approach from the
-# target's outer side without weakening any safety guard. / 围绕“高障碍
-# 指向低障碍”的传力线搜索，让机械臂可从目标外侧接近，不放宽安全守卫。
-ADJACENT_GROUP_PUSH_DIRECTION_OFFSETS_DEG = (
-    0.0,
-    -15.0,
-    15.0,
-    -30.0,
-    30.0,
-    -45.0,
-    45.0,
-    -55.0,
-    55.0,
-)
+ADJACENT_GROUP_PUSH_MIN_DIRECTION_COS = 0.999
+# Stability-first mode: push exactly along the observed centre-to-centre force
+# line. Angled alternatives can shear, rotate, or separate a touching pair.
+# Wrist pitch and side-contact placement remain searchable; if the straight
+# translation is unreachable, the group push is rejected safely.
+# 稳定优先模式：只沿观测到的两物体中心传力线直推。斜推可能造成剪切、
+# 旋转或分离，因此完全禁用；腕部俯仰和侧面接触点仍可搜索。若直推不可达，
+# 则安全拒绝整组推动。
+ADJACENT_GROUP_PUSH_DIRECTION_OFFSETS_DEG = (0.0,)
 ADJACENT_GROUP_PUSH_SHOVES = (0.050, 0.080)
-# A coupled pair can be much longer than one blocker. Permit one geometry-derived
-# long stroke only when every sampled group occupancy keeps this target gap and
-# the complete endpoint remains on-platform. / 双障碍组可能明显长于单物体；仅当
-# 全程保持目标间隙且整组终点仍在平台内时，才允许几何推导出的长行程。
+# The legacy segment cap remains available as an immediate rollback.  In broad
+# root-contact mode, the planner may instead use the exact observation-derived
+# distance needed to move every coupled blocker outside the target workspace.
+# The long-stroke ceiling is a robot/platform safety limit, not a commanded
+# distance: the command still comes from ``required_group_workspace_exit_distance``.
+#
+# 旧的分段上限保留为即时回退。在根部宽面推动模式下，规划器可以改用观测
+# 几何算出的精确距离，把整组障碍全部移出目标工作区。长行程上限只是机械臂
+# 和平台的安全边界，不是固定推动指令；实际指令仍由
+# ``required_group_workspace_exit_distance`` 在线计算。
 ADJACENT_GROUP_PUSH_MAX_SEGMENT = 0.050
+ADJACENT_GROUP_PUSH_LONG_STROKE_ENABLED = True
+ADJACENT_GROUP_PUSH_LONG_STROKE_MAX = 0.130
+# Solve an intermediate IK waypoint at least every 25 mm while keeping one
+# continuous contact episode. Endpoint-only joint interpolation can bow away
+# from the intended Cartesian line over a 100+ mm stroke.
+# 长推过程中至少每 25 mm 求解一个中间 IK 路点，并保持一次连续接触。
+# 只连接首末关节角会让 100 mm 以上轨迹偏离期望笛卡尔直线。
+ADJACENT_GROUP_PUSH_LONG_STROKE_WAYPOINT_STEP = 0.025
+# Long paths receive one full robot/target/blocker geometry audit at least every
+# occupancy voxel.  This prevents a 110 mm motion from being accepted using
+# only the seven samples intended for a short shove.
+# 长路径至少每个占用体素执行一次完整的机器人/目标/障碍几何检查，避免
+# 约 110 mm 的轨迹仍只用短推动时期的七个采样点。
+ADJACENT_GROUP_PUSH_LONG_STROKE_SAMPLE_STEP = 0.004
 ADJACENT_GROUP_PUSH_MIN_TARGET_GAP = 0.006
 # Contact near the taller member's vertical side centre to reduce tipping
 # moment. The maximum keeps the push point below the observed top even for a
@@ -404,25 +490,61 @@ ADJACENT_GROUP_PUSH_MIN_TARGET_GAP = 0.006
 # 高度上限确保高障碍上的推点也保持在观测顶面以下。
 ADJACENT_GROUP_PUSH_CONTACT_HEIGHT_FRACTION = 0.55
 ADJACENT_GROUP_PUSH_CONTACT_HEIGHT_MAX = 0.065
-# Group-only controlled root brush. Planning removes its normal inflated safety
-# margin but still rejects points deeper than this amount inside fixed_root_col.
-# Execution applies the same penetration cap only against the selected taller
-# blocker; target/passive-blocker contact remains forbidden.
-# 仅限整组推动的受控根部轻擦：规划时去掉通用膨胀余量，但仍拒绝
-# fixed_root_col 深入占用超过此值。执行时同样只对选中的高障碍
-# 生效；目标和被动障碍仍不得接触。
-ADJACENT_GROUP_PUSH_ROOT_GRAZE_TOLERANCE = 0.0040
+# No unplanned root graze is tolerated.  In ``fixed_root`` mode the selected
+# fixed root face is an explicitly planned contact, while every other root/pad
+# remains forbidden.  The unload tolerance below applies only after motion has
+# stopped. / 不容许非计划的根部擦碰；在 ``fixed_root`` 模式下，仅选定的
+# 固定根部宽面属于计划接触，其余根部和垫片仍被禁止。下方卸载容差只在
+# 物体停止后生效。
+ADJACENT_GROUP_PUSH_ROOT_GRAZE_TOLERANCE = 0.0
+# After a group push, the moved blocker can remain in numerical contact with
+# either gripper root. Only the short reverse-unload phase may tolerate this
+# near-zero contact; normal retreat immediately returns to strict collision
+# checking. / 整组推动后，已移动障碍可能与任一夹爪根部保持数值级接触。
+# 仅短暂反向卸载阶段允许该接触，正常退让随即恢复严格碰撞检查。
+ADJACENT_GROUP_UNLOAD_ROOT_GRAZE_TOLERANCE = 0.0002
+# A long group push must unload near its endpoint. Reversing to the original
+# contact/pre-contact poses would retrace the complete 100+ mm stroke toward
+# the target workspace. The local reverse removes normal load, then a local
+# vertical lift clears the moved blocker before strict HOME retreat.
+# 长行程整组推动必须在终点附近卸力。若退回原始接触/预接触位姿，就会沿
+# 100 mm 以上的完整推动路径朝目标工作区回扫。先局部反向释放法向载荷，
+# 再在终点附近竖直抬高，最后才严格返回 HOME。
+ADJACENT_GROUP_ENDPOINT_UNLOAD_ENABLED = True
+ADJACENT_GROUP_ENDPOINT_UNLOAD_REVERSE_DISTANCE = 0.006
+ADJACENT_GROUP_ENDPOINT_UNLOAD_LIFT = 0.045
+ADJACENT_GROUP_ENDPOINT_UNLOAD_PATH_SAMPLES = 9
 # The pad may advance at most one occupancy voxel before motor effort must
 # confirm that the contacted group is sliding. Planning checks the same lag
 # envelope. / 夹垫最多先进一个占用体素，之后必须由电机努力量
 # 确认整组已滑动；规划与执行使用同一滞后上限。
 ADJACENT_GROUP_PUSH_MAX_UNCONFIRMED_TRAVEL = 0.004
-# Lower-rate, lower-force execution for coupled bodies. / 双物体耦合推动
-# 使用更低的控制推进率和独立力上限，减少倾倒与意外滑动。
-ADJACENT_GROUP_PUSH_START_ADVANCE = 0.05
-ADJACENT_GROUP_PUSH_MIN_ADVANCE = 0.02
-ADJACENT_GROUP_PUSH_CONTACT_ADVANCE = 0.03
-ADJACENT_GROUP_PUSH_FORCE_ABORT_THRESHOLD = 12.0
+# The broad root face must confirm planned contact shortly after crossing the
+# observed face estimate. This is a generic group-push margin, not a remnant of
+# the removed vertical dual-tip controller.
+# 宽根部推面越过观测受力面后应尽快确认计划接触；这是通用整组推动余量，
+# 与已移除的竖直双爪尖控制器无关。
+ADJACENT_GROUP_PUSH_CONTACT_DEADLINE_MARGIN = 0.002
+# ``run_joint_path`` clamps its low-resistance confirmation distance to this
+# per-plan bound. This keeps the low-resistance branch reachable before the
+# confirmation guard fires, while still requiring actual pad progress and an
+# effort reading below the static-loading threshold.
+# ``run_joint_path`` 会把低阻力确认距离限制在该规划的未确认行程内，使
+# “低阻力滑动”分支能在中止门限之前到达；它仍要求夹垫真实前进，且电机
+# 努力量保持在静摩擦加载门限以下。
+# Lower-rate, lower-force execution for coupled bodies. A 12 N probe launched
+# the contact member before the pair could translate together, so group motion
+# uses a fine command ramp and stops at 30 N for an observation-driven rescan.
+# 双物体耦合推动采用更细的控制斜坡；12 N 探测会先弹走直接接触物体，
+# 当前实验将整组上限提高到 30 N，并继续依赖细进给、接触守卫和推后重扫
+# 限制意外运动。
+ADJACENT_GROUP_PUSH_START_ADVANCE = 0.02
+ADJACENT_GROUP_PUSH_MIN_ADVANCE = 0.005
+ADJACENT_GROUP_PUSH_CONTACT_ADVANCE = 0.01
+# Historical simulator-contact threshold; runtime now uses the observable
+# effort-residual threshold above. / 历史仿真接触力门限；运行时现使用上方
+# 可观测努力量残差门限。
+ADJACENT_GROUP_PUSH_FORCE_ABORT_THRESHOLD = 30.0
 
 # Observation-limited occupancy used by grasp, push, and relocation planning.
 # Raw AABBs remain available for diagnostics and rollback compatibility.
@@ -459,6 +581,19 @@ TARGET_SEARCH_RESPECT_SIZE_AWARE_ACTION = True
 TARGET_SEARCH_CONSERVATIVE_PUSH_ENABLED = True
 TARGET_SEARCH_CONSERVATIVE_PUSH_MIN_VIEWS = 2
 TARGET_SEARCH_CONSERVATIVE_PUSH_MIN_POINTS = 200
+# Rollback switch for the bounded survey proxy. Set to False to restore the
+# former unbounded raw-XY envelope without reverting files.
+# 有界普查代理的快速回退开关。设为 False 可恢复旧版无限制 raw XY 包络。
+TARGET_SEARCH_BOUNDED_CONSERVATIVE_XY = True
+# The survey fallback may retain raw Z so a top-only observation does not
+# underestimate blocker height. XY planning is different: isolated or
+# cross-object segmentation points must not expand one blocker across the
+# target workspace. Bound each XY side to the robust observed footprint plus
+# at most two occupancy voxels.
+# 普查回退继续保留 raw Z，避免只看到顶面时低估障碍高度；XY 规划则将每一边
+# 限制在稳健观测足迹外最多两个体素，防止孤立点或相邻物体串扰把一个障碍
+# 错误扩张进目标工作区。
+TARGET_SEARCH_CONSERVATIVE_XY_MARGIN_VOXELS = 2.0
 # A surveyed tall blocker may require the pad slightly above mid-height so the
 # jaw roots clear its observed top edge. The value remains below the top face
 # and is used only by the conservative raw-bounds branch.
@@ -479,6 +614,15 @@ BLOCKER_MAX_GRASP_WIDTH = 0.075
 BLOCKER_GRASP_WIDTH_MARGIN = 0.90
 BLOCKER_SMALL_EXTENT_RATIO = 0.60
 BLOCKER_PUSH_STABILITY_MIN = 0.45
+# Only after the hidden-target environment survey has completed, raw RGB-D
+# bounds may use this lower width/height ratio. The observed object must still
+# satisfy the source-view and point-count gates, and every member of a proposed
+# group push is checked independently. Normal visible-target pushing remains at
+# BLOCKER_PUSH_STABILITY_MIN.
+# 仅在隐藏目标环境普查完成后，原始 RGB-D 边界才可使用这个较低宽高比。
+# 物体仍需满足来源视角数和点数门控；整体推动的每个成员都要单独通过。
+# 常规可见目标清障继续使用 BLOCKER_PUSH_STABILITY_MIN。
+TARGET_SEARCH_CONSERVATIVE_PUSH_STABILITY_MIN = 0.33
 # Large/tall blockers may fit between the pads but have poor rotational
 # stability. Keep relocation for compact objects only; False restores the
 # legacy tall-graspable relocation preference.

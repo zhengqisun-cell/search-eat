@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -98,6 +99,173 @@ class WorkplaneCoverageTests(unittest.TestCase):
         )
         self.assertEqual(4, state.scene_epoch)
         self.assertEqual(frozenset({0, 1, 2}), state.accounted_cells)
+
+    def test_target_fit_rejects_unknown_sliver_smaller_than_target(self) -> None:
+        """A thin unseen strip must not keep the hidden-target search alive."""
+
+        cells = {row * 8 + 3 for row in range(8)}
+        fitted = workspace_nbv._target_fit_cells(
+            cells,
+            (8, 8),
+            0.008,
+            (0.024, 0.024),
+        )
+        self.assertEqual(set(), fitted)
+
+    def test_camera_ray_attributes_unknown_region_to_observed_blocker(self) -> None:
+        occupancy = SimpleNamespace(
+            obb_center_xy=np.array([0.23, 0.0]),
+            obb_axes_xy=np.eye(2),
+            obb_half_xy=np.array([0.02, 0.04]),
+            z_range=np.array([0.05, 0.15]),
+        )
+        self.assertTrue(
+            workspace_nbv._segment_intersects_occupancy_xy(
+                np.array([0.10, 0.0]),
+                np.array([0.30, 0.0]),
+                occupancy,
+            )
+        )
+        self.assertFalse(
+            workspace_nbv._segment_intersects_occupancy_xy(
+                np.array([0.10, 0.10]),
+                np.array([0.30, 0.10]),
+                occupancy,
+            )
+        )
+        self.assertTrue(
+            workspace_nbv._segment_shadowed_by_occupancy(
+                np.array([0.10, 0.0, 0.25]),
+                np.array([0.30, 0.0, 0.0625]),
+                occupancy,
+            )
+        )
+        low_occupancy = SimpleNamespace(
+            obb_center_xy=occupancy.obb_center_xy,
+            obb_axes_xy=occupancy.obb_axes_xy,
+            obb_half_xy=occupancy.obb_half_xy,
+            z_range=np.array([0.05, 0.07]),
+        )
+        self.assertFalse(
+            workspace_nbv._segment_shadowed_by_occupancy(
+                np.array([0.10, 0.0, 0.25]),
+                np.array([0.30, 0.0, 0.0625]),
+                low_occupancy,
+            )
+        )
+
+    def test_resolved_blocker_shadow_completes_global_target_search(self) -> None:
+        centers, shape = clutter_perception.workplane_grid()
+        occupancy = SimpleNamespace(
+            obb_center_xy=np.array([0.23, 0.0]),
+            obb_axes_xy=np.eye(2),
+            obb_half_xy=np.array([0.016, 0.035]),
+            z_range=np.array([0.05, 0.15]),
+            source_views=("home", "side"),
+            confidence=0.9,
+        )
+        obstacle_cells = {
+            index
+            for index, center in enumerate(centers)
+            if workspace_nbv._point_in_occupancy_xy(center, occupancy)
+        }
+        shadow_cells = {
+            index
+            for index, center in enumerate(centers)
+            if 0.27 <= center[0] <= 0.31 and -0.028 <= center[1] <= 0.028
+        }
+        all_cells = set(range(shape[0] * shape[1]))
+        observed = all_cells - obstacle_cells - shadow_cells
+        scan = {
+            "target_points": np.empty((0, 3)),
+            "observed_plane_cells": observed,
+            "confident_obstacle_footprint_cells": obstacle_cells,
+            "coverage_source_views": {
+                str(cell): ("home", "side")
+                for cell in observed
+            },
+            "occupancies": {"clutter_00": occupancy},
+            "views": [
+                {
+                    "name": "home",
+                    "camera_position": [0.10, 0.0, 0.25],
+                    "visible_workplane_cells": sorted(all_cells),
+                },
+                {
+                    "name": "side",
+                    "camera_position": [0.10, 0.01, 0.25],
+                    "visible_workplane_cells": sorted(all_cells),
+                },
+            ],
+        }
+        state = workspace_nbv.build_workspace_coverage(scan, min_target_points=80)
+        self.assertTrue(state.target_hypothesis_cells)
+        self.assertTrue(state.resolved_shadow_hypothesis_cells)
+        self.assertFalse(state.search_priority_cells)
+        self.assertTrue(state.target_search_complete)
+        self.assertEqual("clutter_00", state.likely_occluders[0][0])
+        self.assertFalse(workspace_nbv.global_exploration_required(scan, 80, state))
+
+    def test_unseen_target_sized_region_still_requires_global_search(self) -> None:
+        state = workspace_nbv.build_workspace_coverage(
+            {
+                "target_points": np.empty((0, 3)),
+                "observed_plane_cells": set(),
+                "confident_obstacle_footprint_cells": set(),
+                "coverage_source_views": {},
+                "occupancies": {},
+                "views": [],
+            },
+            min_target_points=80,
+        )
+        self.assertTrue(state.unattributed_target_hypothesis_cells)
+        self.assertFalse(state.target_search_complete)
+        self.assertTrue(
+            workspace_nbv.global_exploration_required(
+                {"target_points": np.empty((0, 3))},
+                80,
+                state,
+            )
+        )
+
+    def test_joint_fallback_interleaves_multiple_frontiers_before_limit(self) -> None:
+        """有限候选池必须覆盖多个未知区域，而非被首个 frontier 占满。"""
+
+        frontiers = tuple(
+            workspace_nbv.WorkspaceFrontier(
+                frontier_id=f"frontier_{index}",
+                cells=frozenset({index}),
+                boundary_cells=frozenset({index}),
+                center_xy=np.array([0.20 + 0.03 * index, -0.05 + 0.05 * index]),
+                known_side_direction=np.array([1.0, 0.0]),
+                area=0.001,
+            )
+            for index in range(3)
+        )
+        state = workspace_nbv.WorkspaceCoverageState(
+            scene_epoch=0,
+            resolution=0.008,
+            shape=(10, 10),
+            observed_plane_cells=frozenset(),
+            obstacle_footprint_cells=frozenset(),
+            accounted_cells=frozenset(),
+            unknown_cells=frozenset({0, 1, 2}),
+            plane_coverage_ratio=0.0,
+            accounted_coverage_ratio=0.0,
+            frontiers=frontiers,
+            successful_distinct_views=1,
+        )
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-1.5, 1.5]], dtype=np.float64), (6, 1))
+        )
+
+        candidates = workspace_nbv._frontier_joint_candidates(model, state)
+
+        self.assertEqual(len(candidates), workspace_nbv.cfg.GLOBAL_CANDIDATE_MAX_IK)
+        self.assertEqual(
+            {candidate[1].frontier_id for candidate in candidates[:3]},
+            {"frontier_0", "frontier_1", "frontier_2"},
+        )
 
 
 class WorkspacePathSafetyTests(unittest.TestCase):

@@ -1,14 +1,14 @@
 "use strict";
 window.PROJECT_SYMBOL_CATALOG = {
   "meta": {
-    "pythonFiles": 33,
-    "entries": 1005,
-    "functions": 516,
+    "pythonFiles": 32,
+    "entries": 986,
+    "functions": 317,
     "classes": 35,
     "constants": 357,
-    "cli": 97,
+    "cli": 95,
     "scopes": {
-      "运行时": 778,
+      "运行时": 759,
       "场景": 44,
       "工具": 52,
       "测试": 131
@@ -286,16 +286,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "core/active_view_planning.py",
       "line": 1228,
       "id": 27
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "choose_active_view",
-      "meaning": "Return the best dynamic view if its expected gain is high enough.",
-      "detail": "choose_active_view(mujoco, model, data, scan: dict[str, object], visited_qposes: list[np.ndarray], min_gain: float, visited_names: set[str] | None=None)",
-      "source": "core/active_view_planning.py",
-      "line": 1406,
-      "id": 28
     },
     {
       "kind": "method",
@@ -800,16 +790,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "aabb_intersects",
-      "meaning": "按名称直接表示：aabb、intersects",
-      "detail": "aabb_intersects(mins: np.ndarray, maxs: np.ndarray, region: tuple[np.ndarray, np.ndarray])",
-      "source": "core/clutter_perception.py",
-      "line": 256,
-      "id": 79
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "merge_views",
       "meaning": "按名称直接表示：融合、views",
       "detail": "merge_views(view_outputs: list[dict[str, object]])",
@@ -856,16 +836,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "core/clutter_perception.py",
       "line": 460,
       "id": 84
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "blockers_near_target",
-      "meaning": "按名称直接表示：blockers、near、目标",
-      "detail": "blockers_near_target(target_points: np.ndarray, clutter: list[ClutterAABB], radius: float=cfg.CLUTTER_CLEAR_RADIUS)",
-      "source": "core/clutter_perception.py",
-      "line": 493,
-      "id": 85
     },
     {
       "kind": "method",
@@ -2402,19 +2372,19 @@ window.PROJECT_SYMBOL_CATALOG = {
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_MIN_DIRECTION_COS",
       "meaning": "按名称直接表示：ADJACENT、GROUP、推动、MIN、DIRECTION、COS",
-      "detail": "0.5",
+      "detail": "0.999",
       "source": "core/config.py",
-      "line": 342,
+      "line": 451,
       "id": 239
     },
     {
       "kind": "constant",
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_DIRECTION_OFFSETS_DEG",
-      "meaning": "target's outer side without weakening any safety guard. / 围绕“高障碍",
-      "detail": "(0.0, -15.0, 15.0, -30.0, 30.0, -45.0, 45.0, -55.0, 55.0)",
+      "meaning": "稳定优先：仅保留沿观测中心传力线的严格直推。",
+      "detail": "(0.0,)",
       "source": "core/config.py",
-      "line": 346,
+      "line": 459,
       "id": 240
     },
     {
@@ -2471,10 +2441,10 @@ window.PROJECT_SYMBOL_CATALOG = {
       "kind": "constant",
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_ROOT_GRAZE_TOLERANCE",
-      "meaning": "仅限整组推动的受控根部轻擦：规划时去掉通用膨胀余量，但仍拒绝",
-      "detail": "0.004",
+      "meaning": "根部为显式计划推面时，不再开放额外的非计划擦碰容差。",
+      "detail": "0.0",
       "source": "core/config.py",
-      "line": 377,
+      "line": 499,
       "id": 246
     },
     {
@@ -2491,10 +2461,10 @@ window.PROJECT_SYMBOL_CATALOG = {
       "kind": "constant",
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_START_ADVANCE",
-      "meaning": "Lower-rate, lower-force execution for coupled bodies. / 双物体耦合推动",
-      "detail": "0.05",
+      "meaning": "组合推动的细粒度初始控制前进量。",
+      "detail": "0.02",
       "source": "core/config.py",
-      "line": 385,
+      "line": 535,
       "id": 248
     },
     {
@@ -2502,9 +2472,9 @@ window.PROJECT_SYMBOL_CATALOG = {
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_MIN_ADVANCE",
       "meaning": "按名称直接表示：ADJACENT、GROUP、推动、MIN、ADVANCE",
-      "detail": "0.02",
+      "detail": "0.005",
       "source": "core/config.py",
-      "line": 386,
+      "line": 536,
       "id": 249
     },
     {
@@ -2512,19 +2482,19 @@ window.PROJECT_SYMBOL_CATALOG = {
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_CONTACT_ADVANCE",
       "meaning": "按名称直接表示：ADJACENT、GROUP、推动、接触、ADVANCE",
-      "detail": "0.03",
+      "detail": "0.01",
       "source": "core/config.py",
-      "line": 387,
+      "line": 537,
       "id": 250
     },
     {
       "kind": "constant",
       "scope": "运行时",
       "name": "ADJACENT_GROUP_PUSH_FORCE_ABORT_THRESHOLD",
-      "meaning": "按名称直接表示：ADJACENT、GROUP、推动、FORCE、ABORT、THRESHOLD",
-      "detail": "12.0",
+      "meaning": "组合推动的力代理安全中止上限，不是固定指令推力。",
+      "detail": "30.0",
       "source": "core/config.py",
-      "line": 388,
+      "line": 538,
       "id": 251
     },
     {
@@ -3950,36 +3920,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "visual_finger_geom",
-      "meaning": "按名称直接表示：visual、finger、geom",
-      "detail": "visual_finger_geom(model, mesh_name: str)",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 141,
-      "id": 394
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "finger_tip",
-      "meaning": "按名称直接表示：finger、tip",
-      "detail": "finger_tip(model, data, geom_id: int)",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 149,
-      "id": 395
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "ik_fixed_tip",
-      "meaning": "按名称直接表示：ik、fixed、tip",
-      "detail": "ik_fixed_tip(mujoco, model, data, fixed_geom_id: int, gripper_body_id: int, pos: np.ndarray, jaw_axis: np.ndarray, grip: float, seed: np.ndarray, iters: int=900, lam: float=0.06)",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 156,
-      "id": 396
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "ik_site",
       "meaning": "按名称直接表示：ik、site",
       "detail": "ik_site(mujoco, model, data, site_id: int, gripper_body_id: int, pos: np.ndarray, jaw_axis: np.ndarray, grip: float, seed: np.ndarray, iters: int=900, lam: float=0.06)",
@@ -4420,16 +4360,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "draw_grasp_overlay",
-      "meaning": "按名称直接表示：draw、抓取、overlay",
-      "detail": "draw_grasp_overlay(mujoco, viewer, pose: np.ndarray | None, jaw: np.ndarray | None, reset: bool=True)",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 1476,
-      "id": 441
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "burn_status_lines",
       "meaning": "Burn recorder status text into one RGB frame.",
       "detail": "burn_status_lines(frame: np.ndarray, overlay)",
@@ -4526,36 +4456,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "core/evaluate_grasp_shapes.py",
       "line": 1855,
       "id": 451
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "evaluate_shape",
-      "meaning": "按名称直接表示：评估、形状",
-      "detail": "evaluate_shape(mujoco, Graspnet, shape_name: str, xml_path: Path, args)",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 2326,
-      "id": 452
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "aggregate_rows",
-      "meaning": "按名称直接表示：aggregate、rows",
-      "detail": "aggregate_rows(rows: list[dict[str, object]])",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 2501,
-      "id": 453
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "write_summary_png",
-      "meaning": "按名称直接表示：写入、summary、png",
-      "detail": "write_summary_png(path: Path, rows: list[dict[str, object]])",
-      "source": "core/evaluate_grasp_shapes.py",
-      "line": 2521,
-      "id": 454
     },
     {
       "kind": "method",
@@ -4860,42 +4760,12 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "select_best_candidate",
-      "meaning": "按名称直接表示：选择、best、候选",
-      "detail": "select_best_candidate(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args)",
-      "source": "core/grasp_execution.py",
-      "line": 238,
-      "id": 485
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "candidate_choices",
       "meaning": "按名称直接表示：候选、choices",
       "detail": "candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args)",
       "source": "core/grasp_execution.py",
       "line": 253,
       "id": 486
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "clutter_names_from_contacts",
-      "meaning": "按名称直接表示：障碍物、names、from、contacts",
-      "detail": "clutter_names_from_contacts(contacts: list[str] | tuple[str, ...])",
-      "source": "core/grasp_execution.py",
-      "line": 265,
-      "id": 487
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "select_candidate_with_physics",
-      "meaning": "按名称直接表示：选择、候选、with、physics",
-      "detail": "select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args)",
-      "source": "core/grasp_execution.py",
-      "line": 279,
-      "id": 488
     },
     {
       "kind": "function",
@@ -4946,56 +4816,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "core/grasp_io.py",
       "line": 11,
       "id": 493
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "write_candidates",
-      "meaning": "按名称直接表示：写入、candidates",
-      "detail": "write_candidates(path: Path, poses: list[np.ndarray], object_pose: np.ndarray)",
-      "source": "core/grasp_io.py",
-      "line": 21,
-      "id": 494
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "save_preview",
-      "meaning": "按名称直接表示：保存、preview",
-      "detail": "save_preview(path: Path, cloud, poses: list[np.ndarray], max_poses: int=20)",
-      "source": "core/grasp_io.py",
-      "line": 33,
-      "id": 495
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "_load_scene",
-      "meaning": "按名称直接表示：加载、场景",
-      "detail": "_load_scene(mujoco, xml: Path)",
-      "source": "core/graspnet_from_mujoco.py",
-      "line": 33,
-      "id": 496
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "_target_cloud_from_args",
-      "meaning": "按名称直接表示：目标、点云、from、args",
-      "detail": "_target_cloud_from_args(mujoco, model, data, args)",
-      "source": "core/graspnet_from_mujoco.py",
-      "line": 46,
-      "id": 497
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "run_graspnet",
-      "meaning": "按名称直接表示：运行、graspnet",
-      "detail": "run_graspnet(Graspnet, cloud, target_pose: np.ndarray, thinkgrasp_root: Path)",
-      "source": "core/graspnet_from_mujoco.py",
-      "line": 71,
-      "id": 498
     },
     {
       "kind": "constant",
@@ -5970,16 +5790,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "plan_push",
-      "meaning": "Plan a low push for one blocker.",
-      "detail": "plan_push(mujoco, model, blocker: ClutterAABB, target_points: np.ndarray, seed_q: np.ndarray, exclude: set[str] | None=None, target_keepout: float | None=None, clutter: list[ClutterAABB] | None=None, avoid_clutter: bool=True)",
-      "source": "core/push_clearance.py",
-      "line": 2833,
-      "id": 596
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "_finger_geom_ids",
       "meaning": "按名称直接表示：finger、geom、ids",
       "detail": "_finger_geom_ids(model)",
@@ -6380,16 +6190,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "rgbd_scene_point_cloud",
-      "meaning": "按名称直接表示：RGB-D、场景、点、点云",
-      "detail": "rgbd_scene_point_cloud(mujoco, model, data, camera_name: str='wrist_cam', width: int=RGBD_WIDTH, height: int=RGBD_HEIGHT, min_z: float=PLAT_TOP - 0.01)",
-      "source": "core/rgbd_perception.py",
-      "line": 182,
-      "id": 637
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
       "name": "save_perception_preview",
       "meaning": "按名称直接表示：保存、perception、preview",
       "detail": "save_perception_preview(path: Path, rgb: np.ndarray, mask: np.ndarray, points: np.ndarray)",
@@ -6476,86 +6276,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "core/robot_observation.py",
       "line": 79,
       "id": 646
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "PLAT_TOP",
-      "meaning": "按名称直接表示：PLAT、TOP",
-      "detail": "cfg.PLAT_TOP",
-      "source": "core/shape_scene.py",
-      "line": 12,
-      "id": 647
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "SOFT_GRIP_MARGIN",
-      "meaning": "按名称直接表示：SOFT、GRIP、MARGIN",
-      "detail": "0.0006",
-      "source": "core/shape_scene.py",
-      "line": 13,
-      "id": 648
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "SOFT_GRIP_GAP",
-      "meaning": "按名称直接表示：SOFT、GRIP、GAP",
-      "detail": "0.0001",
-      "source": "core/shape_scene.py",
-      "line": 14,
-      "id": 649
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "SOFT_GRIP_SOLREF",
-      "meaning": "按名称直接表示：SOFT、GRIP、SOLREF",
-      "detail": "'0.006 1'",
-      "source": "core/shape_scene.py",
-      "line": 15,
-      "id": 650
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "SOFT_GRIP_SOLIMP",
-      "meaning": "按名称直接表示：SOFT、GRIP、SOLIMP",
-      "detail": "'0.94 0.995 0.0005'",
-      "source": "core/shape_scene.py",
-      "line": 16,
-      "id": 651
-    },
-    {
-      "kind": "constant",
-      "scope": "运行时",
-      "name": "SHAPES",
-      "meaning": "按名称直接表示：SHAPES",
-      "detail": "{'box': {'type': 'box', 'size': '0.012 0.012 0.0125', 'half_z': 0.0125}, 'wide_box': {'type': 'box', 'size': '0.020 0.014 0.010', 'half_z': 0.01}, 'tall_box': {'type': 'box', 's...",
-      "source": "core/shape_scene.py",
-      "line": 18,
-      "id": 652
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "_target_part_specs",
-      "meaning": "按名称直接表示：目标、part、specs",
-      "detail": "_target_part_specs(spec: dict[str, object])",
-      "source": "core/shape_scene.py",
-      "line": 37,
-      "id": 653
-    },
-    {
-      "kind": "function",
-      "scope": "运行时",
-      "name": "make_shape_xml",
-      "meaning": "按名称直接表示：创建、形状、xml",
-      "detail": "make_shape_xml(shape_name: str, spec: dict[str, object], out_dir: Path, soft_grip_contact: bool=False, base_xml: Path=DEFAULT_XML)",
-      "source": "core/shape_scene.py",
-      "line": 50,
-      "id": 654
     },
     {
       "kind": "function",
@@ -6970,16 +6690,6 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "cli",
       "scope": "运行时",
-      "name": "--enable-edge-clear-fallback",
-      "meaning": "Experimental high-disturbance fallback: after every short local push is blocked, allow a strict platform-edge push that still avoids target and other clutter. Disabled by defau...",
-      "detail": "action='store_true'",
-      "source": "workflow.py",
-      "line": 201,
-      "id": 696
-    },
-    {
-      "kind": "cli",
-      "scope": "运行时",
       "name": "--blocker-axis-weight",
       "meaning": "Soft ranking penalty for closing the gripper along the target-to-blocker direction.",
       "detail": "default=0.08; type=float",
@@ -7016,16 +6726,6 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "workflow.py",
       "line": 231,
       "id": 700
-    },
-    {
-      "kind": "cli",
-      "scope": "运行时",
-      "name": "--max-geometric-fallback-pre-err",
-      "meaning": "Deprecated compatibility alias. Fallback and GraspNet candidates now use the same reality-oriented pregrasp IK limit.",
-      "detail": "default=cfg.GEOMETRIC_PREGRASP_MAX_ERR; type=float",
-      "source": "workflow.py",
-      "line": 240,
-      "id": 701
     },
     {
       "kind": "cli",
@@ -10066,7 +9766,116 @@ window.PROJECT_SYMBOL_CATALOG = {
       "source": "tests/test_structure_boundaries.py",
       "line": 60,
       "id": 1005
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "CLUTTER_PUSH_CONTACT_MODE",
+      "meaning": "尺度分流关闭或障碍不紧凑时使用的全局推动接触模式。",
+      "detail": "\"fixed_root\"",
+      "source": "core/config.py",
+      "line": 284,
+      "id": 1006
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "CLUTTER_PUSH_SCALE_AWARE_CONTACT",
+      "meaning": "启用按 RGB-D 观测尺寸选择爪尖垫片或根部宽面。",
+      "detail": "True",
+      "source": "core/config.py",
+      "line": 290,
+      "id": 1007
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "CLUTTER_PUSH_PAD_MAX_HEIGHT",
+      "meaning": "允许紧凑单障碍使用爪尖推动的最大观测高度，单位米。",
+      "detail": "0.08",
+      "source": "core/config.py",
+      "line": 291,
+      "id": 1008
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "CLUTTER_PUSH_PAD_MAX_PLANAR_EXTENT",
+      "meaning": "允许紧凑单障碍使用爪尖推动的最大稳健 XY 尺寸，单位米。",
+      "detail": "0.065",
+      "source": "core/config.py",
+      "line": 292,
+      "id": 1009
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "ADJACENT_GROUP_PUSH_LONG_STROKE_ENABLED",
+      "meaning": "允许多成员 fixed_root 计划使用观测所需的连续长行程。",
+      "detail": "True",
+      "source": "core/config.py",
+      "line": 472,
+      "id": 1010
+    },
+    {
+      "kind": "constant",
+      "scope": "运行时",
+      "name": "ADJACENT_GROUP_PUSH_LONG_STROKE_MAX",
+      "meaning": "组合障碍连续推动的机器人和平台安全距离上限，单位米。",
+      "detail": "0.13",
+      "source": "core/config.py",
+      "line": 473,
+      "id": 1011
+    },
+    {
+      "kind": "function",
+      "scope": "运行时",
+      "name": "push_contact_mode",
+      "meaning": "读取并校验全局 fixed_pad/fixed_root 推动接触配置。",
+      "detail": "push_contact_mode() -> str",
+      "source": "core/push_planning.py",
+      "line": 1404,
+      "id": 1012
+    },
+    {
+      "kind": "function",
+      "scope": "运行时",
+      "name": "scale_aware_push_contact_mode",
+      "meaning": "仅用观测成员数、高度和 XY 尺寸选择爪尖垫片或根部宽面。",
+      "detail": "scale_aware_push_contact_mode(blocker: ClutterAABB, member_count: int, estimated_height: float) -> str",
+      "source": "core/push_planning.py",
+      "line": 1420,
+      "id": 1013
+    },
+    {
+      "kind": "function",
+      "scope": "运行时",
+      "name": "adjacent_group_push_distance_limit",
+      "meaning": "仅为多成员 fixed_root 推动开放受保护的长行程上限。",
+      "detail": "adjacent_group_push_distance_limit(member_count: int, contact_mode: str) -> float",
+      "source": "core/push_planning.py",
+      "line": 1458,
+      "id": 1014
+    },
+    {
+      "kind": "function",
+      "scope": "运行时",
+      "name": "planned_push_geometry_samples",
+      "meaning": "按行程长度计算长推动所需的完整几何复核采样数量。",
+      "detail": "planned_push_geometry_samples(travel: float, member_count: int, contact_mode: str) -> int",
+      "source": "core/push_planning.py",
+      "line": 1491,
+      "id": 1015
+    },
+    {
+      "kind": "function",
+      "scope": "运行时",
+      "name": "_planned_push_segment_count",
+      "meaning": "按行程长度计算长推动需要拆成多少个笛卡尔 IK 线段。",
+      "detail": "_planned_push_segment_count(travel: float, member_count: int, contact_mode: str) -> int",
+      "source": "core/push_planning.py",
+      "line": 1529,
+      "id": 1016
     }
   ]
 };
-

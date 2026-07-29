@@ -506,31 +506,34 @@ def camera_workspace_cells(
     return {int(idx) for idx in np.flatnonzero(mask)}
 
 
-def predicted_workplane_frustum_cells(
+def camera_workplane_cells(
     mujoco,
     model,
     data,
-    camera_name: str = WRIST_CAMERA_NAME,
+    camera_name: str = "wrist_cam",
     width: int = cfg.RGBD_WIDTH,
     height: int = cfg.RGBD_HEIGHT,
     plane_z: float = PLAT_TOP,
     far: float = 1.0,
 ) -> set[int]:
-    """Predict fine-grid workplane cells inside a candidate camera frustum.
+    """Return fine workplane-grid cells inside the current camera frustum.
 
     English contract / 英文契约:
-        Purpose: ``predicted_workplane_frustum_cells`` implements the predicted workplane frustum cells step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``camera_name``, ``width``, ``height``, ``plane_z``, ``far``.
-        Output: Returns ``set[int]``.
-        Flow: directly calls ``mujoco.mj_name2id``, ``SystemExit``, ``np.deg2rad``, ``float``, ``np.tan``, ``data.cam_xpos[cam_id].copy``; contains 1 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
+        Purpose: Preserve per-view frustum evidence at the same 8 mm grid
+            resolution used by measured workplane coverage and target
+            hypotheses.
+        Inputs: MuJoCo kinematics state, wrist-camera name/image size, plane
+            height, and far range.
+        Output: Fine ``workplane_grid()`` cell ids inside the camera frustum.
+        Side effects: none.
 
     中文契约：
-        用途：``predicted_workplane_frustum_cells`` 实现`predicted``workplane`视锥`cells`步骤。
-        输入：``mujoco``、``model``、``data``、``camera_name``、``width``、``height``、``plane_z``、``far``。
-        输出：返回 ``set[int]``。
-        流程：直接调用 ``mujoco.mj_name2id``、``SystemExit``、``np.deg2rad``、``float``、``np.tan``、``data.cam_xpos[cam_id].copy``；包含 1 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
+        用途：以实测台面覆盖和目标假设相同的 8 mm 网格，保存每个视角的
+            理论视锥证据。
+        输入：MuJoCo 机器人运动学状态、相机名称与图像尺寸、台面高度和
+            最远距离。
+        输出：落在视锥内的细粒度 ``workplane_grid()`` 网格编号。
+        副作用：无。
     """
 
     cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
@@ -541,7 +544,9 @@ def predicted_workplane_frustum_cells(
     cam_pos = data.cam_xpos[cam_id].copy()
     cam_mat = data.cam_xmat[cam_id].reshape(3, 3).copy()
     centers, _ = workplane_grid()
-    world = np.column_stack([centers, np.full(len(centers), plane_z, dtype=np.float64)])
+    world = np.column_stack(
+        [centers, np.full(len(centers), plane_z, dtype=np.float64)]
+    )
     local = (world - cam_pos) @ cam_mat
     depth = -local[:, 2]
     x_px = (local[:, 0] / np.maximum(depth, 1e-9)) * focal + width / 2.0
@@ -638,8 +643,25 @@ def perceive_current_view(
     target_mask = magenta_target_mask(rgb) & valid
     target_points = world[target_mask]
     target_colors = rgb[target_mask].astype(np.float64) / 255.0
+    target_geom_pixels = np.asarray(seg[..., 0][target_mask], dtype=np.int64)
+    target_geom_pixels = target_geom_pixels[target_geom_pixels >= 0]
+    target_geom_id = (
+        int(np.bincount(target_geom_pixels).argmax())
+        if len(target_geom_pixels)
+        else None
+    )
+    try:
+        workplane_geom_id = int(model.geom("platform").id)
+    except KeyError:
+        workplane_geom_id = None
     object_clouds = []
-    target_cloud = _object_cloud("target_body", None, target_points, target_colors, is_target=True)
+    target_cloud = _object_cloud(
+        "target_body",
+        target_geom_id,
+        target_points,
+        target_colors,
+        is_target=True,
+    )
     if target_cloud is not None:
         object_clouds.append(target_cloud)
 
@@ -674,6 +696,7 @@ def perceive_current_view(
     return {
         "target_points": target_points,
         "target_colors": target_colors,
+        "target_geom_id": target_geom_id,
         "target_mask": target_mask,
         "rgb": rgb,
         "depth": depth,
@@ -681,32 +704,18 @@ def perceive_current_view(
         "clutter": clutter,
         "object_clouds": object_clouds,
         "workplane_points": workplane_points,
+        "workplane_geom_id": workplane_geom_id,
         "observed_plane_cells": workplane_cells_from_points(workplane_points),
         "workspace_cells": camera_workspace_cells(mujoco, model, data, camera_name, width, height),
+        "visible_workplane_cells": camera_workplane_cells(
+            mujoco,
+            model,
+            data,
+            camera_name,
+            width,
+            height,
+        ),
     }
-
-
-def aabb_intersects(mins: np.ndarray, maxs: np.ndarray, region: tuple[np.ndarray, np.ndarray]) -> bool:
-    """Implement the module's aabb intersects operation.
-
-    实现本模块的`aabb``intersects`功能。
-
-    English contract / 英文契约:
-        Purpose: ``aabb_intersects`` implements the aabb intersects step.
-        Inputs: ``mins``, ``maxs``, ``region``.
-        Output: Returns ``bool``.
-        Flow: directly calls ``bool``, ``np.all``, ``np.asarray``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``aabb_intersects`` 实现`aabb``intersects`步骤。
-        输入：``mins``、``maxs``、``region``。
-        输出：返回 ``bool``。
-        流程：直接调用 ``bool``、``np.all``、``np.asarray``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    region_min, region_max = region
-    return bool(np.all(np.asarray(maxs) >= region_min) and np.all(np.asarray(mins) <= region_max))
 
 
 def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
@@ -744,6 +753,7 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
     workspace_cells: set[int] = set()
     observed_plane_cells: set[int] = set()
     workplane_chunks: list[np.ndarray] = []
+    workplane_geom_ids: list[int] = []
     coverage_source_views: dict[int, set[str]] = {}
     for view in view_outputs:
         view_name = str(view.get("name", "unknown"))
@@ -753,13 +763,15 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         plane_points = np.asarray(view.get("workplane_points", np.empty((0, 3))), dtype=np.float64)
         if len(plane_points):
             workplane_chunks.append(plane_points)
+            if view.get("workplane_geom_id") is not None:
+                workplane_geom_ids.append(int(view["workplane_geom_id"]))
         for cell in view_plane_cells:
             coverage_source_views.setdefault(cell, set()).add(view_name)
         target_view_points = np.asarray(view["target_points"], dtype=np.float64)
         if len(target_view_points):
             object_points.setdefault("target_body", []).append(target_view_points)
             object_colors.setdefault("target_body", []).append(np.asarray(view["target_colors"], dtype=np.float64))
-            object_geom_ids.setdefault("target_body", None)
+            object_geom_ids.setdefault("target_body", view.get("target_geom_id"))
             object_is_target["target_body"] = True
             object_source_views.setdefault("target_body", set()).add(view_name)
             object_view_centers.setdefault("target_body", []).append(np.median(target_view_points, axis=0))
@@ -846,6 +858,11 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         "occupancy_uncertain": sorted(name for name, item in occupancies.items() if item.uncertain),
         "workspace_cells": workspace_cells,
         "workplane_points": workplane_points,
+        "workplane_geom_id": (
+            workplane_geom_ids[0]
+            if workplane_geom_ids
+            else None
+        ),
         "observed_plane_cells": observed_plane_cells,
         "confident_obstacle_footprint_cells": obstacle_footprint_cells,
         "accounted_workspace_cells": accounted_workspace_cells,
@@ -875,6 +892,13 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
                 ),
                 "visible_point_count": int(len(np.asarray(view["target_points"]))),
                 "clutter_count": len(view["clutter"]),
+                # Preserve only segmentation-derived public object names. The
+                # workflow uses them to revisit a camera direction after a
+                # coupled push; absence in one new frame must not be mistaken
+                # for proof that a passive blocker left the workspace.
+                # 仅保留分割得到的公开物体名称。整体推动后，工作流据此重访
+                # 能同时看到组成员的旧视角；新帧暂时漏检不能代表障碍已离开。
+                "clutter_names": sorted(str(item.name) for item in view["clutter"]),
                 "qpos": (
                     np.asarray(view["qpos"], dtype=np.float64).tolist()
                     if view.get("qpos") is not None
@@ -884,6 +908,23 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
                     float(view["camera_fovy"])
                     if view.get("camera_fovy") is not None
                     else None
+                ),
+                "camera_position": (
+                    np.asarray(view["camera_position"], dtype=np.float64).tolist()
+                    if view.get("camera_position") is not None
+                    else None
+                ),
+                # Theoretical frustum membership is retained per view only to
+                # ask whether an unexplained cell lay behind an observed
+                # blocker from that camera. It never counts as measured plane
+                # coverage by itself.
+                # 逐视角保留理论视锥单元，仅用于判断未知区域是否位于已观测
+                # 障碍后方；它本身绝不计作真实台面覆盖。
+                "workspace_cells": sorted(
+                    int(cell) for cell in view.get("workspace_cells", set())
+                ),
+                "visible_workplane_cells": sorted(
+                    int(cell) for cell in view.get("visible_workplane_cells", set())
                 ),
                 "mode": str(view.get("mode", "unknown")),
                 "view_reason": str(view.get("view_reason", "")),
@@ -1082,42 +1123,3 @@ def blockers_for_grasp(
         if cfg.ROBUST_OBJECT_OCCUPANCY and item.occupancy is not None
         else xy_aabb_gap(item.mins, item.maxs, target_min, target_max),
     )
-
-
-def blockers_near_target(
-    target_points: np.ndarray,
-    clutter: list[ClutterAABB],
-    radius: float = cfg.CLUTTER_CLEAR_RADIUS,
-) -> list[ClutterAABB]:
-    """Implement the module's blockers near target operation.
-
-    实现本模块的`blockers``near`目标功能。
-
-    English contract / 英文契约:
-        Purpose: ``blockers_near_target`` implements the blockers near target step.
-        Inputs: ``target_points``, ``clutter``, ``radius``.
-        Output: Returns ``list[ClutterAABB]``.
-        Flow: directly calls ``target_aabb``, ``np.array``, ``bool``, ``np.all``, ``np.linalg.norm``, ``blockers.append``; contains 3 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``blockers_near_target`` 实现`blockers``near`目标步骤。
-        输入：``target_points``、``clutter``、``radius``。
-        输出：返回 ``list[ClutterAABB]``。
-        流程：直接调用 ``target_aabb``、``np.array``、``bool``、``np.all``、``np.linalg.norm``、``blockers.append``；包含 3 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    box = target_aabb(target_points)
-    if box is None:
-        return []
-    target_min, target_max = box
-    inflated_min = target_min - np.array([radius, radius, 0.01])
-    inflated_max = target_max + np.array([radius, radius, 0.08])
-    target_center = (target_min + target_max) / 2.0
-    blockers = []
-    for item in clutter:
-        intersects = bool(np.all(item.maxs >= inflated_min) and np.all(item.mins <= inflated_max))
-        center_close = bool(np.linalg.norm(item.center[:2] - target_center[:2]) <= radius)
-        if intersects or center_close:
-            blockers.append(item)
-    return sorted(blockers, key=lambda item: np.linalg.norm(item.center[:2] - target_center[:2]))

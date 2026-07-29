@@ -88,6 +88,15 @@ class WorkspaceCoverageState:
     accounted_coverage_ratio: float
     frontiers: tuple[WorkspaceFrontier, ...]
     successful_distinct_views: int
+    target_detected: bool = False
+    target_hypothesis_cells: frozenset[int] = frozenset()
+    unattributed_target_hypothesis_cells: frozenset[int] = frozenset()
+    unverified_shadow_hypothesis_cells: frozenset[int] = frozenset()
+    resolved_shadow_hypothesis_cells: frozenset[int] = frozenset()
+    search_priority_cells: frozenset[int] = frozenset()
+    likely_occluders: tuple[tuple[str, int], ...] = ()
+    target_search_complete: bool = False
+    target_search_reason: str = "legacy_coverage"
 
     def to_json(self) -> dict[str, object]:
         """Implement the module's to json operation.
@@ -119,6 +128,24 @@ class WorkspaceCoverageState:
             "plane_coverage_ratio": self.plane_coverage_ratio,
             "accounted_coverage_ratio": self.accounted_coverage_ratio,
             "successful_distinct_views": self.successful_distinct_views,
+            "target_detected": self.target_detected,
+            "target_hypothesis_cells": len(self.target_hypothesis_cells),
+            "unattributed_target_hypothesis_cells": len(
+                self.unattributed_target_hypothesis_cells
+            ),
+            "unverified_shadow_hypothesis_cells": len(
+                self.unverified_shadow_hypothesis_cells
+            ),
+            "resolved_shadow_hypothesis_cells": len(
+                self.resolved_shadow_hypothesis_cells
+            ),
+            "search_priority_cells": len(self.search_priority_cells),
+            "likely_occluders": [
+                {"name": name, "hypothesis_cells": count}
+                for name, count in self.likely_occluders
+            ],
+            "target_search_complete": self.target_search_complete,
+            "target_search_reason": self.target_search_reason,
             "frontiers": [item.to_json() for item in self.frontiers],
         }
 
@@ -283,6 +310,310 @@ def _cell_centers(cells: Iterable[int], shape: tuple[int, int], resolution: floa
     )
 
 
+def _target_fit_cells(
+    free_unknown_cells: Iterable[int],
+    shape: tuple[int, int],
+    resolution: float,
+    target_extent_xy: tuple[float, float],
+) -> set[int]:
+    """Return unknown center cells whose neighbourhood can contain the target.
+
+    English contract / 英文契约:
+        Purpose: Erode unexplained workplane space by the nominal target
+            footprint so tiny slivers cannot keep global search alive.
+        Inputs: unexplained cell ids, grid shape/resolution, and known minimum
+            target footprint in XY.
+        Output: Candidate target-center cell ids.
+        Side effects: none.
+
+    中文契约：
+        用途：按目标的已知最小 XY 尺寸腐蚀未知区域，避免狭小缝隙被误判为
+            仍能藏下目标。
+        输入：未解释网格、网格形状与分辨率、目标最小 XY 尺寸。
+        输出：仍可能作为目标中心的网格编号。
+        副作用：无。
+    """
+
+    free = {int(cell) for cell in free_unknown_cells}
+    rows, cols = shape
+    half_x = max(0.0, float(target_extent_xy[0]) * 0.5)
+    half_y = max(0.0, float(target_extent_xy[1]) * 0.5)
+    radius_x = max(0, int(np.ceil(max(0.0, half_x - 0.5 * resolution) / resolution)))
+    radius_y = max(0, int(np.ceil(max(0.0, half_y - 0.5 * resolution) / resolution)))
+    candidates: set[int] = set()
+    for cell in free:
+        row, col = divmod(cell, cols)
+        if (
+            row - radius_y < 0
+            or row + radius_y >= rows
+            or col - radius_x < 0
+            or col + radius_x >= cols
+        ):
+            continue
+        footprint = {
+            (row + dy) * cols + col + dx
+            for dy in range(-radius_y, radius_y + 1)
+            for dx in range(-radius_x, radius_x + 1)
+        }
+        if footprint <= free:
+            candidates.add(cell)
+    return candidates
+
+
+def _point_in_occupancy_xy(
+    point_xy: np.ndarray,
+    occupancy,
+    margin: float = 0.0,
+) -> bool:
+    """Test a workplane point against one observation-derived XY OBB.
+
+    English contract / 英文契约:
+        Purpose: Exclude observed object footprints from target placement
+            without using simulator body poses.
+        Inputs: world XY point, an ``ObservedOccupancy``-like record, and margin.
+        Output: True when the point lies inside the expanded observed OBB.
+        Side effects: none.
+
+    中文契约：
+        用途：只用观测 OBB 排除已经被物体占据的目标放置位置，不读取仿真
+            物体位姿。
+        输入：世界 XY 点、观测占用记录和膨胀余量。
+        输出：点是否落在膨胀后的观测 OBB 内。
+        副作用：无。
+    """
+
+    center = np.asarray(getattr(occupancy, "obb_center_xy"), dtype=np.float64)
+    axes = np.asarray(getattr(occupancy, "obb_axes_xy"), dtype=np.float64)
+    half = np.asarray(getattr(occupancy, "obb_half_xy"), dtype=np.float64) + float(margin)
+    local = (np.asarray(point_xy, dtype=np.float64) - center) @ axes
+    return bool(np.all(np.abs(local) <= half + 1e-9))
+
+
+def _segment_intersects_occupancy_xy(
+    start_xy: np.ndarray,
+    end_xy: np.ndarray,
+    occupancy,
+    margin: float = 0.0,
+) -> bool:
+    """Test whether a camera-to-cell ray crosses an observed blocker OBB.
+
+    English contract / 英文契约:
+        Purpose: Attribute one unexplained workplane cell to a blocker shadow
+            using only camera kinematics and RGB-D occupancy.
+        Inputs: segment endpoints in world XY, occupancy OBB, and margin.
+        Output: True when the finite segment intersects the expanded OBB.
+        Side effects: none.
+
+    中文契约：
+        用途：仅用相机运动学与 RGB-D 障碍 OBB，判断相机到未知网格的射线
+            是否穿过某个障碍，从而建立阴影归因。
+        输入：世界 XY 线段端点、障碍 OBB 和余量。
+        输出：有限线段是否与膨胀后的 OBB 相交。
+        副作用：无。
+    """
+
+    center = np.asarray(getattr(occupancy, "obb_center_xy"), dtype=np.float64)
+    axes = np.asarray(getattr(occupancy, "obb_axes_xy"), dtype=np.float64)
+    half = np.asarray(getattr(occupancy, "obb_half_xy"), dtype=np.float64) + float(margin)
+    start = (np.asarray(start_xy, dtype=np.float64) - center) @ axes
+    end = (np.asarray(end_xy, dtype=np.float64) - center) @ axes
+    direction = end - start
+    lower = 0.0
+    upper = 1.0
+    for axis in range(2):
+        if abs(float(direction[axis])) < 1e-12:
+            if abs(float(start[axis])) > float(half[axis]):
+                return False
+            continue
+        first = (-float(half[axis]) - float(start[axis])) / float(direction[axis])
+        second = (float(half[axis]) - float(start[axis])) / float(direction[axis])
+        enter, leave = sorted((first, second))
+        lower = max(lower, enter)
+        upper = min(upper, leave)
+        if lower > upper:
+            return False
+    return upper >= 0.0 and lower <= 1.0
+
+
+def _segment_shadowed_by_occupancy(
+    start_xyz: np.ndarray,
+    end_xyz: np.ndarray,
+    occupancy,
+    margin: float = 0.0,
+) -> bool:
+    """Test a 3D camera ray against observed blocker XY OBB and Z range.
+
+    English contract / 英文契约:
+        Purpose: Avoid falsely attributing a target region to a low blocker
+            when the wrist camera ray actually passes above it.
+        Inputs: camera/target-centre endpoints, observed occupancy, and margin.
+        Output: True when the finite 3D segment intersects the expanded
+            observation-derived blocker volume.
+        Side effects: none.
+
+    中文契约：
+        用途：同时检查障碍 XY OBB 和观测 Z 范围，避免相机射线实际从低障碍
+            上方越过时仍被错误归因为障碍阴影。
+        输入：相机与目标中心高度端点、观测占用和余量。
+        输出：有限三维线段是否穿过膨胀后的观测障碍体积。
+        副作用：无。
+    """
+
+    center = np.asarray(getattr(occupancy, "obb_center_xy"), dtype=np.float64)
+    axes = np.asarray(getattr(occupancy, "obb_axes_xy"), dtype=np.float64)
+    half = np.asarray(getattr(occupancy, "obb_half_xy"), dtype=np.float64) + float(margin)
+    z_range = np.asarray(getattr(occupancy, "z_range"), dtype=np.float64)
+    start_world = np.asarray(start_xyz, dtype=np.float64)
+    end_world = np.asarray(end_xyz, dtype=np.float64)
+    start_xy = (start_world[:2] - center) @ axes
+    end_xy = (end_world[:2] - center) @ axes
+    start = np.array([start_xy[0], start_xy[1], start_world[2]], dtype=np.float64)
+    end = np.array([end_xy[0], end_xy[1], end_world[2]], dtype=np.float64)
+    lower_bounds = np.array(
+        [-half[0], -half[1], float(np.min(z_range)) - float(margin)],
+        dtype=np.float64,
+    )
+    upper_bounds = np.array(
+        [half[0], half[1], float(np.max(z_range)) + float(margin)],
+        dtype=np.float64,
+    )
+    direction = end - start
+    lower = 0.0
+    upper = 1.0
+    for axis in range(3):
+        if abs(float(direction[axis])) < 1e-12:
+            if not lower_bounds[axis] <= start[axis] <= upper_bounds[axis]:
+                return False
+            continue
+        first = (lower_bounds[axis] - start[axis]) / direction[axis]
+        second = (upper_bounds[axis] - start[axis]) / direction[axis]
+        enter, leave = sorted((float(first), float(second)))
+        lower = max(lower, enter)
+        upper = min(upper, leave)
+        if lower > upper:
+            return False
+    return upper >= 0.0 and lower <= 1.0
+
+
+def _target_hypothesis_evidence(
+    scan: dict[str, object],
+    unknown_cells: frozenset[int],
+    shape: tuple[int, int],
+    resolution: float,
+) -> tuple[
+    frozenset[int],
+    frozenset[int],
+    frozenset[int],
+    frozenset[int],
+    tuple[tuple[str, int], ...],
+]:
+    """Build target-placement cells and classify their blocker-shadow evidence.
+
+    English contract / 英文契约:
+        Purpose: Separate target-sized unknown regions into unexplained,
+            blocker-attributed but under-observed, and resolved blocker shadows.
+        Inputs: merged observation-only scan and measured unknown workplane grid.
+        Output: hypothesis, unattributed, unverified-shadow, resolved-shadow
+            cell sets plus blocker attribution counts.
+        Side effects: none.
+
+    中文契约：
+        用途：把足以容纳目标的未知区域分成“没有障碍解释”“可能在障碍后但
+            障碍证据不足”和“已由多视角障碍阴影解释”三类。
+        输入：融合后的纯观测扫描和真实未知台面网格。
+        输出：全部假设、未归因、待验证阴影、已解决阴影以及障碍解释计数。
+        副作用：无。
+    """
+
+    occupancies = {
+        str(name): occupancy
+        for name, occupancy in scan.get("occupancies", {}).items()
+        if str(name) != "target_body"
+    }
+    centers = _cell_centers(unknown_cells, shape, resolution)
+    all_unknown = sorted(int(cell) for cell in unknown_cells)
+    occupied_cells = {
+        cell
+        for cell, center in zip(all_unknown, centers, strict=True)
+        if any(_point_in_occupancy_xy(center, occupancy) for occupancy in occupancies.values())
+    }
+    fit_cells = _target_fit_cells(
+        set(unknown_cells) - occupied_cells,
+        shape,
+        resolution,
+        tuple(float(value) for value in cfg.TARGET_HYPOTHESIS_MIN_EXTENT_XY),
+    )
+    views = [
+        (
+            np.asarray(view["camera_position"], dtype=np.float64),
+            frozenset(int(item) for item in view.get("visible_workplane_cells", [])),
+        )
+        for view in scan.get("views", [])
+        if view.get("camera_position") is not None
+    ]
+    min_views = max(1, int(cfg.TARGET_HYPOTHESIS_MIN_BLOCKER_VIEWS))
+    ready_blockers = {
+        name
+        for name, occupancy in occupancies.items()
+        if (
+            len(getattr(occupancy, "source_views", ())) >= min_views
+            and float(getattr(occupancy, "confidence", 0.0)) >= 0.5
+        )
+    }
+    unattributed: set[int] = set()
+    unverified: set[int] = set()
+    resolved: set[int] = set()
+    blocker_counts: dict[str, int] = {}
+    fit_centers = _cell_centers(fit_cells, shape, resolution)
+    target_center_z = float(cfg.PLAT_TOP) + 0.5 * float(
+        cfg.TARGET_HYPOTHESIS_MIN_HEIGHT
+    )
+    for cell, center in zip(sorted(fit_cells), fit_centers, strict=True):
+        relevant_views = [
+            camera_position
+            for camera_position, visible_cells in views
+            if cell in visible_cells
+        ]
+        if not relevant_views:
+            unattributed.add(cell)
+            continue
+        per_view_hits: list[set[str]] = []
+        endpoint = np.array(
+            [center[0], center[1], target_center_z],
+            dtype=np.float64,
+        )
+        for camera_position in relevant_views:
+            hits = {
+                name
+                for name, occupancy in occupancies.items()
+                if _segment_shadowed_by_occupancy(
+                    camera_position,
+                    endpoint,
+                    occupancy,
+                    float(cfg.TARGET_HYPOTHESIS_SHADOW_MARGIN),
+                )
+            }
+            per_view_hits.append(hits)
+        if any(not hits for hits in per_view_hits):
+            unattributed.add(cell)
+            continue
+        names = set().union(*per_view_hits)
+        for name in names:
+            blocker_counts[name] = blocker_counts.get(name, 0) + 1
+        if all(bool(hits & ready_blockers) for hits in per_view_hits):
+            resolved.add(cell)
+        else:
+            unverified.add(cell)
+    likely = tuple(sorted(blocker_counts.items(), key=lambda item: (-item[1], item[0])))
+    return (
+        frozenset(fit_cells),
+        frozenset(unattributed),
+        frozenset(unverified),
+        frozenset(resolved),
+        likely,
+    )
+
+
 def build_workspace_frontiers(
     unknown_cells: Iterable[int],
     shape: tuple[int, int],
@@ -365,19 +696,20 @@ def build_workspace_coverage(
     scan: dict[str, object],
     *,
     scene_epoch: int = 0,
+    min_target_points: int = cfg.MIN_TARGET_POINTS,
 ) -> WorkspaceCoverageState:
     """Build a coverage snapshot from measured RGB-D fields only.
 
     English contract / 英文契约:
         Purpose: ``build_workspace_coverage`` implements the build workspace coverage step.
-        Inputs: ``scan``, ``scene_epoch``.
+        Inputs: ``scan``, ``scene_epoch``, ``min_target_points``.
         Output: Returns ``WorkspaceCoverageState``.
         Flow: directly calls ``clutter_perception.workplane_grid``, ``max``, ``frozenset``, ``int``, ``scan.get``, ``set``; contains 0 decision/iteration nodes.
         Side effects: no direct external-state write was detected.
 
     中文契约：
         用途：``build_workspace_coverage`` 实现建立工作区`coverage`步骤。
-        输入：``scan``、``scene_epoch``。
+        输入：``scan``、``scene_epoch``、``min_target_points``。
         输出：返回 ``WorkspaceCoverageState``。
         流程：直接调用 ``clutter_perception.workplane_grid``、``max``、``frozenset``、``int``、``scan.get``、``set``；包含 0 个判断或循环节点。
         副作用：未检测到直接外部状态写入。
@@ -400,6 +732,40 @@ def build_workspace_coverage(
         }
     )
     resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
+    target_detected = len(
+        np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
+    ) >= int(min_target_points)
+    hypotheses: frozenset[int] = frozenset()
+    unattributed: frozenset[int] = frozenset()
+    unverified: frozenset[int] = frozenset()
+    resolved: frozenset[int] = frozenset()
+    likely_occluders: tuple[tuple[str, int], ...] = ()
+    search_priority = unknown
+    search_complete = target_detected
+    search_reason = "target_evidence_sufficient" if target_detected else "legacy_coverage"
+    if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)) and not target_detected:
+        (
+            hypotheses,
+            unattributed,
+            unverified,
+            resolved,
+            likely_occluders,
+        ) = _target_hypothesis_evidence(scan, unknown, shape, resolution)
+        search_priority = frozenset(set(unattributed) | set(unverified))
+        search_complete = not search_priority
+        if search_complete and resolved:
+            search_reason = "remaining_regions_attributed_to_observed_blockers"
+        elif search_complete:
+            search_reason = "no_target_sized_unknown_region"
+        elif unattributed:
+            search_reason = "unattributed_target_sized_region_remains"
+        else:
+            search_reason = "blocker_shadow_needs_more_views"
+    frontier_cells = (
+        search_priority
+        if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)) and not target_detected
+        else unknown
+    )
     return WorkspaceCoverageState(
         scene_epoch=int(scene_epoch),
         resolution=resolution,
@@ -410,31 +776,53 @@ def build_workspace_coverage(
         unknown_cells=unknown,
         plane_coverage_ratio=float(len(observed) / total),
         accounted_coverage_ratio=float(len(accounted) / total),
-        frontiers=build_workspace_frontiers(unknown, shape, resolution, accounted),
+        frontiers=build_workspace_frontiers(
+            frontier_cells,
+            shape,
+            resolution,
+            accounted,
+        ),
         successful_distinct_views=successful_views,
+        target_detected=target_detected,
+        target_hypothesis_cells=hypotheses,
+        unattributed_target_hypothesis_cells=unattributed,
+        unverified_shadow_hypothesis_cells=unverified,
+        resolved_shadow_hypothesis_cells=resolved,
+        search_priority_cells=frozenset(search_priority),
+        likely_occluders=likely_occluders,
+        target_search_complete=search_complete,
+        target_search_reason=search_reason,
     )
 
 
-def global_exploration_required(scan: dict[str, object], min_target_points: int) -> bool:
+def global_exploration_required(
+    scan: dict[str, object],
+    min_target_points: int,
+    state: WorkspaceCoverageState | None = None,
+) -> bool:
     """Skip global exploration when bootstrap already provides target evidence.
 
     English contract / 英文契约:
         Purpose: ``global_exploration_required`` implements the global exploration required step.
-        Inputs: ``scan``, ``min_target_points``.
+        Inputs: ``scan``, ``min_target_points``, optional measured ``state``.
         Output: Returns ``bool``.
         Flow: directly calls ``np.asarray``, ``scan.get``, ``np.empty``, ``len``, ``int``; contains 0 decision/iteration nodes.
         Side effects: no direct external-state write was detected.
 
     中文契约：
         用途：``global_exploration_required`` 实现`global``exploration``required`步骤。
-        输入：``scan``、``min_target_points``。
+        输入：``scan``、``min_target_points``、可选实测 ``state``。
         输出：返回 ``bool``。
         流程：直接调用 ``np.asarray``、``scan.get``、``np.empty``、``len``、``int``；包含 0 个判断或循环节点。
         副作用：未检测到直接外部状态写入。
     """
 
     points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
-    return len(points) < int(min_target_points)
+    if len(points) >= int(min_target_points):
+        return False
+    if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)) and state is not None:
+        return not state.target_search_complete
+    return True
 
 
 def _vantage_specs(state: WorkspaceCoverageState) -> list[_VantageSpec]:
@@ -536,7 +924,7 @@ def _frontier_joint_candidates(
         副作用：可能更新可变输入或运行时对象。
     """
 
-    result: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
+    per_frontier: list[list[tuple[str, WorkspaceFrontier, np.ndarray]]] = []
     base_xy = np.array([cfg.PLATFORM_X_RANGE[0] - 0.10, 0.0], dtype=np.float64)
     postures = (
         (-0.12, -0.42, 0.02, 0.00),
@@ -545,6 +933,7 @@ def _frontier_joint_candidates(
         (-0.25, -0.25, -0.15, -0.25),
     )
     for frontier in state.frontiers[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_FRONTIERS))]:
+        frontier_candidates: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
         delta = frontier.center_xy - base_xy
         center_pan = float(np.clip(-np.arctan2(delta[1], delta[0]), -1.0, 1.0))
         pan_values = (
@@ -560,7 +949,7 @@ def _frontier_joint_candidates(
                     dtype=np.float64,
                 )
                 qpose = np.clip(qpose, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
-                result.append(
+                frontier_candidates.append(
                     (
                         (
                             f"nbv_workspace_{frontier.frontier_id}"
@@ -570,7 +959,25 @@ def _frontier_joint_candidates(
                         qpose,
                     )
                 )
-    return result[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_IK))]
+        per_frontier.append(frontier_candidates)
+
+    # Interleave frontier families before applying the global limit. Previously
+    # all 12 slots could be consumed by the first frontier, so a single blocked
+    # or poorly framed region prevented the planner from trying other unknown
+    # regions. Candidate safety and scoring remain unchanged.
+    # 在套用全局候选上限前按 frontier 轮询。旧实现可能让第一个未知区域
+    # 占满 12 个槽位，导致它不可达时完全不检查其他未知区域；这里只改善
+    # 候选覆盖，IK、未知空间路径和碰撞硬门控均保持不变。
+    result: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
+    candidate_limit = max(1, int(cfg.GLOBAL_CANDIDATE_MAX_IK))
+    max_family_size = max((len(items) for items in per_frontier), default=0)
+    for family_index in range(max_family_size):
+        for frontier_candidates in per_frontier:
+            if family_index < len(frontier_candidates):
+                result.append(frontier_candidates[family_index])
+                if len(result) >= candidate_limit:
+                    return result
+    return result
 
 
 def _candidate_visible_cells(
@@ -616,7 +1023,8 @@ def _candidate_visible_cells(
         & (y_px >= 0.0)
         & (y_px < cfg.RGBD_HEIGHT)
     )
-    return {int(index) for index in np.flatnonzero(mask)} & set(state.unknown_cells)
+    relevant = state.search_priority_cells or state.unknown_cells
+    return {int(index) for index in np.flatnonzero(mask)} & set(relevant)
 
 
 def _voxel_keys(scan: dict[str, object]) -> tuple[float, set[tuple[int, int, int]]]:
@@ -752,12 +1160,27 @@ def plan_next_workspace_view(
     rejected: list[dict[str, object]] = []
     ranked: list[WorkspaceViewCandidate] = []
     if not state.frontiers:
-        return WorkspaceViewDecision(None, (), (), 0.0, "workspace_accounted")
+        return WorkspaceViewDecision(
+            None,
+            (),
+            (),
+            0.0,
+            (
+                state.target_search_reason
+                if state.target_search_complete
+                else "no_target_hypothesis_frontier"
+            ),
+        )
     camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
     if camera_id < 0:
         return WorkspaceViewDecision(None, (), (), 0.0, "wrist_camera_missing")
     voxel_size, occupied = _voxel_keys(scan)
-    total_cells = max(1, state.shape[0] * state.shape[1])
+    total_cells = max(
+        1,
+        len(state.search_priority_cells)
+        if state.search_priority_cells
+        else state.shape[0] * state.shape[1],
+    )
     seeds = (
         np.asarray(data.qpos[:6], dtype=np.float64),
         np.asarray(robot_observation.HOME, dtype=np.float64),

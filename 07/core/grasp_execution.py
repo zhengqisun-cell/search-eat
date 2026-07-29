@@ -23,6 +23,34 @@ import graspnet_from_mujoco as bridge
 from graspnet_session import GraspNetSession, get_graspnet_session
 
 
+_STAGE_LISTENER = None
+
+
+def set_stage_listener(listener):
+    """Install the optional whole-episode stage listener used by video output.
+
+    English contract / 英文契约:
+        Purpose: connect terminal workflow events to an optional video-only
+            status consumer.
+        Inputs: ``listener`` is ``None`` or a callable accepting
+            ``(stage, fields)``.
+        Output: the previously installed listener for safe restoration.
+        Side effects: replaces one process-local diagnostic callback; planning
+            and execution data are not changed.
+
+    中文契约：
+        用途：把终端工作流事件连接到可选的录像状态消费者。
+        输入：``listener`` 为 ``None``，或接收 ``(stage, fields)`` 的函数。
+        输出：返回先前的监听器，便于结束时安全恢复。
+        副作用：替换进程内的诊断回调，不修改规划或执行数据。
+    """
+
+    global _STAGE_LISTENER
+    previous = _STAGE_LISTENER
+    _STAGE_LISTENER = listener
+    return previous
+
+
 @dataclass
 class CandidateChoice:
     index: int
@@ -412,39 +440,6 @@ def score_candidate(
     )
 
 
-def select_best_candidate(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> CandidateChoice:
-    """Implement the module's select best candidate operation.
-
-    实现本模块的选择`best`候选功能。
-
-    English contract / 英文契约:
-        Purpose: ``select_best_candidate`` implements the select best candidate step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``args``.
-        Output: Returns ``CandidateChoice``.
-        Flow: directly calls ``len``, ``min``, ``enumerate``, ``score_candidate``, ``choices.append``, ``RuntimeError``; contains 3 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``select_best_candidate`` 实现选择`best`候选步骤。
-        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``args``。
-        输出：返回 ``CandidateChoice``。
-        流程：直接调用 ``len``、``min``、``enumerate``、``score_candidate``、``choices.append``、``RuntimeError``；包含 3 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    limit = len(poses) if args.search_candidates <= 0 else min(args.search_candidates, len(poses))
-    choices = []
-    for index, pose in enumerate(poses[:limit]):
-        choice = score_candidate(mujoco, model, data, pose, target_points, args.perception, index, args.rank_candidates)
-        if choice is not None:
-            choices.append(choice)
-    if not choices:
-        raise RuntimeError("no candidate has a usable horizontal jaw axis")
-
-    feasible = [choice for choice in choices if choice.feasible]
-    pool = feasible or choices
-    return min(pool, key=lambda choice: choice.score)
-
-
 def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> list[CandidateChoice]:
     """Implement the module's candidate choices operation.
 
@@ -473,119 +468,6 @@ def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_point
     if not choices:
         raise RuntimeError("no candidate has a usable horizontal jaw axis")
     return sorted(choices, key=lambda choice: (not choice.feasible, choice.score))
-
-
-def clutter_names_from_contacts(contacts: list[str] | tuple[str, ...]) -> set[str]:
-    """Implement the module's clutter names from contacts operation.
-
-    实现本模块的`clutter``names``from``contacts`功能。
-
-    English contract / 英文契约:
-        Purpose: ``clutter_names_from_contacts`` implements the clutter names from contacts step.
-        Inputs: ``contacts``.
-        Output: Returns ``set[str]``.
-        Flow: directly calls ``set``, ``str(contact).split``, ``str``, ``left.split``, ``geom_name.startswith``, ``geom_name.split``; contains 3 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``clutter_names_from_contacts`` 实现`clutter``names``from``contacts`步骤。
-        输入：``contacts``。
-        输出：返回 ``set[str]``。
-        流程：直接调用 ``set``、``str(contact).split``、``str``、``left.split``、``geom_name.startswith``、``geom_name.split``；包含 3 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    names = set()
-    for contact in contacts:
-        left = str(contact).split("<->", 1)[0]
-        geom_name = left.split(":", 1)[0]
-        if geom_name.startswith("clutter_"):
-            parts = geom_name.split("_")
-            if len(parts) >= 2 and parts[1].isdigit():
-                names.add("_".join(parts[:2]))
-            else:
-                names.add(geom_name)
-    return names
-
-
-def select_candidate_with_physics(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> CandidateChoice:
-    """Implement the module's select candidate with physics operation.
-
-    实现本模块的选择候选`with``physics`功能。
-
-    English contract / 英文契约:
-        Purpose: ``select_candidate_with_physics`` implements the select candidate with physics step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``args``.
-        Output: Returns ``CandidateChoice``.
-        Flow: directly calls ``candidate_choices``, ``set``, ``print_stage``, ``getattr``, ``eval_shapes.attempt_candidate``, ``eval_shapes.attempt_candidate_from_state``; contains 5 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``select_candidate_with_physics`` 实现选择候选`with``physics`步骤。
-        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``args``。
-        输出：返回 ``CandidateChoice``。
-        流程：直接调用 ``candidate_choices``、``set``、``print_stage``、``getattr``、``eval_shapes.attempt_candidate``、``eval_shapes.attempt_candidate_from_state``；包含 5 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    ranked = candidate_choices(mujoco, model, data, poses, target_points, args)
-    if args.selection_mode == "ik":
-        return ranked[0]
-
-    fallback = ranked[0]
-    probe_failures = []
-    clutter_blockers = set()
-    for choice in ranked:
-        print_stage("probe candidate", {"candidate": choice.index, "score": choice.score})
-        probe_source_data = getattr(args, "probe_source_data", None)
-        preclose_extra_geom_ids = getattr(args, "preclose_extra_geom_ids", None)
-        if probe_source_data is None:
-            ok, info = eval_shapes.attempt_candidate(
-                mujoco,
-                model,
-                choice.pose,
-                target_points=target_points,
-                perception_mode=args.perception,
-                preferred_jaw=choice.jaw,
-                gui=False,
-                hold_seconds=0.0,
-                latch_grasp=args.latch_grasp,
-                show_collision=args.show_collision,
-                preclose_extra_geom_ids=preclose_extra_geom_ids,
-            )
-        else:
-            ok, info = eval_shapes.attempt_candidate_from_state(
-                mujoco,
-                model,
-                probe_source_data,
-                choice.pose,
-                target_points=target_points,
-                perception_mode=args.perception,
-                preferred_jaw=choice.jaw,
-                hold_seconds=0.0,
-                latch_grasp=args.latch_grasp,
-                preclose_extra_geom_ids=preclose_extra_geom_ids,
-            )
-        print_stage(
-            "probe result",
-            {
-                "candidate": choice.index,
-                "success": ok,
-                "reason": info.get("reason"),
-                "contacts": info.get("target_finger_contacts"),
-                "clutter_contacts": len(info.get("preclose_clutter_contacts", [])),
-            },
-        )
-        if ok:
-            setattr(args, "last_probe_failures", probe_failures)
-            setattr(args, "last_probe_clutter_blockers", sorted(clutter_blockers))
-            return choice
-        probe_failures.append({"candidate": choice.index, "reason": info.get("reason"), "info": info})
-        clutter_blockers.update(clutter_names_from_contacts(info.get("preclose_clutter_contacts", [])))
-    setattr(args, "last_probe_failures", probe_failures)
-    setattr(args, "last_probe_clutter_blockers", sorted(clutter_blockers))
-    if not getattr(args, "allow_probe_fallback", True):
-        raise RuntimeError("no stable probe found")
-    print_stage("probe fallback", {"candidate": fallback.index, "reason": "no stable probe found"})
-    return fallback
 
 
 def overlay_context(shape: str, args, visible_points: int, candidate_count: int, choice: CandidateChoice, points: np.ndarray | None, cloud, views: list[dict[str, object]]) -> dict[str, object]:
@@ -663,3 +545,11 @@ def print_stage(stage: str, fields: dict[str, object] | None = None) -> None:
                 parts.append(f"{key}={value}")
         suffix = " | " + ", ".join(parts)
     print(f"[gui stage] {stage}{suffix}", flush=True)
+    if _STAGE_LISTENER is not None:
+        try:
+            _STAGE_LISTENER(str(stage), dict(fields))
+        except Exception as exc:
+            # Video diagnostics are optional. A rendering/status failure must
+            # not change robot behavior or invalidate an otherwise valid run.
+            # 录像诊断属于可选功能，状态板失败不得改变机器人行为。
+            print(f"[video status warning] {exc}", flush=True)

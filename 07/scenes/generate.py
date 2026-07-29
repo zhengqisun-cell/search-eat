@@ -309,6 +309,41 @@ CASES: dict[str, EasyTaskCase] = {
         ),
         family="full_single_occluder",
     ),
+    "dual_full_occlusion": EasyTaskCase(
+        name="dual_full_occlusion",
+        description=(
+            "Pick up a cube fully hidden from the home view by two touching "
+            "large non-target cubes."
+        ),
+        level="median",
+        family="full_multi_occluder_diagnostic",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 两个高障碍沿 Y 方向首尾紧贴，共同覆盖单障碍全遮挡场景的
+                # 视线宽度。两者 X 半尺寸相同，保证面向目标的一侧处于同一平面。
+                # Two tall blockers touch along Y and jointly cover the same
+                # home-camera sightline as the single full-occlusion blocker.
+                pos=_x_adjacent_pos((0.022, 0.020, 0.052), gap=0.003, y=0.020),
+                size=(0.022, 0.020, 0.052),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.14,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 表面在 Y=0 处相接但不相互穿透；高度接近且略低，因此通用
+                # 整体推动策略应选择 clutter_00 作为直接受力物体。
+                # The surfaces meet at Y=0 without interpenetration. The nearly
+                # equal, slightly shorter member remains the passive blocker.
+                pos=_x_adjacent_pos((0.022, 0.020, 0.048), gap=0.003, y=-0.020),
+                size=(0.022, 0.020, 0.048),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.13,
+            ),
+        ),
+    ),
     "median_partial_multi_occlusion": EasyTaskCase(
         name="median_partial_multi_occlusion",
         description="Pick up a cube partly occluded by multiple larger cubes.",

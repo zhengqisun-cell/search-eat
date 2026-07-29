@@ -1629,7 +1629,6 @@ def _rank_target_search_candidates(
     ranked.sort(key=lambda item: item.score, reverse=True)
     return ranked, uncertainty
 
-
 def rank_active_view_candidates(
     mujoco,
     model,
@@ -1830,42 +1829,3 @@ def rank_active_view_candidates(
 
     ranked.sort(key=lambda item: item.score, reverse=True)
     return ranked, uncertainty
-
-
-def choose_active_view(
-    mujoco,
-    model,
-    data,
-    scan: dict[str, object],
-    visited_qposes: list[np.ndarray],
-    min_gain: float,
-    visited_names: set[str] | None = None,
-) -> tuple[ActiveViewCandidate | None, dict[str, object]]:
-    """Return the best dynamic view if its expected gain is high enough.
-
-    English contract / 英文契约:
-        Purpose: ``choose_active_view`` implements the choose active view step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``visited_qposes``, ``min_gain``, ``visited_names``.
-        Output: Returns ``tuple[ActiveViewCandidate | None, dict[str, object]]``.
-        Flow: directly calls ``rank_active_view_candidates``, ``candidate.to_json``, ``float``; contains 2 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``choose_active_view`` 实现`choose`主动视角步骤。
-        输入：``mujoco``、``model``、``data``、``scan``、``visited_qposes``、``min_gain``、``visited_names``。
-        输出：返回 ``tuple[ActiveViewCandidate | None, dict[str, object]]``。
-        流程：直接调用 ``rank_active_view_candidates``、``candidate.to_json``、``float``；包含 2 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-
-    candidates, uncertainty = rank_active_view_candidates(mujoco, model, data, scan, visited_qposes, visited_names)
-    if not candidates:
-        return None, {**uncertainty, "candidates": []}
-    debug = {
-        **uncertainty,
-        "candidates": [candidate.to_json() for candidate in candidates[:12]],
-    }
-    best = candidates[0]
-    if best.score < float(min_gain):
-        return None, debug
-    return best, debug

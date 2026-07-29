@@ -1,0 +1,5 @@
+Restore / 恢复：
+cp '../.backups/07/video_status_overlay_20260729-161932/workflow.py' workflow.py
+cp '../.backups/07/video_status_overlay_20260729-161932/core/evaluate_grasp_shapes.py' core/evaluate_grasp_shapes.py
+cp '../.backups/07/video_status_overlay_20260729-161932/core/grasp_execution.py' core/grasp_execution.py
+cp '../.backups/07/video_status_overlay_20260729-161932/tests/test_end_to_end_optimization.py' tests/test_end_to_end_optimization.py

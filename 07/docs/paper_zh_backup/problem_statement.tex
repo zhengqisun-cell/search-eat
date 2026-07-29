@@ -1,0 +1,204 @@
+% 中文论文备份中的精简问题陈述。
+%
+% 输入：
+%   - main.tex 定义的统一符号和 LaTeX 包；
+%   - 当前评测系统的信息与安全边界。
+%
+% 输出：
+%   - 只包含问题、允许信息、形式化目标、假设和声明边界的问题陈述。
+%
+% 具体方法与执行机制位于 method.tex。
+
+\section{问题陈述}
+\label{sec:problem-statement}
+
+\subsection{研究动机与目标}
+
+遮挡桌面抓取是一个部分可观测操作问题。腕部 RGB-D 相机可能只看到目标及其
+周围环境的一小部分，而相机移动、物理清障和最终抓取都可能碰撞已观测几何，
+或进入尚未被传感解释的空间。因此，未观测空间不能默认当作空闲区域，隐藏的
+仿真物体状态也不能用于选择下一动作。
+
+本文考虑一台配有腕部 RGB-D 相机和平行两指夹爪的 SO-101 机械臂，在边界和
+高度均已标定的平台上工作。每个回合包含一个指定目标和未知排列的可移动非目标
+物体。系统需要从机器人本回合的观测历史中选择额外视角、必要清障和最终抓取，
+在有限传感与操作预算内稳定抬升目标，同时避免非计划扰动。
+
+该问题包含三个互相耦合的要求：
+
+\begin{enumerate}
+  \item 根据不完整多视角观测区分目标几何、非目标占用、自由空间和未解释空间；
+  \item 只通过可达且相对于已观测占用安全的相机运动获取额外信息；
+  \item 当继续扫描仍不足时，保守修改场景，并在抓取前用新观测验证实际结果。
+\end{enumerate}
+
+系统目标不是清空整个平台。目标定位后，只应移动妨碍目标操作工作区的非目标
+占用；只有安全视角搜索仍无法解释隐藏空间时，才考虑物理揭露动作。
+
+\subsection{系统与信息边界}
+
+\subsubsection{研究对象}
+
+当前评测系统由\textbf{观测受限、启发式的闭环名义控制器}和一个
+\textbf{仅用于仿真的特权安全盾}组成。它既不是强化学习策略，也不使用学习式
+下一最佳视角策略。同一套控制器用于所有评测任务，不根据场景名称切换策略。
+
+\subsubsection{名义在线信息}
+
+名义规划器与反馈控制器允许使用：
+
+\begin{itemize}
+  \item 当前与历史 RGB-D，以及目标、非目标和工作台分割；
+  \item 由观测得到的可见点云、占用、自由空间、未知空间、遮挡证据和不确定性；
+  \item 已执行相机姿态、视角历史和实际观测贡献；
+  \item 机器人关节状态、已标定运动学和碰撞几何、关节限位、相机标定与平台边界；
+  \item 物理执行期间的跟踪误差，以及相对状态相关基线的关节力矩或电机电流残差。
+\end{itemize}
+
+名义控制器禁止使用目标或非目标的隐藏位姿、完整未观测几何、真实质量或摩擦、
+场景专用脚本、候选动作的仿真克隆预执行结果和离线标签。MuJoCo 接触身份、
+穿透深度和 \texttt{mj\_contactForce()} 也不得作为名义规划或反馈控制信号。
+
+\subsubsection{特权安全干预}
+
+仿真保留一个明确披露的特权安全机制。安全盾可以读取 MuJoCo 接触身份，但只能
+把不安全命令替换为统一中止和受守卫回撤。名义控制器不能获得接触物体名称、
+geom ID、穿透深度或接触力；回撤成功后，它必须重新根据 RGB-D 建立场景信念。
+\texttt{mj\_contactForce()} 只用于录像和离线审计。
+
+因此，本文应将当前结果表述为“观测受限的规划与反馈控制，加上仿真特权安全
+干预”，而不是完全无特权执行。真实部署必须使用经过验证的硬件碰撞监测器替代
+该安全盾。
+
+\subsubsection{不在研究范围内的问题}
+
+当前问题不包含开放世界识别、不完美实例分割、未知机器人动力学辨识、全局最优
+场景重排、强化学习主动感知，以及无需实机实验的零样本仿真到现实保证。
+
+\subsection{形式化定义}
+
+\subsubsection{状态、观测与历史}
+
+时刻 \(t\) 的真实场景状态记为
+\begin{equation}
+  s_t =
+  \left(
+    q_t,
+    x_t^{\targetobj},
+    X_t^{\nontarget},
+    G,
+    P
+  \right),
+\end{equation}
+其中 \(q_t\) 是机器人状态，\(x_t^{\targetobj}\) 和
+\(X_t^{\nontarget}\) 是隐藏的目标与非目标状态，\(G\) 是已标定机器人几何，
+\(P\) 是固定平台。名义控制器不能直接访问隐藏物体状态。
+
+机器人在实际到达的相机姿态获得
+\begin{equation}
+  o_t =
+  \left(
+    I_t^{\mathrm{rgb}},
+    I_t^{\mathrm{depth}},
+    I_t^{\mathrm{seg}},
+    T_t^{\mathrm{camera}},
+    q_t,
+    f_t^{\mathrm{exec}},
+    b_t^{\mathrm{shield}}
+  \right),
+\end{equation}
+其中 \(f_t^{\mathrm{exec}}\) 包含机器人可观测的跟踪误差和已标定 effort 残差。
+统一安全状态满足
+\begin{equation}
+  b_t^{\mathrm{shield}}
+  \in
+  \{
+    \mathrm{none},
+    \mathrm{abort},
+    \mathrm{retreat\_complete}
+  \}.
+\end{equation}
+该状态可以中断运动，但不暴露接触身份或力值。可用历史为
+\begin{equation}
+  H_t = \{o_0,a_0,o_1,a_1,\ldots,o_t\}.
+\end{equation}
+名义控制器使用的所有场景表示都是从 \(H_t\) 推导出的观测信念，而不是完整几何。
+
+\subsubsection{动作}
+
+分阶段动作空间为
+\begin{equation}
+  \mathcal{A}
+  =
+  \mathcal{A}_{\mathrm{view}}
+  \cup
+  \mathcal{A}_{\mathrm{push}}
+  \cup
+  \mathcal{A}_{\mathrm{relocate}}
+  \cup
+  \mathcal{A}_{\mathrm{grasp}}
+  \cup
+  \{\mathrm{stop\text{-}failure}\}.
+\end{equation}
+启发式控制器选择
+\begin{equation}
+  a_t = \pi(H_t;\theta),
+\end{equation}
+其中 \(\theta\) 包含已标定机器人能力、安全门限和有限动作预算。
+\(\pi\) 的实现见第~\ref{sec:method} 节。
+
+\subsubsection{成功与目标}
+
+只有目标形成双侧夹持并稳定抬升、全回合没有非计划非目标扰动、没有硬安全或
+运行失败，且没有超过视角、清障和真实抓取预算时，回合才算成功。发现目标、
+完成推动或闭合夹爪本身都不等于任务成功。
+
+概念目标为
+\begin{equation}
+  \max_{\pi}
+  \quad
+  \Pr(\tasksuccess)
+  - \lambda_v N_{\mathrm{view}}
+  - \lambda_c N_{\mathrm{clear}}
+  - \lambda_g N_{\mathrm{grasp}}
+  - \lambda_t T,
+\end{equation}
+约束为
+\begin{align}
+  \mathrm{PlanningInputs}
+    &\subseteq H_t \cup \{G,P\},\\
+  D_{\mathrm{unplanned}}
+    &= 0,\\
+  \mathrm{PathIntersectsObservedOccupancy}
+    &= \mathrm{false},\\
+  N_{\mathrm{view}},N_{\mathrm{clear}},N_{\mathrm{grasp}}
+    &\leq \mathrm{ConfiguredBudgets}.
+\end{align}
+该式只定义希望实现的权衡，并不是学习奖励函数。评测必须分别报告成功率、动作
+次数、运行时间和安全违规，不能用任意权重掩盖失败。
+
+\subsection{成立所需假设}
+
+\begin{itemize}
+  \item 机器人运动学、碰撞几何、关节限位、相机标定、HOME 状态和平台几何足够准确；
+  \item 当前仿真提供准确的目标、非目标和平台分割，深度能够转换到机器人坐标系，
+  且未观测空间保持未知；
+  \item 物体是刚体并初始由平台支撑，指定目标原则上可由当前夹爪抓取和抬升；
+  \item 关节力矩或电机电流与机器人状态同步，并使用覆盖构型、运动、夹爪状态、
+  负载、电压和温度影响的有效状态相关无接触基线；
+  \item 超出反馈标定包络时必须停止，或使用独立验证的硬件守卫；MuJoCo 实验使用
+  已披露的仿真专用安全盾；
+  \item 场景名称和随机种子只属于离线评测元数据，且场景交互后能够重新采集 RGB-D。
+\end{itemize}
+
+当前结论首先适用于仿真。没有实机实验时，不假设感知、摩擦、接触和控制性能能够
+直接迁移到真实 SO-101。
+
+\subsection{声明边界}
+
+在固定批量评测和消融完成前，论文可以说明实现包含观测场景信念、主动视角、
+保守清障、动作后验证、抓取预检和可审计失败，并可以报告单个演示和接口测试。
+
+在相应证据出现前，论文不得声称确定的总体成功率、可靠解决所有多遮挡场景、
+优于基线、已经过真实机器人验证、对感知误差稳健、属于强化学习方法，或产生
+全局最优动作序列。
