@@ -257,6 +257,9 @@ The complete environment-to-strategy flow is available in
 The RGB-D point-cloud fusion, observed occupancy, and next-best-view details are
 documented bilingually in
 [`docs/RGBD_OCCUPANCY_ACTIVE_VIEW.md`](docs/RGBD_OCCUPANCY_ACTIVE_VIEW.md).
+For a shorter Chinese explanation focused only on how NBV achieves high
+workspace coverage, see
+[`docs/NBV_HIGH_COVERAGE_SCAN_ZH.md`](docs/NBV_HIGH_COVERAGE_SCAN_ZH.md).
 Its complete plain-Chinese companion, covering sections 1 through 7 from RGB-D
 back-projection to feedback-loop stop conditions, is
 [`docs/RGBD_OCCUPANCY_ACTIVE_VIEW_ZH.md`](docs/RGBD_OCCUPANCY_ACTIVE_VIEW_ZH.md).
