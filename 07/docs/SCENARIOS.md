@@ -30,6 +30,38 @@ Build benchmark cases that use one shared method:
   one-blocker partial-occlusion task.
 - `full_occlusion`: pick up a cube fully occluded by a larger cube; expected
   behavior is minimal disturbance cleanup before grasping.
+- `separated_dual_full_occlusion`: two obstacles are spatially separated; only
+  the smaller obstacle hides the target from HOME. This tests whether the
+  shared policy identifies and clears the relevant occluder instead of
+  mechanically selecting the largest object.
+- `separated_triple_full_occlusion`: three obstacles retain at least 50 mm of
+  pairwise surface clearance for independent pushing. Only the smallest one
+  hides the target, while the other two test observation-driven search order.
+- `separated_triple_second_largest_occlusion`: the same three physical obstacle
+  sizes remain independently separated, but the second-largest obstacle alone
+  hides the target. This isolates whether search and clearing decisions follow
+  observed occlusion evidence instead of a fixed smallest/largest-object rule.
+- `distributed_triple_second_largest_occlusion`: preserves that same target and
+  obstacle-size relation, but places the two distractors near opposite
+  positive/negative Y platform edges. The negative-Y `clutter_01` is shifted
+  30 mm toward the robot base to isolate far-reach effects. Pairwise surface
+  clearance remains at least 140 mm, and the runtime policy is unchanged.
+- `distributed_triple_clutter00_occlusion`: retains central `clutter_02` and
+  negative-Y `clutter_01`. Positive-Y `clutter_00` lies between the robot's
+  interior observation region and a target placed 0.5 mm beyond its +Y face,
+  toward the platform edge. Its wide-X/shallow-Y footprint closes oblique
+  sightlines while keeping its volume smaller than both distractors. This
+  preserves a long inward clearing direction. The shared runtime policy ranks
+  blockers by observed unresolved-shadow evidence and receives no case label or
+  target pose.
+- `distributed_triple_clutter01_occlusion`: moves the target and its sole
+  `clutter_01` occluder together to the positive-Y side of the platform. The
+  other two obstacles occupy separate negative-Y regions with at least 80 mm
+  pairwise surface clearance. The runtime policy is unchanged and receives no
+  target-region or occluder label.
+- `clutter02_only_full_occlusion`: diagnostic isolation using the default
+  platform and the exact target/`clutter_02` geometry and poses from the
+  distributed three-blocker scene, with `clutter_00/01` removed.
 - `median_partial_multi_occlusion`: pick up a cube partially occluded by two
   larger cubes.
 - `median_full_multi_occlusion`: pick up a cube fully occluded from the home
@@ -72,6 +104,10 @@ scenes/model/partial_occlusion.xml
 scenes/model/x_partial_occlusion.xml
 scenes/model/y_partial_occlusion.xml
 scenes/model/full_occlusion.xml
+scenes/model/separated_dual_full_occlusion.xml
+scenes/model/separated_triple_full_occlusion.xml
+scenes/model/separated_triple_second_largest_occlusion.xml
+scenes/model/distributed_triple_second_largest_occlusion.xml
 scenes/model/median_partial_multi_occlusion.xml
 scenes/model/median_full_multi_occlusion.xml
 ```
@@ -197,13 +233,13 @@ Reveal-push reachability is searched inside a camera-facing direction cone.
 The planner samples observed-face centre/offset contacts, support-anchored
 heights, wrist tilts, stand-off heights, and deterministic robot-only IK seeds.
 Candidates entering the possible target shadow, leaving the platform, touching
-other observed clutter, exceeding the 8 mm IK limit, or failing the full robot
+other observed clutter, exceeding the 10 mm contact/push IK limit, or failing the full robot
 geometry guard remain rejected. `BLOCKER_REVEAL_*` constants bound this search.
 
 揭露推动的可达性在朝相机的方向锥内搜索。规划器会尝试观测近侧面的
 中心/偏置接触点、基于支撑面的多个高度、腕部倾角、悬停高度和仅依赖机器人
 状态的确定性 IK 初值。任何进入可能目标阴影、超出平台、碰到其它观测障碍、
-超过 8 mm IK 误差或未通过完整机器人几何守卫的候选仍会被拒绝。
+接触/推动路点超过 10 mm IK 误差或未通过完整机器人几何守卫的候选仍会被拒绝。
 阴影退让判定使用每个阴影的相机径向轴，不用世界坐标 AABB 代替旋转阴影。
 
 In a mutually blocked target-search scene, the controller now honours the

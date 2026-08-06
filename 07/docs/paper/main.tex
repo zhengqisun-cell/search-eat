@@ -1,19 +1,4 @@
-% Single LaTeX compilation entry point for the research paper.
-%
-% Inputs:
-%   - This UTF-8 source file.
-%   - Section files included with \input.
-%   - Verified BibTeX records in references.bib.
-%   - A standard pdfLaTeX-compatible distribution.
-%
-% Outputs:
-%   - main.pdf.
-%   - Temporary LaTeX build files ignored by .gitignore.
-%
-% Build:
-%   latexmk -pdf -interaction=nonstopmode -halt-on-error main.tex
-
-\documentclass[a4paper,11pt]{article}
+\documentclass[a4paper,11pt,twocolumn]{article}
 
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
@@ -22,8 +7,12 @@
 \usepackage{amssymb}
 \usepackage{booktabs}
 \usepackage{enumitem}
+\usepackage{float}
+\usepackage{tikz}
 \usepackage[hidelinks]{hyperref}
 \usepackage{xurl}
+
+\usetikzlibrary{arrows.meta,positioning}
 
 \setlist[itemize]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}
 \setlist[enumerate]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}

@@ -13,7 +13,7 @@ Outputs:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -97,8 +97,13 @@ class ActiveViewCandidate:
     line_of_sight_score: float
     expected_visible_surface_ratio: float
     occluded_sample_ratio: float
+    path_safety_overlap: float
     occluding_blockers: tuple[str, ...]
     occlusion_geometry: str
+    blocker_name: str = ""
+    hypothesis_cells: int = 0
+    shadow_priority_rank: int = 0
+    within_blocker_score: float = 0.0
 
     def to_json(self) -> dict[str, object]:
         """Implement the module's to json operation.
@@ -122,6 +127,44 @@ class ActiveViewCandidate:
         item = asdict(self)
         item["qpos"] = np.round(self.qpos, 5).tolist()
         return item
+
+
+@dataclass(frozen=True)
+class BlockerGeometryViewCandidate:
+    """One observation-derived view for refining a selected blocker.
+
+    Inputs / 输入:
+        ``qpos`` is a six-joint wrist-camera pose solved from the blocker's
+        observed occupancy. ``camera_position`` and ``look_at`` are retained for
+        audit only.
+        ``qpos`` 是由障碍观测占用求解的六关节相机位姿；相机位置和
+        视线目标仅用于审计。
+
+    Output / 输出:
+        A candidate that still requires the shared whole-arm/pad route checker
+        before execution. / 执行前仍必须通过共享的整机械臂和 pad 路线检查。
+    """
+
+    name: str
+    qpos: np.ndarray
+    camera_position: np.ndarray
+    look_at: np.ndarray
+    position_error: float
+    angular_error: float
+    angular_novelty: float
+
+    def to_json(self) -> dict[str, object]:
+        """Return a JSON-safe planning audit. / 返回可写入 JSON 的规划审计。"""
+
+        return {
+            "name": self.name,
+            "qpos": np.round(self.qpos, 5).tolist(),
+            "camera_position": np.round(self.camera_position, 5).tolist(),
+            "look_at": np.round(self.look_at, 5).tolist(),
+            "position_error": float(self.position_error),
+            "angular_error": float(self.angular_error),
+            "angular_novelty": float(self.angular_novelty),
+        }
 
 
 def _completion_bounds(scan: dict[str, object], points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
@@ -1373,6 +1416,292 @@ def camera_pose_ik(
     return q, position_error, angular_error
 
 
+def blocker_geometry_evidence(
+    scan: dict[str, object],
+    blocker_name: str,
+) -> dict[str, object]:
+    """Measure whether a blocker's RGB-D geometry has useful view diversity.
+
+    Inputs / 输入:
+        A merged observation-only scan and one segmentation-derived blocker
+        name. Camera positions come from robot forward kinematics recorded at
+        capture time; object pose truth is never read.
+        输入为融合后的纯观测扫描和一个由分割得到的障碍名称。相机位置
+        来自拍摄时的机器人正运动学，不读取物体真值。
+
+    Outputs / 输出:
+        Source-view count, largest XY bearing separation, raw/robust extent
+        discrepancy, and a single ``sufficient`` gate used only to decide
+        whether an on-demand pre-push rescan is worthwhile.
+        返回来源视角数、XY 方位最大差异、原始/稳健尺寸差异和
+        ``sufficient`` 门控，它只决定是否值得在推动前补扫。
+    """
+
+    occupancy = dict(scan.get("occupancies", {}) or {}).get(str(blocker_name))
+    if occupancy is None:
+        return {
+            "blocker": str(blocker_name),
+            "available": False,
+            "sufficient": False,
+            "reason": "missing_observed_occupancy",
+            "source_views": 0,
+            "angular_span_rad": 0.0,
+            "angular_span_deg": 0.0,
+            "raw_robust_extent_ratio": float("inf"),
+        }
+
+    center = np.asarray(occupancy.center, dtype=np.float64)
+    bearings: list[float] = []
+    source_names: set[str] = set()
+    for view in scan.get("views", []) or []:
+        if str(blocker_name) not in {
+            str(name) for name in view.get("clutter_names", [])
+        }:
+            continue
+        camera = np.asarray(view.get("camera_position", np.empty(0)), dtype=np.float64)
+        if camera.shape != (3,) or not np.all(np.isfinite(camera)):
+            continue
+        delta = camera[:2] - center[:2]
+        if float(np.linalg.norm(delta)) <= 1e-6:
+            continue
+        bearings.append(float(np.arctan2(delta[1], delta[0])))
+        source_names.add(str(view.get("source_view_name", view.get("name", "unknown"))))
+
+    angular_span = 0.0
+    for index, first in enumerate(bearings):
+        for second in bearings[index + 1 :]:
+            difference = abs(first - second) % (2.0 * np.pi)
+            angular_span = max(angular_span, min(difference, 2.0 * np.pi - difference))
+
+    raw_extent = np.maximum(
+        np.asarray(occupancy.raw_maxs, dtype=np.float64)
+        - np.asarray(occupancy.raw_mins, dtype=np.float64),
+        float(occupancy.voxel_size),
+    )
+    robust_extent = np.maximum(
+        np.asarray(occupancy.robust_maxs, dtype=np.float64)
+        - np.asarray(occupancy.robust_mins, dtype=np.float64),
+        float(occupancy.voxel_size),
+    )
+    extent_ratio = float(np.max(raw_extent / robust_extent))
+    enough_views = len(source_names) >= int(cfg.PREPUSH_BLOCKER_MIN_SOURCE_VIEWS)
+    enough_angle = angular_span >= np.deg2rad(
+        float(cfg.PREPUSH_BLOCKER_MIN_ANGULAR_SPAN_DEG)
+    )
+    stable_extent = extent_ratio <= float(
+        cfg.PREPUSH_BLOCKER_MAX_RAW_ROBUST_EXTENT_RATIO
+    )
+    sufficient = bool(
+        enough_views and enough_angle and stable_extent and not occupancy.uncertain
+    )
+    failed_gates = []
+    if not enough_views:
+        failed_gates.append("too_few_source_views")
+    if not enough_angle:
+        failed_gates.append("insufficient_angular_diversity")
+    if not stable_extent:
+        failed_gates.append("raw_robust_extent_disagreement")
+    if occupancy.uncertain:
+        failed_gates.append("occupancy_uncertain")
+    return {
+        "blocker": str(blocker_name),
+        "available": True,
+        "sufficient": sufficient,
+        "reason": "sufficient" if sufficient else ",".join(failed_gates),
+        "source_views": len(source_names),
+        "source_view_names": sorted(source_names),
+        "angular_span_rad": float(angular_span),
+        "angular_span_deg": float(np.rad2deg(angular_span)),
+        "raw_robust_extent_ratio": extent_ratio,
+        "occupancy_confidence": float(occupancy.confidence),
+        "occupancy_uncertain": bool(occupancy.uncertain),
+    }
+
+
+def blocker_geometry_refinement_candidates(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    blocker_name: str,
+    visited_qposes: Sequence[np.ndarray] = (),
+) -> list[BlockerGeometryViewCandidate]:
+    """Generate reachable side/over views of one observed blocker.
+
+    Inputs / 输入:
+        Robot kinematics, the latest RGB-D scan, the selected blocker name, and
+        already visited joint poses. Candidate camera goals are built from the
+        observed OBB axes and bounds only.
+        输入机器人运动学、最新 RGB-D 扫描、待推障碍名称和已访问关节
+        位姿；相机目标只由观测 OBB 的轴和边界构造。
+
+    Outputs / 输出:
+        IK-feasible candidates sorted by angular novelty and IK error. They are
+        not executable until the shared safe-route planner accepts them.
+        返回按视角新颖度和 IK 误差排序的可达候选；共享安全路线规划器
+        通过前不得执行。
+    """
+
+    occupancy = dict(scan.get("occupancies", {}) or {}).get(str(blocker_name))
+    if occupancy is None:
+        return []
+    camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
+    if camera_id < 0:
+        return []
+
+    center = np.asarray(occupancy.center, dtype=np.float64)
+    look_at = center.copy()
+    look_at[2] = float(
+        occupancy.robust_mins[2]
+        + 0.55 * (occupancy.robust_maxs[2] - occupancy.robust_mins[2])
+    )
+    observed_bearings: list[float] = []
+    for view in scan.get("views", []) or []:
+        if str(blocker_name) not in {
+            str(name) for name in view.get("clutter_names", [])
+        }:
+            continue
+        camera = np.asarray(view.get("camera_position", np.empty(0)), dtype=np.float64)
+        if camera.shape == (3,):
+            delta = camera[:2] - center[:2]
+            if float(np.linalg.norm(delta)) > 1e-6:
+                observed_bearings.append(float(np.arctan2(delta[1], delta[0])))
+
+    axes = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+    directions = [axes[:, 0], -axes[:, 0], axes[:, 1], -axes[:, 1]]
+    seeds = (
+        np.asarray(robot_observation.HOME, dtype=np.float64),
+        np.asarray(data.qpos[:6], dtype=np.float64),
+    )
+    candidates: list[BlockerGeometryViewCandidate] = []
+    for direction_index, direction_xy in enumerate(directions):
+        direction = np.asarray(direction_xy, dtype=np.float64)
+        bearing = float(np.arctan2(direction[1], direction[0]))
+        if observed_bearings:
+            novelty = min(
+                min(abs(bearing - old) % (2.0 * np.pi), 2.0 * np.pi - abs(bearing - old) % (2.0 * np.pi))
+                for old in observed_bearings
+            )
+        else:
+            novelty = np.pi
+        projected_half = _projected_half_extent(occupancy.obb_half_xy, direction)
+        goals = (
+            (
+                "side",
+                center[:2] + direction * (projected_half + 0.060),
+                max(float(occupancy.robust_maxs[2]) + 0.055, 0.185),
+            ),
+            (
+                "over",
+                center[:2] + direction * max(0.008, 0.45 * projected_half),
+                max(float(occupancy.robust_maxs[2]) + 0.090, 0.220),
+            ),
+        )
+        for mode, camera_xy, camera_z in goals:
+            camera_position = np.array(
+                [camera_xy[0], camera_xy[1], camera_z], dtype=np.float64
+            )
+            solutions = [
+                camera_pose_ik(
+                    mujoco,
+                    model,
+                    data,
+                    camera_id,
+                    camera_position,
+                    look_at,
+                    seed,
+                )
+                for seed in seeds
+            ]
+            qpose, position_error, angular_error = min(
+                solutions,
+                key=lambda item: float(item[1]) + 0.08 * float(item[2]),
+            )
+            if position_error > 0.035 or angular_error > 0.25:
+                continue
+            if any(
+                float(np.linalg.norm(qpose[:5] - np.asarray(old)[:5]))
+                < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+                for old in visited_qposes
+            ):
+                continue
+            if any(
+                float(np.linalg.norm(qpose[:5] - item.qpos[:5])) < 0.05
+                for item in candidates
+            ):
+                continue
+            candidates.append(
+                BlockerGeometryViewCandidate(
+                    name=(
+                        f"nbv_blocker_refine_{blocker_name}_"
+                        f"axis_{direction_index}_{mode}"
+                    ),
+                    qpos=np.asarray(qpose, dtype=np.float64),
+                    camera_position=camera_position,
+                    look_at=look_at.copy(),
+                    position_error=float(position_error),
+                    angular_error=float(angular_error),
+                    angular_novelty=float(novelty),
+                )
+            )
+    candidates.sort(
+        key=lambda item: (
+            -float(item.angular_novelty),
+            float(item.position_error) + 0.08 * float(item.angular_error),
+            item.name,
+        )
+    )
+    return candidates
+
+
+def blocker_geometry_endpoint_reason(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    blocker_name: str,
+    qpose: np.ndarray,
+) -> str | None:
+    """Check that a routed endpoint can actually image the selected blocker.
+
+    The check uses only observed blocker voxels, other observed occupancies, and
+    robot FK. / 检查只使用障碍观测体素、其他观测占用和机器人正运动学。
+    """
+
+    occupancy = dict(scan.get("occupancies", {}) or {}).get(str(blocker_name))
+    if occupancy is None:
+        return "selected_blocker_occupancy_missing"
+    camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
+    if camera_id < 0:
+        return "wrist_camera_missing"
+    samples = np.asarray(occupancy.voxel_points, dtype=np.float64)
+    if len(samples) > 256:
+        sample_indices = np.linspace(0, len(samples) - 1, 256, dtype=int)
+        samples = samples[sample_indices]
+    scratch = mujoco.MjData(model)
+    set_robot_only_state(mujoco, model, scratch, qpose)
+    other_blockers = [
+        blocker
+        for blocker in scan.get("clutter", []) or []
+        if str(getattr(blocker, "name", "")) != str(blocker_name)
+    ]
+    geometry = str(getattr(cfg, "ACTIVE_VIEW_OCCLUSION_GEOMETRY", "aabb")).lower()
+    voxel_grid = _build_voxel_occlusion_grid(other_blockers) if geometry == "voxel" else None
+    frustum_ratio, line_of_sight, visible_ratio, _ = _candidate_target_visibility(
+        scratch.cam_xpos[camera_id].copy(),
+        scratch.cam_xmat[camera_id].reshape(3, 3).copy(),
+        float(model.cam_fovy[camera_id]),
+        samples,
+        other_blockers,
+        voxel_grid,
+    )
+    if frustum_ratio < 0.10:
+        return "selected_blocker_outside_frustum"
+    if line_of_sight <= 0.0 or visible_ratio < 0.05:
+        return "selected_blocker_not_visible"
+    return None
+
+
 def _rank_target_search_candidates(
     mujoco,
     model,
@@ -1380,6 +1709,8 @@ def _rank_target_search_candidates(
     scan: dict[str, object],
     visited_qposes: list[np.ndarray],
     visited_names: set[str],
+    shadow_priorities: Sequence[tuple[str, int]] = (),
+    failed_search_keys: set[tuple[str, str]] | None = None,
 ) -> tuple[list[ActiveViewCandidate], dict[str, object]]:
     """Rank dynamic views when the target has not yet been observed.
 
@@ -1405,6 +1736,23 @@ def _rank_target_search_candidates(
     if camera_id < 0:
         raise ValueError("active-view planner requires camera 'wrist_cam'")
     hypotheses = target_search_hypotheses(scan, data.cam_xpos[camera_id])
+    failed_search_keys = failed_search_keys or set()
+    priority_counts: dict[str, int] = {}
+    for raw_name, raw_count in shadow_priorities:
+        name = str(raw_name).strip()
+        if name:
+            priority_counts[name] = max(
+                priority_counts.get(name, 0),
+                max(0, int(raw_count)),
+            )
+    for hypothesis in hypotheses:
+        priority_counts.setdefault(str(hypothesis["blocker"]), 0)
+    ordered_priorities = tuple(
+        sorted(priority_counts.items(), key=lambda item: (-item[1], item[0]))
+    )
+    priority_rank = {
+        name: rank for rank, (name, _) in enumerate(ordered_priorities)
+    }
     uncertainty = {
         "enabled": False,
         "reason": "target_search_behind_clutter" if hypotheses else "target_cloud_too_small",
@@ -1413,6 +1761,14 @@ def _rank_target_search_candidates(
         "unknown_faces": [],
         "target_center": None,
         "occluded_by": ",".join(sorted({str(item["blocker"]) for item in hypotheses})),
+        "shadow_priorities": [
+            {
+                "blocker": name,
+                "hypothesis_cells": int(count),
+                "priority_rank": int(priority_rank[name]),
+            }
+            for name, count in ordered_priorities
+        ],
         "search_hypotheses": [
             {
                 "blocker": str(item["blocker"]),
@@ -1425,6 +1781,7 @@ def _rank_target_search_candidates(
     }
     if not hypotheses:
         return [], uncertainty
+    top_priority_blocker = ordered_priorities[0][0]
 
     target_samples = np.unique(
         np.round(np.vstack([_box_surface_samples(item["mins"], item["maxs"]) for item in hypotheses]), 9),
@@ -1447,6 +1804,7 @@ def _rank_target_search_candidates(
         face: str,
         face_weight: float,
         look_at: np.ndarray,
+        blocker_name: str,
         *,
         refine_look_at: bool = True,
     ) -> None:
@@ -1467,7 +1825,8 @@ def _rank_target_search_candidates(
             副作用：可能更新可变输入或运行时对象。
         """
 
-        if name in visited_names:
+        blocker_name = str(blocker_name)
+        if name in visited_names or (blocker_name, str(face)) in failed_search_keys:
             return
         if refine_look_at:
             q, look_at_error = camera_look_at_ik(mujoco, model, data, camera_id, look_at, q)
@@ -1511,8 +1870,15 @@ def _rank_target_search_candidates(
                 line_of_sight_score=float(line_of_sight),
                 expected_visible_surface_ratio=float(visible_ratio),
                 occluded_sample_ratio=float(max(0.0, frustum_ratio - visible_ratio)),
+                path_safety_overlap=0.0,
                 occluding_blockers=occluding,
                 occlusion_geometry=occlusion_geometry,
+                blocker_name=blocker_name,
+                hypothesis_cells=int(priority_counts.get(blocker_name, 0)),
+                shadow_priority_rank=int(
+                    priority_rank.get(blocker_name, len(priority_rank))
+                ),
+                within_blocker_score=float(score),
             )
         )
 
@@ -1546,6 +1912,7 @@ def _rank_target_search_candidates(
                 "occlusion_search_union",
                 1.0,
                 union_look_at,
+                top_priority_blocker,
                 refine_look_at=False,
             )
 
@@ -1599,10 +1966,18 @@ def _rank_target_search_candidates(
                     label,
                     1.0,
                     look_at,
+                    str(hypothesis["blocker"]),
                     refine_look_at=False,
                 )
         for name, q, face, face_weight in _qposes_from_direction(model, label, direction, 0.9):
-            add_search_candidate(name, q, face, face_weight, look_at)
+            add_search_candidate(
+                name,
+                q,
+                face,
+                face_weight,
+                look_at,
+                str(hypothesis["blocker"]),
+            )
 
         # Generic high/side search lattice centered on the observed occlusion
         # bearing. This is generated online from clutter geometry; it is not a
@@ -1625,9 +2000,107 @@ def _rank_target_search_candidates(
                         label,
                         0.9,
                         look_at,
+                        str(hypothesis["blocker"]),
                     )
-    ranked.sort(key=lambda item: item.score, reverse=True)
+    ranked.sort(
+        key=lambda item: (
+            int(item.shadow_priority_rank),
+            -float(item.within_blocker_score),
+            item.name,
+        )
+    )
     return ranked, uncertainty
+
+
+def target_search_candidate_tiers(
+    candidates: Iterable[ActiveViewCandidate],
+) -> tuple[tuple[ActiveViewCandidate, ...], ...]:
+    """Group target-search candidates by hard shadow priority.
+
+    Inputs / 输入:
+        Candidates carrying ``shadow_priority_rank`` and an intra-blocker score.
+    Outputs / 输出:
+        Priority-ordered tiers; geometry and route-independent view quality
+        orders candidates only inside a tier. / 按阴影优先级分层，
+        候选质量只在同一障碍层内排序。
+    """
+
+    grouped: dict[int, list[ActiveViewCandidate]] = {}
+    for candidate in candidates:
+        grouped.setdefault(int(candidate.shadow_priority_rank), []).append(candidate)
+    return tuple(
+        tuple(
+            sorted(
+                grouped[rank],
+                key=lambda item: (-float(item.within_blocker_score), item.name),
+            )
+        )
+        for rank in sorted(grouped)
+    )
+
+
+def target_search_endpoint_reason(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    blocker_name: str,
+    qpose: np.ndarray,
+) -> str | None:
+    """Validate that a routed endpoint still observes the selected shadow.
+
+    Inputs / 输入:
+        Fused RGB-D scan, the blocker selected by shadow priority, and the
+        route endpoint qpose. / 融合 RGB-D、按阴影收益选中的障碍及路由终点。
+    Outputs / 输出:
+        ``None`` when the endpoint frames a nonzero visible part of that
+        observation-derived shadow; otherwise a stable rejection reason.
+        终点确实看到该障碍的观测阴影时返回 ``None``，否则返回拒绝原因。
+
+    The helper uses only observed blocker geometry and robot FK. It is used
+    after safe-prefix routing because a collision-free shortened route may no
+    longer point at the shadow that justified the original candidate.
+    """
+
+    blocker_name = str(blocker_name).strip()
+    camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
+    if camera_id < 0:
+        return "wrist_camera_missing"
+    hypotheses = [
+        item
+        for item in target_search_hypotheses(scan, data.cam_xpos[camera_id])
+        if str(item["blocker"]) == blocker_name
+    ]
+    if not hypotheses:
+        return "selected_shadow_missing"
+    samples = np.unique(
+        np.round(
+            np.vstack(
+                [_box_surface_samples(item["mins"], item["maxs"]) for item in hypotheses]
+            ),
+            9,
+        ),
+        axis=0,
+    )
+    blockers = list(scan.get("clutter", []) or [])
+    geometry = str(getattr(cfg, "ACTIVE_VIEW_OCCLUSION_GEOMETRY", "aabb")).lower()
+    voxel_grid = _build_voxel_occlusion_grid(blockers) if geometry == "voxel" else None
+    scratch = mujoco.MjData(model)
+    set_robot_only_state(mujoco, model, scratch, qpose)
+    frustum_ratio, line_of_sight, visible_ratio, _ = _candidate_target_visibility(
+        scratch.cam_xpos[camera_id].copy(),
+        scratch.cam_xmat[camera_id].reshape(3, 3).copy(),
+        float(model.cam_fovy[camera_id]),
+        samples,
+        blockers,
+        voxel_grid,
+    )
+    if frustum_ratio <= 0.0:
+        return "selected_shadow_outside_frustum"
+    if visible_ratio <= 0.0 or line_of_sight <= 0.0:
+        return "selected_shadow_not_visible"
+    return None
+
 
 def rank_active_view_candidates(
     mujoco,
@@ -1637,6 +2110,10 @@ def rank_active_view_candidates(
     visited_qposes: list[np.ndarray],
     visited_names: set[str] | None = None,
     failed_faces: set[str] | None = None,
+    minimum_target_points: int | None = None,
+    path_safety_cells: set[int] | frozenset[int] | None = None,
+    shadow_priorities: Sequence[tuple[str, int]] = (),
+    failed_search_keys: set[tuple[str, str]] | None = None,
 ) -> tuple[list[ActiveViewCandidate], dict[str, object]]:
     """Rank dynamic next-best-view candidates from the current scan.
 
@@ -1647,6 +2124,9 @@ def rank_active_view_candidates(
             too little target evidence. These families are suppressed for the
             remainder of the episode to avoid repeating equivalent zero-gain
             wrist poses.
+        path_safety_cells: optional coarse workplane cells belonging to the
+            currently preferred provisional grasp-approach corridor. An empty
+            value exactly preserves the previous ranking.
 
     Output:
         Ranked candidates and an uncertainty summary suitable for logs/debug.
@@ -1655,6 +2135,9 @@ def rank_active_view_candidates(
         Purpose: ``rank_active_view_candidates`` implements the rank active view candidates step.
         Inputs: ``mujoco``, ``model``, ``data``, ``scan``, ``visited_qposes``, ``visited_names``, ``failed_faces``.
         Output: Returns ``tuple[list[ActiveViewCandidate], dict[str, object]]``.
+        A target cloud below ``minimum_target_points`` remains search evidence,
+        not a reliable object model, so candidates continue to cover every
+        observation-derived blocker shadow.
         Flow: directly calls ``target_surface_uncertainty``, ``uncertainty.get``, ``_rank_target_search_candidates``, ``set``, ``_candidate_directions``, ``str``; contains 13 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
@@ -1662,12 +2145,28 @@ def rank_active_view_candidates(
         用途：``rank_active_view_candidates`` 实现排序主动视角`candidates`步骤。
         输入：``mujoco``、``model``、``data``、``scan``、``visited_qposes``、``visited_names``、``failed_faces``。
         输出：返回 ``tuple[list[ActiveViewCandidate], dict[str, object]]``。
+        目标点数低于 ``minimum_target_points`` 时只算搜索线索，不算
+        可靠目标模型；候选视角仍会覆盖全部由观测推导的障碍阴影。
+        ``path_safety_cells`` 是可选的临时抓取接近走廊网格；为空时
+        严格保留旧排名。
         流程：直接调用 ``target_surface_uncertainty``、``uncertainty.get``、``_rank_target_search_candidates``、``set``、``_candidate_directions``、``str``；包含 13 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
     """
 
+    target_points = np.asarray(
+        scan.get("target_points", np.empty((0, 3))),
+        dtype=np.float64,
+    )
+    reliable_minimum = max(
+        int(
+            getattr(cfg, "MIN_TARGET_POINTS", 80)
+            if minimum_target_points is None
+            else minimum_target_points
+        ),
+        1,
+    )
     uncertainty = target_surface_uncertainty(scan)
-    if not uncertainty.get("enabled"):
+    if len(target_points) < reliable_minimum or not uncertainty.get("enabled"):
         return _rank_target_search_candidates(
             mujoco,
             model,
@@ -1675,6 +2174,8 @@ def rank_active_view_candidates(
             scan,
             visited_qposes,
             visited_names or set(),
+            shadow_priorities,
+            failed_search_keys,
         )
 
     failed_faces = failed_faces or set()
@@ -1686,6 +2187,7 @@ def rank_active_view_candidates(
     total_cells = max(1, len(clutter_perception.workspace_grid()[0]))
     target_cells = _target_visibility_cells(scan, uncertainty)
     boundary_cells = _boundary_visibility_cells(scan, uncertainty)
+    requested_path_cells = {int(cell) for cell in (path_safety_cells or set())}
     target_samples = _target_surface_samples(uncertainty)
     blockers = list(scan.get("grasp_blockers", []) or scan.get("clutter", []) or [])
     occlusion_geometry = str(getattr(cfg, "ACTIVE_VIEW_OCCLUSION_GEOMETRY", "aabb")).lower()
@@ -1734,6 +2236,7 @@ def rank_active_view_candidates(
         workspace_gain = len(cells - current_cells) / total_cells
         target_overlap = _overlap_ratio(cells, target_cells)
         boundary_overlap = _overlap_ratio(cells, boundary_cells)
+        path_safety_overlap = _overlap_ratio(cells, requested_path_cells)
         surface_frustum_ratio, line_of_sight_score, visible_surface_ratio, occluding_blockers = (
             _candidate_target_visibility(
                 scratch.cam_xpos[camera_id].copy(),
@@ -1754,7 +2257,20 @@ def rank_active_view_candidates(
             visibility_score = max(target_overlap, boundary_overlap)
         occlusion_gain = 0.25 if str(face).startswith("occlusion_") else 0.0
         uncertainty_gain = min(1.0, 0.75 * float(face_weight) + occlusion_gain + 0.10 * workspace_gain)
-        expected_gain = max(0.0, min(1.0, uncertainty_gain * visibility_score - repeat_penalty))
+        path_weight = (
+            float(getattr(cfg, "HYBRID_NBV_PATH_SCORE_WEIGHT", 0.0))
+            if requested_path_cells
+            else 0.0
+        )
+        expected_gain = max(
+            0.0,
+            min(
+                1.0,
+                uncertainty_gain * visibility_score
+                + path_weight * path_safety_overlap
+                - repeat_penalty,
+            ),
+        )
         ranked.append(
             ActiveViewCandidate(
                 name=name,
@@ -1773,6 +2289,7 @@ def rank_active_view_candidates(
                 line_of_sight_score=float(line_of_sight_score),
                 expected_visible_surface_ratio=float(visible_surface_ratio),
                 occluded_sample_ratio=float(max(0.0, surface_frustum_ratio - visible_surface_ratio)),
+                path_safety_overlap=float(path_safety_overlap),
                 occluding_blockers=occluding_blockers,
                 occlusion_geometry=occlusion_geometry,
             )

@@ -6,8 +6,9 @@ Inputs / 输入:
 
 Outputs / 输出:
     Structured execution dictionaries preserving the legacy caller contract.
-    Simulator object pose is used only for video/offline telemetry, never for
-    planning or stopping decisions.
+    In the default ``privileged_simulator`` experiment mode, simulator contact
+    force, contact identity, and blocker displacement are also execution
+    feedback. ``observable_effort`` restores the robot-observable alternative.
 """
 
 from __future__ import annotations
@@ -22,7 +23,11 @@ from push_planning import (
     PushPlan,
     _push_forbidden_contact_geom_ids,
     _push_position_site_name,
+    moving_root_shove_graze_tolerance,
+    postcontact_pad_proxy_contact_ignored,
+    postcontact_root_contact_allowed,
     push_contact_geom_names,
+    push_waypoint_errors_acceptable,
     solve_push_waypoints,
 )
 
@@ -109,12 +114,168 @@ def push_progress_metrics(
 
 
 @dataclass
-class PushExecutionTelemetry:
-    """Read-only live telemetry used by recordings and execution summaries.
+class ObjectMotionEnvelope:
+    """Track 10 ms velocity windows for every task object.
 
-    The class reads simulator blocker pose solely for video/audit output. None
-    of its values are fed back into the push planner, path controller, or stop
-    conditions.
+    English contract:
+        Inputs: MuJoCo model/data plus configured window, speed, and speed-change
+        limits. Only target/clutter body positions are sampled.
+        Output: per-object maxima and the first envelope violation.
+        Side effects: updates in-memory audit state only; it never supplies a
+        pose to perception or planning.
+
+    中文契约：
+        输入：MuJoCo 模型/状态，以及时间窗、速度和速度变化上限。
+        输出：每个目标/障碍的最大滤波速度、最大速度变化和首个越界事件。
+        副作用：只更新内存审计状态；物体位姿不会回流到感知或规划。
+    """
+
+    model: object
+    data: object
+    window_s: float = cfg.OBJECT_MOTION_WINDOW_S
+    max_speed: float = cfg.OBJECT_MOTION_MAX_SPEED
+    max_delta_speed: float = cfg.OBJECT_MOTION_MAX_DELTA_SPEED
+    stable_windows_required: int = cfg.OBJECT_MOTION_STABLE_WINDOWS
+
+    def __post_init__(self) -> None:
+        """Initialize per-entity motion windows after the scene is stable.
+
+        在场景稳定后，为目标和每个障碍初始化独立的运动时间窗。
+        """
+
+        now = float(getattr(self.data, "time", 0.0))
+        self._states: dict[str, dict[str, object]] = {}
+        # Lightweight unit-test adapters may expose only the selected blocker
+        # geom. In that case the envelope is simply empty; production MuJoCo
+        # models always expose ``nbody`` and named task bodies.
+        # 轻量单元测试替身可能只提供当前障碍 geom，此时运动包络自然为空。
+        for body_id in range(int(getattr(self.model, "nbody", 0))):
+            name = self.model.body(body_id).name or ""
+            if name != "target_body" and not name.startswith("clutter_"):
+                continue
+            position = np.asarray(self.data.xpos[body_id], dtype=float).copy()
+            self._states[str(name)] = {
+                "body_id": int(body_id),
+                "window_time": now,
+                "window_position": position,
+                "previous_velocity": None,
+                "max_speed_m_s": 0.0,
+                "max_delta_speed_m_s": 0.0,
+                "samples": 0,
+                "armed": False,
+                "stable_windows": 0,
+            }
+        self.violations: list[dict[str, object]] = []
+
+    def observe(self, phase: str) -> None:
+        """Close elapsed windows and update per-object motion maxima.
+
+        当一个时间窗达到 10 ms 时计算三维平均速度，再与上一窗口
+        的速度向量比较。不足一窗的仿真步不会产生误报。
+        """
+
+        now = float(getattr(self.data, "time", 0.0))
+        window = max(float(self.window_s), 1e-6)
+        for name, state in self._states.items():
+            elapsed = now - float(state["window_time"])
+            if elapsed + 1e-12 < window:
+                continue
+            body_id = int(state["body_id"])
+            position = np.asarray(self.data.xpos[body_id], dtype=float).copy()
+            velocity = (
+                position - np.asarray(state["window_position"], dtype=float)
+            ) / max(elapsed, 1e-9)
+            speed = float(np.linalg.norm(velocity))
+            previous = state["previous_velocity"]
+            delta_speed = (
+                0.0
+                if previous is None
+                else float(np.linalg.norm(velocity - np.asarray(previous, dtype=float)))
+            )
+            state["window_time"] = now
+            state["window_position"] = position
+            state["previous_velocity"] = velocity
+            state["max_speed_m_s"] = max(float(state["max_speed_m_s"]), speed)
+            state["max_delta_speed_m_s"] = max(
+                float(state["max_delta_speed_m_s"]), delta_speed
+            )
+            state["samples"] = int(state["samples"]) + 1
+            speed_violation = speed > float(self.max_speed)
+            delta_violation = (
+                previous is not None
+                and delta_speed > float(self.max_delta_speed)
+            )
+            if not bool(state["armed"]):
+                if not speed_violation and not delta_violation:
+                    state["stable_windows"] = int(state["stable_windows"]) + 1
+                    if int(state["stable_windows"]) >= max(
+                        int(self.stable_windows_required),
+                        1,
+                    ):
+                        state["armed"] = True
+                else:
+                    state["stable_windows"] = 0
+                # Stabilization samples establish the baseline; they are not
+                # attributed to the physical action that follows.
+                # 稳定化样本只用于建立基线，不归因于随后执行的物理动作。
+                continue
+            if speed_violation or delta_violation:
+                self.violations.append(
+                    {
+                        "entity": name,
+                        "phase": str(phase),
+                        "sim_time_s": now,
+                        "filtered_speed_m_s": speed,
+                        "speed_change_m_s": delta_speed,
+                        "speed_limit_m_s": float(self.max_speed),
+                        "speed_change_limit_m_s": float(self.max_delta_speed),
+                    }
+                )
+
+    def latest_violation(self) -> dict[str, object] | None:
+        """Return the newest violation, if any. / 返回最新越界事件。"""
+
+        return dict(self.violations[-1]) if self.violations else None
+
+    @property
+    def violation_count(self) -> int:
+        """Return the number of recorded windows outside the envelope.
+
+        返回已记录的越界时间窗数。
+        """
+
+        return len(self.violations)
+
+    def summary(self) -> dict[str, object]:
+        """Return JSON-safe acceptance evidence. / 返回可写入 JSON 的验收证据。"""
+
+        entities = {
+            name: {
+                "max_filtered_speed_m_s": float(state["max_speed_m_s"]),
+                "max_speed_change_m_s": float(state["max_delta_speed_m_s"]),
+                "window_samples": int(state["samples"]),
+                "armed": bool(state["armed"]),
+                "stable_windows": int(state["stable_windows"]),
+            }
+            for name, state in self._states.items()
+        }
+        return {
+            "object_motion_window_s": float(self.window_s),
+            "object_motion_speed_limit_m_s": float(self.max_speed),
+            "object_motion_speed_change_limit_m_s": float(self.max_delta_speed),
+            "object_motion_entities": entities,
+            "object_motion_violations": list(self.violations),
+            "object_motion_envelope_passed": not bool(self.violations),
+        }
+
+
+@dataclass
+class PushExecutionTelemetry:
+    """Live push telemetry shared by recordings and feedback adapters.
+
+    Simulator truth remains excluded from geometric planning. In the explicitly
+    configured ``privileged_simulator`` mode, the executor may read the same
+    pose/force state for low-level contact, sliding, and force-limit feedback.
     """
 
     model: object
@@ -127,12 +288,23 @@ class PushExecutionTelemetry:
     status: str = "running"
     stop_reason: str = "running"
     motion_state: str = "unobserved"
+    blocker_started_moving: bool = False
     force: float = 0.0
     force_peak: float = 0.0
+    force_target: float | None = None
     effort_max: float = 0.0
     effort_target: float | None = None
     pad_start_projection: float | None = None
     pad_advance_peak: float = 0.0
+    push_end_metrics: dict[str, float] | None = None
+    phase_end_metrics: dict[str, dict[str, float]] = field(default_factory=dict)
+    robot_joint_history: dict[str, list[np.ndarray]] = field(default_factory=dict)
+    trace: list[dict[str, float | str]] = field(default_factory=list)
+    trace_dropped_samples: int = 0
+    unplanned_contact_events: list[dict[str, object]] = field(default_factory=list)
+    motion_damping_steps: int = 0
+    peak_instantaneous_blocker_speed_m_s: float = 0.0
+    peak_force_contacts: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Implement the module's post init operation.
@@ -163,6 +335,13 @@ class PushExecutionTelemetry:
             if self.plan.shove_distance is not None
             else np.linalg.norm(np.asarray(self.plan.end)[:2] - np.asarray(self.plan.contact)[:2])
         )
+        self._observe_count = 0
+        self._trace_last_time = float(getattr(self.data, "time", 0.0))
+        self._trace_last_blocker = np.asarray(
+            self.data.xpos[self.blocker_body_id], dtype=float
+        ).copy()
+        self._trace_last_pad_projection = self._pad_projection()
+        self.motion_envelope = ObjectMotionEnvelope(self.model, self.data)
 
     def begin_phase(self, phase: str) -> None:
         """Implement the module's begin phase operation.
@@ -183,9 +362,24 @@ class PushExecutionTelemetry:
             流程：直接调用 ``str``、``self._pad_projection``；包含 2 个判断或循环节点。
             副作用：可能更新可变输入或运行时对象。
         """
+        phase = str(phase)
         if phase == self.phase:
             return
-        self.phase = str(phase)
+
+        # Snapshot the object exactly when commanded pushing ends.  The final
+        # pose is still retained separately because unloading or retreat may
+        # move an unstable object.  Both values are offline MuJoCo audit data;
+        # neither participates in online control.
+        # 在指令推动刚结束时保存障碍位姿快照。最终位姿仍单独保留，因为卸载
+        # 或回撤可能再次带动物体。这两组数据都只用于 MuJoCo 离线审计，不参与
+        # 在线控制。
+        if self.phase in {"approach", "precontact", "push", "unload", "retreat"}:
+            phase_snapshot = dict(self.metrics())
+            self.phase_end_metrics.setdefault(self.phase, phase_snapshot)
+            if self.phase == "push" and self.push_end_metrics is None:
+                self.push_end_metrics = phase_snapshot
+
+        self.phase = phase
         if phase == "push" and self.pad_start_projection is None:
             self.pad_start_projection = self._pad_projection()
 
@@ -266,6 +460,31 @@ class PushExecutionTelemetry:
             副作用：可能更新可变输入或运行时对象。
         """
         self.begin_phase(phase)
+        # Recovery may have to begin before a push reaches its planned endpoint.
+        # Preserve measured push states as well as approach states so recovery
+        # can reverse the path that was physically executed instead of assuming
+        # the planned endpoint was reached.
+        # 推动可能在规划终点前中断。除接近轨迹外也保存实测推动
+        # 轨迹，使回撤能沿真实走过的路径倒放，而不假设已到终点。
+        if phase in {"approach", "precontact", "push"}:
+            joint_state = np.asarray(self.data.qpos[:6], dtype=float).copy()
+            history = self.robot_joint_history.setdefault(str(phase), [])
+            minimum_delta = max(
+                float(
+                    getattr(
+                        cfg,
+                        "CLUTTER_PUSH_RECOVERY_HISTORY_MIN_JOINT_DELTA",
+                        0.0005,
+                    )
+                ),
+                0.0,
+            )
+            if (
+                not history
+                or float(np.max(np.abs(joint_state - history[-1])))
+                >= minimum_delta
+            ):
+                history.append(joint_state)
         self.force = float(
             simulator_contact_force_for_audit(
                 mujoco,
@@ -274,11 +493,261 @@ class PushExecutionTelemetry:
                 self.blocker_geom_id,
             )
         )
-        self.force_peak = max(self.force_peak, self.force)
+        if self.force > self.force_peak:
+            self.force_peak = self.force
+            self.peak_force_contacts = self._selected_blocker_contact_labels()
         _, self.effort_max = motor_effort_proxy(self.data)
-        self.pad_advance_peak = max(self.pad_advance_peak, self.metrics()["pad_advance"])
+        metrics = self.metrics()
+        self.pad_advance_peak = max(self.pad_advance_peak, metrics["pad_advance"])
+        self._record_trace_sample(metrics)
+        self.motion_envelope.observe(phase)
         if self.sample_callback is not None:
             self.sample_callback(self)
+
+    def _selected_blocker_contact_labels(self) -> list[str]:
+        """Return robot parts touching the selected blocker for audit only.
+
+        返回当前与指定障碍接触的机器人几何名。该结果只写入离线诊断，
+        不参与视角、推面、方向或终点规划。
+        """
+
+        labels: list[str] = []
+        blocker = int(self.blocker_geom_id)
+        robot_ids = _finger_geom_ids(self.model)
+        for index in range(self.data.ncon):
+            contact = self.data.contact[index]
+            if float(contact.dist) > 0.0:
+                continue
+            geom1 = int(contact.geom1)
+            geom2 = int(contact.geom2)
+            if geom1 == blocker and geom2 in robot_ids:
+                labels.append(_label(self.model, geom2))
+            elif geom2 == blocker and geom1 in robot_ids:
+                labels.append(_label(self.model, geom1))
+        return sorted(set(labels))
+
+    def record_unplanned_contacts(
+        self,
+        contacts: list[str],
+        phase: str,
+    ) -> None:
+        """Record the first pose of each unauthorized robot-object contact.
+
+        Contact identity and object pose are privileged execution/audit inputs.
+        They stop the current motion and measure post-contact displacement, but
+        never select a view, blocker, push face, direction, or endpoint.
+
+        记录每个未授权机器人-物体接触的起始位姿。这些真值只会中止
+        当前动作并审计接触后位移，不会参与视角、障碍、推面、方向或终点选择。
+        """
+
+        for label in contacts:
+            object_label, _, robot_and_distance = str(label).partition("<->")
+            robot_label, _, distance_text = robot_and_distance.partition(" dist=")
+            object_geom = object_label.split(":", 1)[0]
+            robot_geom = robot_label.split(":", 1)[0]
+            try:
+                geom_id = int(self.model.geom(object_geom).id)
+            except KeyError:
+                continue
+            body_id = int(self.model.geom_bodyid[geom_id])
+            body_name = self.model.body(body_id).name or object_geom
+            key = (str(body_name), str(robot_geom), str(phase))
+            if any(
+                (
+                    event.get("object"),
+                    event.get("robot_part"),
+                    event.get("phase"),
+                )
+                == key
+                for event in self.unplanned_contact_events
+            ):
+                continue
+            try:
+                distance = float(distance_text)
+            except ValueError:
+                distance = 0.0
+            self.unplanned_contact_events.append(
+                {
+                    "object": str(body_name),
+                    "robot_part": str(robot_geom),
+                    "phase": str(phase),
+                    "penetration_m": max(0.0, -distance),
+                    "sim_time_s": float(getattr(self.data, "time", 0.0)),
+                    "start_position": np.asarray(
+                        self.data.xpos[body_id], dtype=float
+                    ).copy(),
+                    "body_id": body_id,
+                    "recovery_result": "pending",
+                }
+            )
+
+    def mark_contact_recovery(self, completed: bool) -> None:
+        """Attach the guarded-retreat outcome to pending contact events.
+
+        将受守卫回撤是否完成写入所有待定接触事件。
+        """
+
+        result = "safe_retreat_complete" if completed else "retreat_failed"
+        for event in self.unplanned_contact_events:
+            if event.get("recovery_result") == "pending":
+                event["recovery_result"] = result
+
+    def contact_event_summary(self) -> list[dict[str, object]]:
+        """Return current displacement from every recorded contact start.
+
+        返回每次计划外接触从接触起点到当前的实际位移。
+        """
+
+        result: list[dict[str, object]] = []
+        early = float(cfg.UNPLANNED_CONTACT_EARLY_STOP_DISPLACEMENT)
+        hard = float(cfg.UNPLANNED_CONTACT_HARD_DISPLACEMENT)
+        for event in self.unplanned_contact_events:
+            body_id = int(event["body_id"])
+            displacement = float(
+                np.linalg.norm(
+                    np.asarray(self.data.xpos[body_id], dtype=float)
+                    - np.asarray(event["start_position"], dtype=float)
+                )
+            )
+            result.append(
+                {
+                    key: value.tolist() if isinstance(value, np.ndarray) else value
+                    for key, value in event.items()
+                    if key != "body_id"
+                }
+                | {
+                    "displacement_m": displacement,
+                    "early_stop_threshold_reached": displacement >= early,
+                    "hard_failure": displacement >= hard,
+                }
+            )
+        return result
+
+    def latest_motion_violation(
+        self,
+        since_count: int = 0,
+    ) -> dict[str, object] | None:
+        """Expose only a violation created after the caller's phase began.
+
+        只返回调用方当前阶段开始后新产生的越界，避免上一阶段
+        的历史记录阻止安全回撤。
+        """
+
+        if self.motion_envelope.violation_count <= int(since_count):
+            return None
+        return self.motion_envelope.latest_violation()
+
+    def _record_trace_sample(self, metrics: dict[str, float]) -> None:
+        """Record one JSON-safe execution sample for offline diagnosis.
+
+        Push and unload retain every MuJoCo step so short contact impulses are
+        not hidden by video frame rate. Other phases are decimated. Simulator
+        pose and force remain diagnostic data; they do not change planning.
+
+        中文契约：
+            推动与卸力阶段保留每一个 MuJoCo 步，避免视频帧率掩盖短时
+            力脉冲；其他阶段降采样。仿真位姿和接触力只用于诊断，
+            不参与几何规划。
+
+        Input / 输入:
+            Current progress metrics from :meth:`metrics`.
+        Output / 输出:
+            None; appends a scalar-only dictionary to ``trace``.
+        """
+
+        self._observe_count += 1
+        now = float(self.data.time)
+        blocker = np.asarray(
+            self.data.xpos[self.blocker_body_id], dtype=float
+        ).copy()
+        pad_projection = self._pad_projection()
+        dt = max(now - float(self._trace_last_time), 1e-9)
+        blocker_delta = blocker - self._trace_last_blocker
+        along_velocity = float(blocker_delta[:2] @ self.direction) / dt
+        lateral_delta = blocker_delta[:2] - (
+            float(blocker_delta[:2] @ self.direction) * self.direction
+        )
+        lateral_velocity = float(np.linalg.norm(lateral_delta)) / dt
+        pusher_velocity = (
+            float(pad_projection - self._trace_last_pad_projection) / dt
+        )
+        self._trace_last_time = now
+        self._trace_last_blocker = blocker
+        self._trace_last_pad_projection = pad_projection
+
+        enabled = bool(getattr(cfg, "CLUTTER_PUSH_TRACE_ENABLED", True))
+        stride = max(int(getattr(cfg, "CLUTTER_PUSH_TRACE_NONPUSH_STRIDE", 10)), 1)
+        keep = self.phase in {"push", "unload"} or self._observe_count % stride == 0
+        if not enabled or not keep:
+            return
+        maximum = max(int(getattr(cfg, "CLUTTER_PUSH_TRACE_MAX_SAMPLES", 12000)), 1)
+        if len(self.trace) >= maximum:
+            self.trace_dropped_samples += 1
+            # Keep the most recent physical evidence. Long pushes used to retain
+            # only startup samples and discard the terminal failure itself.
+            # 保留最新物理证据；旧实现会在长推动中只留下启动段，反而丢掉
+            # 最终故障现场。
+            del self.trace[0]
+        tracking_error = float(
+            np.max(
+                np.abs(
+                    np.asarray(self.data.ctrl[:5], dtype=float)
+                    - np.asarray(self.data.qpos[:5], dtype=float)
+                ),
+                initial=0.0,
+            )
+        )
+        self.trace.append(
+            {
+                "sim_time_s": now,
+                "phase": str(self.phase),
+                "force_n": float(self.force),
+                "force_peak_n": float(self.force_peak),
+                "effort_max": float(self.effort_max),
+                "pusher_advance_m": float(metrics["pad_advance"]),
+                "pusher_velocity_m_s": pusher_velocity,
+                "blocker_displacement_m": float(metrics["actual_push_distance"]),
+                "blocker_velocity_m_s": along_velocity,
+                "lateral_drift_m": float(metrics["lateral_drift"]),
+                "lateral_velocity_m_s": lateral_velocity,
+                "vertical_drift_m": float(metrics["vertical_drift"]),
+                "remaining_distance_m": float(metrics["remaining_distance"]),
+                "control_tracking_error_rad": tracking_error,
+            }
+        )
+
+    def reversed_robot_joint_history(
+        self,
+        *phases: str,
+    ) -> tuple[np.ndarray, ...]:
+        """Return measured execution states in safe reverse temporal order.
+
+        English contract:
+            Inputs: phase names ordered from newest to oldest.
+            Output: deduplicated robot qpos waypoints, current state first.
+            Side effects: none.
+
+        中文契约：
+            输入：从最新到最旧排列的阶段名。
+            输出：去重后的实测机器人 qpos 回撤路点，当前状态在最前。
+            副作用：无。
+
+        The history contains robot state only. Object pose, contact normal, and
+        simulator force do not influence the returned route.
+        /轨迹只包含机器人关节状态；物体位姿、接触法向和仿真力不参与生成该路线。
+        """
+
+        result: list[np.ndarray] = [
+            np.asarray(self.data.qpos[:6], dtype=float).copy()
+        ]
+        for phase in phases:
+            for state in reversed(self.robot_joint_history.get(str(phase), [])):
+                candidate = np.asarray(state, dtype=float).copy()
+                if result and np.allclose(candidate, result[-1], atol=1e-9):
+                    continue
+                result.append(candidate)
+        return tuple(result)
 
     def set_outcome(self, result: dict[str, object]) -> None:
         """Implement the module's set outcome operation.
@@ -324,11 +793,19 @@ class PushExecutionTelemetry:
         """
         metrics = self.metrics()
         return [
-            f"PUSH TELEMETRY | phase={self.phase.upper()}",
+            (
+                f"PUSH TELEMETRY | phase={self.phase.upper()}  "
+                f"feedback={push_feedback_mode()}"
+            ),
             f"planned={1000.0 * metrics['planned_distance']:.1f} mm  pad={1000.0 * metrics['pad_advance']:.1f} mm",
             f"SIM measured={1000.0 * metrics['actual_push_distance']:.1f} mm  remain={1000.0 * metrics['remaining_distance']:.1f} mm",
             f"lateral={1000.0 * metrics['lateral_drift']:.1f} mm  vertical={1000.0 * metrics['vertical_drift']:.1f} mm",
-            f"completion={100.0 * metrics['completion_ratio']:.1f}%  force={self.force:.2f}/{self.force_peak:.2f} N",
+            (
+                f"completion={100.0 * metrics['completion_ratio']:.1f}%  "
+                f"force={self.force:.2f}/{self.force_peak:.2f} N  target={self.force_target:.2f} N"
+                if self.force_target is not None
+                else f"completion={100.0 * metrics['completion_ratio']:.1f}%  force={self.force:.2f}/{self.force_peak:.2f} N"
+            ),
             (
                 f"effort={self.effort_max:.2f}/{self.effort_target:.2f}  motion={self.motion_state}"
                 if self.effort_target is not None
@@ -362,7 +839,7 @@ class PushExecutionTelemetry:
         info["status_lines"] = [*info.get("status_lines", []), *self.status_lines()]
         return info
 
-    def summary(self) -> dict[str, float | str]:
+    def summary(self) -> dict[str, object]:
         """Implement the module's summary operation.
 
         实现本模块的`summary`功能。
@@ -382,14 +859,110 @@ class PushExecutionTelemetry:
             副作用：未检测到直接外部状态写入。
         """
         metrics = self.metrics()
+        push_end = self.push_end_metrics or metrics
         return {
             **metrics,
-            "telemetry_source": "mujoco_truth_offline_audit",
+            **{
+                f"push_end_{name}": float(value)
+                for name, value in push_end.items()
+            },
+            **{
+                f"{phase}_end_{name}": float(value)
+                for phase, snapshot in self.phase_end_metrics.items()
+                for name, value in snapshot.items()
+            },
+            "telemetry_source": "mujoco_truth",
             "telemetry_phase": self.phase,
             "telemetry_force_peak": self.force_peak,
             "telemetry_pad_advance_peak": self.pad_advance_peak,
+            "telemetry_trace": list(self.trace),
+            "telemetry_trace_samples": len(self.trace),
+            "telemetry_trace_dropped_samples": int(self.trace_dropped_samples),
+            "motion_damping_steps": int(self.motion_damping_steps),
+            "peak_instantaneous_blocker_speed_m_s": float(
+                self.peak_instantaneous_blocker_speed_m_s
+            ),
+            "peak_force_contacts": list(self.peak_force_contacts),
+            "waypoint_site_diagnostics": list(
+                getattr(self, "waypoint_site_diagnostics", [])
+            ),
+            **self.motion_envelope.summary(),
+            "unplanned_contact_events": self.contact_event_summary(),
+            "unplanned_contact_hard_failure": any(
+                bool(event["hard_failure"])
+                for event in self.contact_event_summary()
+            ),
         }
 # Contact and effort sensing / 接触与电机努力量观测
+
+
+def push_feedback_mode(mode: str | None = None) -> str:
+    """Return a validated push-feedback mode.
+
+    English contract / 英文契约:
+        Input: optional explicit mode; otherwise ``cfg.CLUTTER_PUSH_FEEDBACK_MODE``.
+        Output: ``privileged_simulator`` or ``observable_effort``.
+        Failure: invalid configuration raises ``ValueError`` before motion.
+
+    中文契约：
+        输入：可选显式模式；默认读取 ``cfg.CLUTTER_PUSH_FEEDBACK_MODE``。
+        输出：``privileged_simulator`` 或 ``observable_effort``。
+        失败：配置非法时在任何动作前抛出 ``ValueError``。
+    """
+
+    selected = str(
+        getattr(cfg, "CLUTTER_PUSH_FEEDBACK_MODE", "observable_effort")
+        if mode is None
+        else mode
+    )
+    allowed = tuple(
+        getattr(
+            cfg,
+            "CLUTTER_PUSH_FEEDBACK_MODES",
+            ("privileged_simulator", "observable_effort"),
+        )
+    )
+    if selected not in allowed:
+        raise ValueError(
+            f"unsupported push feedback mode {selected!r}; expected one of {allowed}"
+        )
+    return selected
+
+
+def startup_force_limit_exceeded(
+    force: float,
+    blocker_motion: float,
+    *,
+    enabled: bool,
+    force_limit: float,
+    motion_window: float,
+) -> bool:
+    """Return whether breakaway loading must stop before a launch impulse.
+
+    The guard is intentionally narrow: it applies only while privileged
+    simulator feedback reports that the blocker remains inside the initial
+    breakaway-motion window. Once stable sliding has progressed beyond that
+    window, the normal sliding and emergency-force limits take over.
+
+    中文契约：
+        判断障碍在刚开始滑动的窄窗口内是否出现过大接触力。只有仿真
+        真值显示障碍尚未移出启动位移窗口时才生效；稳定滑动后继续使用
+        原有的滑动控制和紧急力上限。
+
+    Inputs / 输入:
+        Contact force, measured along-axis blocker motion, feature switch,
+        force threshold, and startup-motion window.
+    Output / 输出:
+        ``True`` only when startup loading must be interrupted.
+    """
+
+    return bool(
+        enabled
+        and float(force_limit) > 0.0
+        and float(motion_window) > 0.0
+        and float(blocker_motion) < float(motion_window)
+        and float(force) > float(force_limit)
+    )
 
 
 def _finger_geom_ids(model) -> set[int]:
@@ -448,6 +1021,287 @@ def _push_contact_geom_ids(
     }
 
 
+def _moving_root_graze_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return the passive root geom eligible for bounded shove contact.
+
+    English contract / 英文契约:
+        Inputs: robot model, selected contact mode, and moved group size.
+        Output: ``moving_root_col`` only when the shared planning policy grants
+        a positive tolerance; otherwise an empty set.
+        Side effects: none.
+
+    中文契约：
+        输入：机器人模型、当前接触模式和一起推动的障碍数量。
+        输出：规划侧允许非零容差时仅返回 ``moving_root_col``，否则返回空集。
+        副作用：无。该集合只用于当前选中障碍的浅接触守卫。
+    """
+
+    tolerance = moving_root_shove_graze_tolerance(
+        contact_mode,
+        group_member_count,
+    )
+    if tolerance <= 0.0:
+        return set()
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name == "moving_root_col"
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _wrist_graze_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return wrist collision geoms eligible for the 2 mm graze allowance.
+
+    The allowance is deliberately narrow: a single selected blocker, a
+    fixed-root push, and collision geoms attached directly to the ``wrist``
+    body. Object-side guards decide which blocker may receive that contact.
+
+    中文：返回可使用 2 mm 浅擦碰容差的手腕碰撞体。该许可仅适用于
+    单个已选障碍的 fixed-root 推动，且只包含直接挂在 ``wrist``
+    body 下的碰撞 geom；物体侧守卫仍决定允许接触哪个障碍。
+    """
+
+    enabled = bool(getattr(cfg, "CLUTTER_PUSH_WRIST_GRAZE_ENABLED", False))
+    tolerance = float(getattr(cfg, "CLUTTER_PUSH_WRIST_GRAZE_TOLERANCE", 0.0))
+    if (
+        not enabled
+        or tolerance <= 0.0
+        or str(contact_mode) != "fixed_root"
+        or int(group_member_count) != 1
+    ):
+        return set()
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.body(model.geom_bodyid[geom_id]).name == "wrist"
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _precontact_root_graze_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return jaw roots eligible for a bounded fixed-pad precontact graze.
+
+    English contract:
+        Inputs: robot model, selected contact mode, and moved blocker count.
+        Output: both jaw-root collision geoms for a single-blocker fixed-pad
+        push with a positive execution tolerance; otherwise an empty set.
+        Side effects: none.
+
+    中文契约：
+        输入：机器人模型、选定接触模式和一起移动的障碍数量。
+        输出：仅在单障碍 fixed-pad 推动且执行容差为正时返回两个爪根
+        碰撞体，否则返回空集合。
+        副作用：无。
+    """
+
+    tolerance = float(
+        getattr(cfg, "CLUTTER_PUSH_EXECUTION_PRECONTACT_ROOT_TOLERANCE", 0.0)
+    )
+    if (
+        tolerance <= 0.0
+        or str(contact_mode) != "fixed_pad"
+        or int(group_member_count) != 1
+    ):
+        return set()
+    root_names = {"fixed_root_col", "moving_root_col"}
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name in root_names
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _auxiliary_root_contact_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+    blocker_height_estimate: float | None,
+) -> set[int]:
+    """Return roots eligible for motion-coupled contact confirmation.
+
+    English contract:
+        Inputs: model, selected contact mode, moved-object count, and the
+        observation-derived blocker height.
+        Output: both jaw-root collision IDs only for an enabled, large,
+        single-blocker ``fixed_pad`` fallback; otherwise an empty set.
+        Semantics: membership alone never confirms contact. The path
+        controller additionally requires confirmed motion of the selected
+        blocker before accepting an auxiliary root load path.
+        Side effects: none.
+
+    中文契约：
+        输入：模型、接触模式、共同移动物体数量和观测估计的障碍高度。
+        输出：仅对已启用的大型单障碍 ``fixed_pad`` 回退返回两个爪根
+        碰撞体 ID，其余情况返回空集合。
+        语义：仅属于该集合不能确认接触；执行器还必须确认当前障碍已经
+        开始移动，才接受爪根辅助传力。
+        副作用：无。
+    """
+
+    if (
+        not bool(
+            getattr(cfg, "CLUTTER_PUSH_AUXILIARY_ROOT_CONTACT_ENABLED", False)
+        )
+        or str(contact_mode) != "fixed_pad"
+        or int(group_member_count) != 1
+        or blocker_height_estimate is None
+        or float(blocker_height_estimate)
+        <= float(getattr(cfg, "CLUTTER_PUSH_PAD_MAX_HEIGHT", 0.070))
+    ):
+        return set()
+    root_names = {"fixed_root_col", "moving_root_col"}
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name in root_names
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _postcontact_root_contact_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return jaw roots allowed to touch the selected blocker after contact.
+
+    The returned IDs are used only for the shove and its direct retreat.  The
+    approach path remains strict, and the object-side allow-list still contains
+    only the selected blocker, so target or unrelated-clutter contact aborts.
+
+    中文：返回接触后可继续贴住当前障碍的夹爪根部 ID。该集合只用于推动及其
+    直接回撤；接近阶段仍严格，而且物体侧白名单仍只有当前障碍，因此碰到目标
+    或其它障碍依然会中止。
+    """
+
+    if not postcontact_root_contact_allowed(contact_mode, group_member_count):
+        return set()
+    root_names = {"fixed_root_col", "moving_root_col"}
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name in root_names
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _postcontact_pad_proxy_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return non-physical pad proxies ignored for the selected blocker.
+
+    These IDs are added only to the selected blocker's shove/retreat allow-list.
+    The geoms remain in the model for grasp contact and telemetry, while target,
+    platform, unrelated-clutter, and pre-contact guards remain unchanged.
+
+    中文：返回推动期针对当前障碍忽略的非实体夹垫代理 ID。它们只加入当前
+    障碍推动和直接回撤的白名单；模型中的夹取接触与遥测功能仍保留，目标、
+    平台、其它障碍及接触前守卫不变。
+    """
+
+    if not postcontact_pad_proxy_contact_ignored(contact_mode, group_member_count):
+        return set()
+    pad_names = {"fixed_pad_col", "moving_pad_col"}
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name in pad_names
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def recovery_pad_proxy_contact_policy(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> tuple[set[int], float]:
+    """Return the selected-blocker pad policy for interrupted retreat only.
+
+    English contract:
+        Inputs: robot model, planned push contact mode, and moving-group size.
+        Output: pad-proxy geom IDs and their maximum recovery penetration.
+        Side effects: none.
+
+    Forward approach is deliberately unaffected: it still stops at the first
+    pad contact. A positive policy is available only for a single-blocker
+    fixed-root push whose non-physical pads are already configured as
+    post-contact proxies.
+
+    中文契约：
+        输入：机器人模型、计划推动接触模式和共同移动的障碍数。
+        输出：中断回撤时可容忍的夹垫代理 geom ID 与最大侵入量。
+        副作用：无。
+
+    向前接近完全不受影响，夹垫一接触仍立即停止。只有单障碍
+    fixed-root 推动且夹垫已被配置为非实体接触代理时，回撤政策才可为正。
+    """
+
+    tolerance = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_RECOVERY_PAD_PROXY_TOLERANCE",
+                0.0,
+            )
+        ),
+        0.0,
+    )
+    if tolerance <= 0.0:
+        return set(), 0.0
+    geom_ids = _postcontact_pad_proxy_geom_ids(
+        model,
+        contact_mode,
+        group_member_count,
+    )
+    return (geom_ids, tolerance) if geom_ids else (set(), 0.0)
+
+
+def synchronize_recovery_control_to_measured_state(
+    data,
+    arm_dofs: int = 6,
+) -> float:
+    """Cancel stale forward tracking error before an interrupted retreat.
+
+    English contract:
+        Inputs: mutable robot control state and controlled DOF count.
+        Output: maximum command-to-measured joint gap before synchronization.
+        Side effects: sets selected control targets to measured robot qpos.
+
+    中文契约：
+        输入：可变的机器人控制状态与受控关节数。
+        输出：同步前控制指令与实测关节的最大绝对差。
+        副作用：把对应关节的控制目标设为当前实测 qpos。
+
+    Only robot joint state is read. Object pose, contact identity, and force do
+    not participate. /只读取机器人关节状态；物体位姿、接触对象和力均不参与。
+    """
+
+    count = max(min(int(arm_dofs), len(data.ctrl), len(data.qpos)), 0)
+    if count == 0:
+        return 0.0
+    measured = np.asarray(data.qpos[:count], dtype=float).copy()
+    commanded = np.asarray(data.ctrl[:count], dtype=float).copy()
+    tracking_gap = float(np.max(np.abs(commanded - measured)))
+    data.ctrl[:count] = measured
+    return tracking_gap
+
+
 def _robot_geom_ids(model) -> set[int]:
     """Return collision geoms that belong to the robot body tree.
 
@@ -480,17 +1334,21 @@ def _robot_geom_ids(model) -> set[int]:
 
 
 def _push_guard_geom_ids(model) -> set[int]:
-    """Return target and clutter geoms guarded during local-clear motion.
+    """Return platform, target, and clutter geoms guarded during clearing.
 
     English contract / 英文契约:
-        Purpose: ``_push_guard_geom_ids`` implements the push guard geom ids step.
+        Purpose: return every environment geom that must stop an unauthorized
+        clearing contact. The selected blocker remains phase-authorized by the
+        caller; the platform and target are never authorized push supports.
         Inputs: ``model``.
         Output: Returns ``set[int]``.
         Flow: directly calls ``set``, ``eval_shapes.target_geom_ids``, ``range``, ``model.geom(geom_id).name.startswith``, ``model.geom``, ``ids.add``; contains 2 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
     中文契约：
-        用途：``_push_guard_geom_ids`` 实现推动守卫`geom``ids`步骤。
+        用途：返回清障时所有必须阻止未授权接触的环境 geom。
+        调用方只能按阶段授权当前障碍的计划推面；平台和目标
+        永远不能作为推动支点。
         输入：``model``。
         输出：返回 ``set[int]``。
         流程：直接调用 ``set``、``eval_shapes.target_geom_ids``、``range``、``model.geom(geom_id).name.startswith``、``model.geom``、``ids.add``；包含 2 个判断或循环节点。
@@ -499,7 +1357,8 @@ def _push_guard_geom_ids(model) -> set[int]:
 
     ids = set(eval_shapes.target_geom_ids(model))
     for geom_id in range(model.ngeom):
-        if model.geom(geom_id).name.startswith("clutter_"):
+        geom_name = str(model.geom(geom_id).name)
+        if geom_name == "platform" or geom_name.startswith("clutter_"):
             ids.add(int(geom_id))
     return ids
 
@@ -528,6 +1387,80 @@ def _label(model, geom_id: int) -> str:
     return f"{body_name}:{geom_name}"
 
 
+def push_geometry_snapshot(model, data, site_name: str) -> dict[str, object]:
+    """Capture read-only robot push geometry at an execution stop.
+
+    The snapshot is diagnostic evidence only. It records arm state, the active
+    contact site, jaw collision-geom centres/orientations, and current contact
+    pairs so an approach failure can be traced to a concrete robot surface.
+    It never changes control, collision masks, or planner decisions.
+
+    在执行停止时采集只读的机器人推动几何快照。它记录机械臂状态、
+    当前接触站点、夹爪碰撞体中心/姿态与当前接触对，用于定位接近
+    失败究竟由哪个机器人表面引起。它不改变控制、碰撞掩码或规划判断。
+
+    English contract / 英文契约:
+        Inputs: MuJoCo model/data and the planned pusher site name.
+        Output: JSON-serializable joint, site, jaw-geom, and contact evidence.
+        Failure behavior: a missing site is represented by ``None``.
+        Side effects: none.
+
+    中文契约：
+        输入：MuJoCo 模型/状态以及计划推面站点名。
+        输出：可写入 JSON 的关节、站点、夹爪 geom 与接触证据。
+        失败语义：站点不存在时位置记为 ``None``。
+        副作用：无。
+    """
+
+    jaw_names = {
+        "fixed_pad_col",
+        "moving_pad_col",
+        "fixed_root_col",
+        "moving_root_col",
+    }
+    jaw_geoms: dict[str, object] = {}
+    for geom_id in range(model.ngeom):
+        name = str(model.geom(geom_id).name)
+        if name not in jaw_names:
+            continue
+        jaw_geoms[name] = {
+            "id": int(geom_id),
+            "body": str(model.body(model.geom_bodyid[geom_id]).name),
+            "position": np.asarray(data.geom_xpos[geom_id], dtype=float).tolist(),
+            "rotation": np.asarray(data.geom_xmat[geom_id], dtype=float)
+            .reshape(3, 3)
+            .tolist(),
+        }
+    site_position = None
+    try:
+        site_id = int(model.site(str(site_name)).id)
+    except KeyError:
+        site_id = -1
+    if site_id >= 0:
+        site_position = np.asarray(data.site_xpos[site_id], dtype=float).tolist()
+    contacts = []
+    for idx in range(data.ncon):
+        contact = data.contact[idx]
+        if float(contact.dist) > 0.0:
+            continue
+        contacts.append(
+            {
+                "geom1": _label(model, int(contact.geom1)),
+                "geom2": _label(model, int(contact.geom2)),
+                "distance": float(contact.dist),
+                "position": np.asarray(contact.pos, dtype=float).tolist(),
+            }
+        )
+    return {
+        "qpos": np.asarray(data.qpos[:6], dtype=float).tolist(),
+        "ctrl": np.asarray(data.ctrl[:6], dtype=float).tolist(),
+        "site_name": str(site_name),
+        "site_position": site_position,
+        "jaw_geoms": jaw_geoms,
+        "contacts": contacts,
+    }
+
+
 def guarded_robot_contacts(
     model,
     data,
@@ -538,6 +1471,7 @@ def guarded_robot_contacts(
     max_distance: float | None = None,
     allowed_robot_geom_ids: set[int] | list[int] | None = None,
     tolerated_robot_geom_ids: set[int] | list[int] | None = None,
+    tolerated_robot_geom_penetrations: dict[int, float] | None = None,
 ) -> list[str]:
     """Report hard robot contacts with guarded observed-object geoms.
 
@@ -548,14 +1482,16 @@ def guarded_robot_contacts(
 
     English contract / 英文契约:
         Purpose: ``guarded_robot_contacts`` implements the guarded robot contacts step.
-        Inputs: ``model``, ``data``, ``guard_geom_ids``, ``allowed_geom_ids``, ``tolerated_geom_ids``, ``max_tolerated_penetration``, ``max_distance``, ``allowed_robot_geom_ids``, ``tolerated_robot_geom_ids``.
+        Inputs: ``model``, ``data``, object/robot allow-lists, the default
+        tolerated penetration, and optional per-robot-geom penetration limits.
         Output: Returns ``list[str]``.
         Flow: directly calls ``int``, ``set``, ``_robot_geom_ids``, ``float``, ``range``, ``max``; contains 7 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
     中文契约：
         用途：``guarded_robot_contacts`` 实现`guarded``robot``contacts`步骤。
-        输入：``model``、``data``、``guard_geom_ids``、``allowed_geom_ids``、``tolerated_geom_ids``、``max_tolerated_penetration``、``max_distance``、``allowed_robot_geom_ids``、``tolerated_robot_geom_ids``。
+        输入：``model``、``data``、物体/机器人接触白名单、默认浅接触容差，
+        以及可选的按机器人 geom 分别设置的侵入上限。
         输出：返回 ``list[str]``。
         流程：直接调用 ``int``、``set``、``_robot_geom_ids``、``float``、``range``、``max``；包含 7 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
@@ -569,6 +1505,10 @@ def guarded_robot_contacts(
     }
     tolerated_robot_ids = None if tolerated_robot_geom_ids is None else {
         int(item) for item in tolerated_robot_geom_ids
+    }
+    per_robot_tolerances = {
+        int(geom_id): max(float(tolerance), 0.0)
+        for geom_id, tolerance in (tolerated_robot_geom_penetrations or {}).items()
     }
     robot_ids = _robot_geom_ids(model)
     threshold = 0.0 if max_distance is None else float(max_distance)
@@ -590,9 +1530,13 @@ def guarded_robot_contacts(
         penetration = max(0.0, -float(contact.dist))
         if watched in allowed_ids and (allowed_robot_ids is None or other in allowed_robot_ids):
             continue
+        tolerated_penetration = per_robot_tolerances.get(
+            int(other),
+            float(max_tolerated_penetration),
+        )
         if (
             watched in tolerated_ids
-            and penetration <= float(max_tolerated_penetration)
+            and penetration <= tolerated_penetration
             and (tolerated_robot_ids is None or other in tolerated_robot_ids)
         ):
             continue
@@ -603,28 +1547,28 @@ def guarded_robot_contacts(
 def simulator_contact_force_for_audit(
     mujoco, model, data, blocker_geom_id: int
 ) -> float:
-    """Return privileged simulator force for display and offline audit only.
+    """Return privileged simulator force against the selected blocker.
 
-    This function must never feed planning, speed, force limiting, expected
-    contact confirmation, or recovery branching. Real hardware does not expose
-    MuJoCo contact identities or ``mj_contactForce``.
+    The value is always available to video/audit code. It may additionally feed
+    low-level execution only when ``push_feedback_mode()`` is
+    ``privileged_simulator``. It never changes geometric planning.
 
-    本函数只为录像显示和离线审计返回仿真接触力，严禁参与规划、减速、限力、
-    预计接触确认或恢复分支。真实机器人并不存在 MuJoCo 接触 ID 或
-    ``mj_contactForce`` 接口。
+    该值始终可用于录像和审计；只有当 ``push_feedback_mode()`` 为
+    ``privileged_simulator`` 时，才允许参与底层执行减速和限力。
+    它不会改变几何规划。
 
     English contract / 英文契约:
-        Purpose: expose simulator-only contact force to recording and offline
-        audit code.
+        Purpose: expose simulator-only contact force to recording, audit, and
+        the explicitly privileged execution adapter.
         Inputs: MuJoCo API, model/data, and the audited blocker geom ID.
         Output: maximum normal contact force against a finger geom.
-        Side effects: none; callers must not feed the value into control.
+        Side effects: none.
 
     中文契约：
-        用途：只向录像和离线审计代码提供仿真接触力。
+        用途：向录像、审计和显式特权执行适配器提供仿真接触力。
         输入：MuJoCo API、模型/状态和被审计障碍 geom ID。
         输出：该障碍与夹爪几何之间的最大法向接触力。
-        副作用：无；调用者不得把该值反馈给控制器。
+        副作用：无。
     """
     fingers = _finger_geom_ids(model)
     buf = np.zeros(6)
@@ -637,6 +1581,46 @@ def simulator_contact_force_for_audit(
             mujoco.mj_contactForce(model, data, idx, buf)
             fmax = max(fmax, abs(float(buf[0])))
     return fmax
+
+
+def simulator_planned_contact(
+    model,
+    data,
+    blocker_geom_id: int,
+    planned_robot_geom_ids: set[int] | list[int] | None,
+) -> bool:
+    """Return whether the planned pusher truly contacts the selected blocker.
+
+    Only penetrating/touching MuJoCo contacts count. Contacts made by another
+    robot part, the target, or another blocker do not confirm the plan.
+
+    只有计划推面与当前障碍的 MuJoCo 真实接触才返回真。其它机器人
+    部件、目标或其它障碍的接触不能确认该推动计划。
+
+    English contract / 英文契约:
+        Inputs: MuJoCo model/data, selected blocker geom ID, and planned pusher
+        geom IDs.
+        Output: ``True`` only for a matching contact with ``dist <= 0``.
+        Side effects: none.
+
+    中文契约：
+        输入：MuJoCo 模型/状态、所选障碍 geom ID 和计划推面 geom ID。
+        输出：只有匹配接触且 ``dist <= 0`` 时返回 ``True``。
+        副作用：无。
+    """
+
+    robot_ids = {int(item) for item in (planned_robot_geom_ids or set())}
+    if not robot_ids:
+        return False
+    blocker = int(blocker_geom_id)
+    for idx in range(data.ncon):
+        contact = data.contact[idx]
+        if float(contact.dist) > 0.0:
+            continue
+        pair = {int(contact.geom1), int(contact.geom2)}
+        if blocker in pair and pair.intersection(robot_ids):
+            return True
+    return False
 
 
 def motor_effort_proxy(data, arm_dofs: int = 5) -> tuple[float, float]:
@@ -873,6 +1857,151 @@ def joint_tracking_error(data, arm_dofs: int = 5) -> tuple[float, float]:
     return float(np.linalg.norm(error)), float(np.max(np.abs(error), initial=0.0))
 
 
+def limit_joint_command_tracking_lead(
+    measured_qpos: np.ndarray,
+    desired_ctrl: np.ndarray,
+    max_error: float | None,
+    arm_dofs: int = 5,
+) -> np.ndarray:
+    """Limit a new arm command to a bounded lead over measured joints.
+
+    English contract:
+        Inputs: measured joint positions, a desired controller command, an
+        optional per-joint lead limit in radians, and the number of arm joints.
+        Output: a copied command whose arm-joint infinity-norm error is no
+        greater than ``max_error``; non-arm commands are unchanged.
+        Side effects: none.
+
+    The tracking gate used to correct an excessive command only on the next
+    simulation iteration. A newly generated command could therefore run one
+    physics step beyond the same limit. Applying this helper before assignment
+    closes that one-step gap without changing the geometric path.
+
+    中文契约：
+        输入：实测关节位置、期望控制命令、可选的单关节领先上限（弧度）
+        以及机械臂关节数量。
+        输出：一份命令副本；机械臂关节的最大领先量不超过上限，夹爪等
+        非机械臂命令保持不变。
+        副作用：无。
+
+    旧门控只会在下一次仿真循环发现命令超前并回缩，因此新命令仍可能先
+    越过门限执行一个物理步。本函数在命令写入前就施加同一上限，堵住这次
+    “单步偷跑”，但不改变原规划几何路径。
+    """
+
+    limited = np.asarray(desired_ctrl, dtype=float).copy()
+    measured = np.asarray(measured_qpos, dtype=float)
+    count = max(min(int(arm_dofs), limited.size, measured.size), 0)
+    if max_error is None or count == 0:
+        return limited
+    limit = max(float(max_error), 0.0)
+    delta = limited[:count] - measured[:count]
+    peak = float(np.max(np.abs(delta), initial=0.0))
+    if peak > limit:
+        if limit <= 0.0:
+            limited[:count] = measured[:count]
+        else:
+            limited[:count] = measured[:count] + delta * (limit / peak)
+    return limited
+
+
+def limit_pusher_tcp_command_speed(
+    mujoco,
+    model,
+    data,
+    desired_ctrl: np.ndarray,
+    site_name: str,
+    max_speed: float,
+    max_acceleration: float = 0.0,
+    arm_dofs: int = 5,
+) -> tuple[np.ndarray, float, float]:
+    """Limit one joint command by its local planar TCP displacement.
+
+    English contract:
+        Inputs: current robot state, a desired joint command, pushing site, and
+        maximum planar TCP speed in metres per second, and an optional command
+        acceleration limit in metres per second squared.
+        Output: limited command, unlimited predicted speed, and applied scale.
+        Side effects: none. The current command is advanced toward the desired
+        command at the requested TCP speed, while the caller separately bounds
+        command-to-measured tracking error. Object pose and contact truth are
+        not inputs.
+
+    中文契约：
+        输入：当前机器人状态、期望关节命令、推动 site、TCP 平面速度上限，
+        以及可选的命令加速度上限。
+        输出：限速后的命令、限速前预测速度和缩放比例。
+        副作用：无。当前控制目标按指定 TCP 速度朝期望命令前进，调用者另行
+        限制命令相对实测关节的领先量；不读取物体位姿或接触真值。
+    """
+
+    desired = np.asarray(desired_ctrl, dtype=float).copy()
+    speed_limit = max(float(max_speed), 0.0)
+    controlled = max(
+        min(int(arm_dofs), len(desired), len(data.qpos), int(model.nv)),
+        0,
+    )
+    timestep = max(float(model.opt.timestep), 1e-9)
+    if speed_limit <= 0.0 or controlled == 0:
+        return desired, 0.0, 1.0
+
+    jacp = np.zeros((3, int(model.nv)), dtype=float)
+    jacr = np.zeros((3, int(model.nv)), dtype=float)
+    mujoco.mj_jacSite(model, data, jacp, jacr, int(model.site(site_name).id))
+    command_start = np.asarray(data.ctrl[:controlled], dtype=float).copy()
+    joint_delta = desired[:controlled] - command_start
+    planar_delta = jacp[:2, :controlled] @ joint_delta
+    predicted_speed = float(np.linalg.norm(planar_delta)) / timestep
+    acceleration_limit = max(float(max_acceleration), 0.0)
+    if acceleration_limit > 0.0:
+        measured_velocity = jacp[:2, :controlled] @ np.asarray(
+            data.qvel[:controlled], dtype=float
+        )
+        speed_limit = min(
+            speed_limit,
+            float(np.linalg.norm(measured_velocity)) + acceleration_limit * timestep,
+        )
+    if predicted_speed <= speed_limit + 1e-12:
+        return desired, predicted_speed, 1.0
+
+    scale = float(np.clip(speed_limit / predicted_speed, 0.0, 1.0))
+    desired[:controlled] = command_start + (scale * joint_delta)
+    return desired, predicted_speed, scale
+
+
+def advance_tcp_command_speed_cap(
+    current_cap: float,
+    maximum_speed: float,
+    maximum_acceleration: float,
+    timestep: float,
+) -> float:
+    """Advance a stateful TCP command-speed cap by one simulation step.
+
+    English contract:
+        Inputs: the previous command-speed cap, absolute speed limit,
+        acceleration limit, and simulation timestep.
+        Output: the next non-negative command-speed cap. A non-positive
+        acceleration disables ramping and returns the absolute speed limit.
+        Side effects: none; callers own and persist the returned state.
+
+    中文契约：
+        输入：上一个仿真步的指令速度上限、绝对速度上限、加速度上限和
+        仿真时间步。
+        输出：下一步的非负指令速度上限。加速度非正时关闭爬升，
+        直接返回绝对速度上限。无副作用，状态由调用者保存。
+    """
+
+    speed_limit = max(float(maximum_speed), 0.0)
+    acceleration_limit = max(float(maximum_acceleration), 0.0)
+    if acceleration_limit <= 0.0:
+        return speed_limit
+    return min(
+        speed_limit,
+        max(float(current_cap), 0.0)
+        + acceleration_limit * max(float(timestep), 0.0),
+    )
+
+
 def terminal_push_advance_cap(
     remaining: float,
     taper_distance: float,
@@ -905,11 +2034,181 @@ def terminal_push_advance_cap(
     return low + (high - low) * smooth
 
 
+def contact_start_advance_cap(
+    contact_progress: float,
+    ramp_distance: float,
+    minimum_advance: float,
+    contact_advance: float,
+) -> float:
+    """Ramp command lead smoothly after reaching the planned contact plane.
+
+    Inputs / 输入:
+        contact_progress: observed pushing-TCP travel beyond the planned face.
+        ramp_distance: distance over which static-friction startup is softened.
+        minimum_advance/contact_advance: command-lead bounds.
+        ``contact_progress``：推动 TCP 越过规划接触面的距离；其余参数为
+        爬升距离、最低指令超前和稳定滑动阶段指令超前。
+
+    Output / 输出:
+        A smoothstep-interpolated command cap. No object pose, contact identity,
+        or simulator force is read.
+        smoothstep 插值得到的指令超前上限；不读取物体位姿、接触身份或
+        仿真接触力。
+    """
+
+    low = max(float(minimum_advance), 1e-6)
+    high = max(float(contact_advance), low)
+    distance = float(ramp_distance)
+    if distance <= 1e-9:
+        return high
+    ratio = float(np.clip(float(contact_progress) / distance, 0.0, 1.0))
+    smooth = ratio * ratio * (3.0 - 2.0 * ratio)
+    return low + (high - low) * smooth
+
+
+@dataclass(frozen=True)
+class PushMotionProfile:
+    """Robot-observable speed envelope for one planned push.
+
+    The profile is derived from observed contact geometry. It contains no
+    simulator object pose or contact-force feedback.
+
+    中文：单次推动的机器人可观测速度包络。它只由观测接触几何生成，
+    不包含仿真物体位姿或接触力反馈。
+    """
+
+    leverage_ratio: float
+    risk: float
+    start_advance: float
+    minimum_advance: float
+    contact_advance: float
+    contact_ramp_distance: float
+    terminal_taper_distance: float
+    loading_ratio: float
+    loading_delta: float
+    release_ratio: float
+    loading_relax_blend: float
+
+
+def push_motion_profile(
+    plan: PushPlan,
+    *,
+    adjacent_group_push: bool = False,
+) -> PushMotionProfile:
+    """Build a smooth execution profile from observed tipping leverage.
+
+    Inputs / 输入:
+        A push plan carrying contact height and directional support half-width;
+        coupled pushes are explicitly identified by the caller.
+        包含接触高度和推动方向支撑半宽的计划；调用者显式标记成组推动。
+
+    Output / 输出:
+        Continuous motion parameters. Coupled pushes retain their established
+        conservative values. Disabling the feature restores the legacy single-
+        blocker values exactly.
+        连续运动参数。成组推动保留既有保守参数；关闭特性开关时，单障碍
+        精确恢复旧参数。
+    """
+
+    if adjacent_group_push:
+        return PushMotionProfile(
+            leverage_ratio=0.0,
+            risk=0.0,
+            start_advance=float(cfg.ADJACENT_GROUP_PUSH_START_ADVANCE),
+            minimum_advance=float(cfg.ADJACENT_GROUP_PUSH_MIN_ADVANCE),
+            contact_advance=float(cfg.ADJACENT_GROUP_PUSH_CONTACT_ADVANCE),
+            contact_ramp_distance=0.0,
+            terminal_taper_distance=float(cfg.CLUTTER_PUSH_TERMINAL_TAPER_DISTANCE),
+            loading_ratio=float(cfg.CLUTTER_PUSH_EFFORT_LOADING_RATIO),
+            loading_delta=float(cfg.CLUTTER_PUSH_EFFORT_LOADING_DELTA),
+            release_ratio=float(cfg.CLUTTER_PUSH_EFFORT_RELEASE_RATIO),
+            loading_relax_blend=1.0,
+        )
+
+    legacy = PushMotionProfile(
+        leverage_ratio=0.0,
+        risk=0.0,
+        start_advance=float(cfg.CLUTTER_PUSH_START_ADVANCE),
+        minimum_advance=float(cfg.CLUTTER_MIN_ADVANCE),
+        contact_advance=float(cfg.CLUTTER_PUSH_CONTACT_ADVANCE),
+        contact_ramp_distance=0.0,
+        terminal_taper_distance=float(cfg.CLUTTER_PUSH_TERMINAL_TAPER_DISTANCE),
+        loading_ratio=float(cfg.CLUTTER_PUSH_EFFORT_LOADING_RATIO),
+        loading_delta=float(cfg.CLUTTER_PUSH_EFFORT_LOADING_DELTA),
+        release_ratio=float(cfg.CLUTTER_PUSH_EFFORT_RELEASE_RATIO),
+        loading_relax_blend=1.0,
+    )
+    if not bool(getattr(cfg, "CLUTTER_PUSH_LEVERAGE_PROFILE_ENABLED", False)):
+        return legacy
+
+    support_half = float(plan.support_half_width or 0.0)
+    contact_height = max(float(plan.height) - float(cfg.PLAT_TOP), 0.0)
+    if support_half <= 1e-9:
+        return legacy
+    leverage = contact_height / support_half
+    low = float(getattr(cfg, "CLUTTER_PUSH_LEVERAGE_LOW", 0.60))
+    high = max(float(getattr(cfg, "CLUTTER_PUSH_LEVERAGE_HIGH", 1.40)), low + 1e-6)
+    t = float(np.clip((leverage - low) / (high - low), 0.0, 1.0))
+    risk = t * t * (3.0 - 2.0 * t)
+
+    def blend(normal: float, cautious: float) -> float:
+        """Blend nominal and cautious motion limits by tipping risk.
+
+        按当前倾覆风险在常规与保守运动门限之间平滑插值。
+        """
+
+        return (1.0 - risk) * float(normal) + risk * float(cautious)
+
+    return PushMotionProfile(
+        leverage_ratio=float(leverage),
+        risk=float(risk),
+        start_advance=blend(
+            legacy.start_advance,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_START_ADVANCE", 0.04),
+        ),
+        minimum_advance=blend(
+            legacy.minimum_advance,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_MIN_ADVANCE", 0.015),
+        ),
+        contact_advance=blend(
+            legacy.contact_advance,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_CONTACT_ADVANCE", 0.025),
+        ),
+        contact_ramp_distance=risk
+        * float(getattr(cfg, "CLUTTER_PUSH_CONTACT_RAMP_DISTANCE", 0.012)),
+        terminal_taper_distance=blend(
+            legacy.terminal_taper_distance,
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_HIGH_LEVERAGE_TERMINAL_TAPER_DISTANCE",
+                0.022,
+            ),
+        ),
+        loading_ratio=blend(
+            legacy.loading_ratio,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_LOADING_RATIO", 1.02),
+        ),
+        loading_delta=blend(
+            legacy.loading_delta,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_LOADING_DELTA", 0.10),
+        ),
+        release_ratio=blend(
+            legacy.release_ratio,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_RELEASE_RATIO", 0.92),
+        ),
+        loading_relax_blend=blend(
+            legacy.loading_relax_blend,
+            getattr(cfg, "CLUTTER_PUSH_HIGH_LEVERAGE_RELAX_BLEND", 0.45),
+        ),
+    )
+
+
 def terminal_effort_envelope(
     sliding_effort: float,
     remaining: float,
     taper_distance: float,
     terminal_ratio: float,
+    baseline_effort: float = 0.0,
 ) -> float:
     """Decrease allowable effort from sliding level to just below friction.
 
@@ -930,8 +2229,13 @@ def terminal_effort_envelope(
 
     # 终点目标严格小于滑动阶段的努力量估计，避免撤离前继续推动物块。
     friction = max(float(sliding_effort), 1e-6)
+    baseline = float(np.clip(float(baseline_effort), 0.0, friction))
     ratio = float(np.clip(float(remaining) / max(float(taper_distance), 1e-9), 0.0, 1.0))
-    terminal = friction * float(np.clip(terminal_ratio, 0.0, 0.999))
+    # Only the contact-induced excess may be reduced below the sliding value.
+    # The pose-dependent no-contact baseline remains physically necessary.
+    # 只衰减高于空载基线的接触增量；姿态相关的空载努力量仍是物理必需项。
+    excess = max(friction - baseline, 0.0)
+    terminal = baseline + excess * float(np.clip(terminal_ratio, 0.0, 0.999))
     return terminal + (friction - terminal) * ratio
 
 
@@ -967,6 +2271,38 @@ def bounded_lag_low_resistance_progress(
     return min(configured, max(float(motion_confirmation_distance), 0.0))
 
 
+def update_blocker_started_moving(
+    already_started: bool,
+    motion_state: str,
+    actual_motion: float | None = None,
+    motion_threshold: float = cfg.CLUTTER_PUSH_PRIVILEGED_MIN_MOTION,
+) -> bool:
+    """Return the sticky transition from startup loading to coupled motion.
+
+    Inputs / 输入:
+        Previous switch state, the observable/privileged motion-state label,
+        and optional simulator displacement used only by the privileged
+        execution adapter.
+
+    Output / 输出:
+        Once sliding has been observed, returns ``True`` for the rest of the
+        push. A later loading spike cannot reset the switch.
+
+    中文：这是一个粘性开关。电流残差状态报告滑动，或仿真特权反馈
+    确认障碍已移动后，本次推动始终保持 ``True``。后续推力再次升高
+    不会把系统退回“障碍未移动”状态。
+    """
+
+    if bool(already_started):
+        return True
+    if str(motion_state) in {"sliding", "low_resistance_progress", "sliding_truth"}:
+        return True
+    return bool(
+        actual_motion is not None
+        and float(actual_motion) >= max(float(motion_threshold), 0.0)
+    )
+
+
 @dataclass
 class EffortMotionObserver:
     """Infer push loading and sliding from robot actuator effort only.
@@ -989,6 +2325,7 @@ class EffortMotionObserver:
     baseline_samples: list[float] = field(default_factory=list)
     baseline: float | None = None
     effort_peak: float = 0.0
+    contact_effort_peak: float = 0.0
     loading_projection: float | None = None
     release_count: int = 0
     sliding_effort_samples: list[float] = field(default_factory=list)
@@ -1043,16 +2380,28 @@ class EffortMotionObserver:
         if self.baseline is None:
             samples = self.baseline_samples[-20:]
             self.baseline = float(np.median(samples)) if samples else max(effort_max, 1e-6)
-        if self.state == "free":
-            loading_level = max(
-                self.baseline * float(self.loading_ratio),
-                self.baseline + float(self.loading_delta),
-            )
+        self.contact_effort_peak = max(self.contact_effort_peak, effort_max)
+        loading_level = max(
+            self.baseline * float(self.loading_ratio),
+            self.baseline + float(self.loading_delta),
+        )
+        if self.state in {"free", "low_resistance_progress"}:
+            # A low-resistance start may encounter higher friction later. The
+            # old one-way state machine ignored that late load and kept pushing
+            # with accumulated position error. Re-enter loading so the runtime
+            # compliance branch can yield before force continues to grow.
+            # 低阻启动后仍可能遇到更高摩擦。旧单向状态机忽略后续加载，
+            # 导致位置误差持续积累；现在重新进入 loading，让执行器及时顺应。
             if effort_max >= loading_level:
                 self.state = "loading"
                 self.effort_peak = effort_max
                 self.loading_projection = projection
-            elif projection >= self.contact_projection + float(self.low_resistance_progress):
+                self.release_count = 0
+            elif (
+                self.state == "free"
+                and projection
+                >= self.contact_projection + float(self.low_resistance_progress)
+            ):
                 # Reaching useful progress without crossing the static-load
                 # threshold is itself evidence of a low-resistance slide. The
                 # previous baseline*clear_ratio ceiling rejected real motion
@@ -1076,6 +2425,20 @@ class EffortMotionObserver:
             self.sliding_effort_samples.append(effort_max)
             self.sliding_effort_samples = self.sliding_effort_samples[-30:]
         return self.state
+
+    def contact_effort_rise(self) -> float:
+        """Return peak contact-zone effort above the no-contact baseline.
+
+        Output / 输出:
+            Non-negative motor-effort increase measured after entering the
+            planned contact zone. No object pose or contact truth is read.
+            进入计划接触区后，电机努力量相对空载基线的非负增量；
+            不读取物体位姿或接触真值。
+        """
+
+        if self.baseline is None:
+            return 0.0
+        return max(float(self.contact_effort_peak) - float(self.baseline), 0.0)
 
     def sliding_effort_estimate(self, current_effort: float | None = None) -> float:
         """Estimate the effort needed to sustain sliding from robot signals.
@@ -1108,6 +2471,8 @@ def planned_contact_from_observation(
     projection: float,
     required_projection: float | None,
     motion_state: str,
+    contact_effort_rise: float | None = None,
+    minimum_effort_rise: float = 0.0,
 ) -> bool:
     """Confirm planned contact from TCP geometry and motor loading evidence.
 
@@ -1137,11 +2502,21 @@ def planned_contact_from_observation(
     if required_projection is None:
         return False
     reached = float(projection) >= float(required_projection)
-    return reached and str(motion_state) in {
-        "loading",
-        "sliding",
-        "low_resistance_progress",
-    }
+    if not reached:
+        return False
+    state = str(motion_state)
+    if state in {"loading", "sliding"}:
+        return True
+    if state != "low_resistance_progress":
+        return False
+    # Low-resistance TCP travel is accepted only when it also carries a small
+    # observable load increase. Otherwise an inaccurate virtual contact point
+    # could advance through empty space and falsely report object motion.
+    # 低阻力 TCP 前进只有在同时观测到小幅加载增量时才能确认接触；
+    # 否则虚拟接触点可能只是穿过空间，并未真正推动障碍。
+    if contact_effort_rise is None:
+        return float(minimum_effort_rise) <= 0.0
+    return float(contact_effort_rise) >= max(float(minimum_effort_rise), 0.0)
 
 
 # Guarded joint-path controller / 带守卫的关节路径控制器
@@ -1179,1454 +2554,45 @@ def _step_with_viewer(
         telemetry.observe(mujoco, phase)
     return eval_shapes.sync_viewer(viewer, mujoco, overlay, data)
 
+# Compatibility exports / 兼容导出
 
-def run_joint_path(
-    mujoco,
-    model,
-    data,
-    waypoints: list[np.ndarray],
-    blocker_geom_id: int,
-    hold: int = 60,
-    track_effort: bool = False,
-    step_size: float = 0.005,
-    guard_geom_ids: set[int] | list[int] | None = None,
-    allowed_contact_geom_ids: set[int] | list[int] | None = None,
-    tolerated_contact_geom_ids: set[int] | list[int] | None = None,
-    max_tolerated_penetration: float = 0.0,
-    allowed_robot_contact_geom_ids: set[int] | list[int] | None = None,
-    tolerated_robot_contact_geom_ids: set[int] | list[int] | None = None,
-    stop_direction: np.ndarray | None = None,
-    stop_projection: float | None = None,
-    stop_site_name: str = "gripperframe",
-    initial_advance: float = 1.0,
-    min_advance: float | None = None,
-    max_advance: float = 1.0,
-    contact_advance: float | None = None,
-    effort_abort_residual: float | None = None,
-    effort_slow_residual: float | None = None,
-    effort_monitor: StateConditionedEffortMonitor | None = None,
-    learn_effort_baseline: bool = False,
-    effort_feedback: bool = False,
-    contact_projection: float | None = None,
-    motion_confirmation_distance: float | None = None,
-    require_planned_contact: bool = False,
-    required_contact_projection: float | None = None,
-    terminal_force_taper: bool = False,
-    settle_tracking_max: float | None = None,
-    settle_samples: int = 1,
-    phase: str = "path",
-    viewer=None,
-    overlay=None,
-    telemetry: PushExecutionTelemetry | None = None,
-) -> dict[str, object]:
-    """Implement the module's run joint path operation.
-
-    实现本模块的`run``joint`路径功能。
+def __getattr__(name: str):
+    """Resolve execution entry points moved to focused modules.
 
     English contract / 英文契约:
-        Purpose: ``run_joint_path`` implements the run joint path step.
-        Inputs: robot path and safety guards, a state-conditioned effort
-        monitor, planned contact geometry, and optional viewer telemetry.
-        Output: Returns ``dict[str, object]``.
-        Flow: directly calls ``telemetry.begin_phase``, ``model.site``, ``np.asarray``, ``np.linalg.norm``, ``EffortMotionObserver``, ``float``; contains 39 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
+        Input: historical attribute name.
+        Output: the unchanged implementation function from its new module.
+        Failure: ``AttributeError`` for every unrelated name.
 
     中文契约：
-        用途：``run_joint_path`` 实现`run``joint`路径步骤。
-        输入：机器人路径与安全守卫、状态相关努力量监视器、计划接触几何和
-        可选录像遥测。
-        输出：返回 ``dict[str, object]``。
-        流程：直接调用 ``telemetry.begin_phase``、``model.site``、``np.asarray``、``np.linalg.norm``、``EffortMotionObserver``、``float``；包含 39 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
+        输入：历史执行函数名称。
+        输出：迁移后独立模块中的原实现函数。
+        失败：其它名称抛出 ``AttributeError``。
     """
-    fmax = 0.0
-    effort_residual_peak = 0.0
-    if telemetry is not None:
-        telemetry.begin_phase(phase)
-    contact_tracking = bool(
-        stop_direction is not None and stop_projection is not None
-    )
-    stop_dir = None if stop_direction is None else np.asarray(stop_direction, dtype=float)[:2]
-    if stop_dir is not None:
-        stop_dir = stop_dir / (np.linalg.norm(stop_dir) + 1e-9)
-    effort_observer = None
-    planned_contact_confirmed = not bool(require_planned_contact)
-    if effort_feedback and contact_tracking and contact_projection is not None:
-        effort_observer = EffortMotionObserver(
-            float(contact_projection),
-            low_resistance_progress=bounded_lag_low_resistance_progress(
-                motion_confirmation_distance
-            ),
-        )
-    taper_enabled = bool(
-        terminal_force_taper
-        and effort_observer is not None
-        and contact_tracking
-        and stop_dir is not None
-        and stop_projection is not None
-        and getattr(cfg, "CLUTTER_PUSH_FORCE_TAPER_ENABLED", True)
-    )
-    taper_distance = float(getattr(cfg, "CLUTTER_PUSH_TERMINAL_TAPER_DISTANCE", 0.012))
-    terminal_min_advance = float(getattr(cfg, "CLUTTER_PUSH_TERMINAL_MIN_ADVANCE", 0.02))
-    contact_advance = float(
-        getattr(cfg, "CLUTTER_PUSH_CONTACT_ADVANCE", 0.08)
-        if contact_advance is None
-        else contact_advance
-    )
-    effort_abort_residual = float(
-        cfg.CLUTTER_PUSH_EFFORT_ABORT_RESIDUAL
-        if effort_abort_residual is None
-        else effort_abort_residual
-    )
-    effort_slow_residual = float(
-        cfg.CLUTTER_PUSH_EFFORT_SLOW_RESIDUAL
-        if effort_slow_residual is None
-        else effort_slow_residual
-    )
 
-    def sample_effort(projection: float | None = None) -> tuple[float, float]:
-        """Read observable effort and optionally grow the no-contact baseline.
+    if name == "run_joint_path":
+        from push_path_controller import run_joint_path
 
-        读取可观测努力量，并在规划几何仍位于接触区之前时扩充无接触基线。
+        return run_joint_path
+    if name == "execute_push_plan":
+        from push_plan_executor import execute_push_plan
 
-        English contract / 英文契约:
-            Purpose: sample effort residual and optionally learn a safe baseline.
-            Inputs: optional current TCP projection.
-            Output: residual L2 and maximum values.
-            Side effects: may append calibration data and update the peak.
-
-        中文契约：
-            用途：采样努力量残差，并可选择学习安全基线。
-            输入：可选的当前 TCP 投影。
-            输出：残差 L2 与最大值。
-            副作用：可能追加标定数据并更新峰值。
-        """
-
-        nonlocal effort_residual_peak
-        if effort_monitor is None:
-            return motor_effort_proxy(data)
-        before_contact = (
-            effort_observer is None
-            or projection is None
-            or not effort_observer.in_contact_zone(float(projection))
-        )
-        if learn_effort_baseline and before_contact:
-            effort_monitor.add_baseline(data)
-        residual_l2, residual_max = effort_monitor.residual(data)
-        effort_residual_peak = max(effort_residual_peak, residual_max)
-        return residual_l2, residual_max
-
-    def audit_force() -> float:
-        """Read simulator force solely for the returned offline audit fields.
-
-        仅读取用于返回结果和录像的仿真力；调用结果不得进入控制判断。
-
-        English contract / 英文契约:
-            Purpose: obtain display-only simulator force.
-            Inputs: enclosing execution state.
-            Output: audit force scalar.
-            Side effects: none.
-
-        中文契约：
-            用途：取得仅供显示的仿真接触力。
-            输入：外层执行状态。
-            输出：审计力标量。
-            副作用：无。
-        """
-
-        if telemetry is not None:
-            return float(telemetry.force)
-        return float(
-            simulator_contact_force_for_audit(
-                mujoco,
-                model,
-                data,
-                blocker_geom_id,
-            )
-        )
-
-    def safety_abort(contacts: list[str]) -> dict[str, object]:
-        """Return a generic stop signal; geom labels remain offline evidence.
-
-        返回不包含物体身份决策含义的统一安全停机信号；geom 标签只保存在
-        离线审计字段中。
-
-        English contract / 英文契约:
-            Purpose: convert privileged contact details into a generic stop.
-            Inputs: offline contact labels from the safety guard.
-            Output: generic safety-abort result.
-            Side effects: none.
-
-        中文契约：
-            用途：把特权接触细节转换为统一停机信号。
-            输入：安全守卫生成的离线接触标签。
-            输出：统一安全停机结果。
-            副作用：无。
-        """
-
-        return {
-            "status": "safety_abort",
-            "force": fmax,
-            "contacts": [],
-            "offline_safety_contacts": list(contacts),
-            "phase": phase,
-            "safety_phase": phase,
-            "stop_reason": "unauthorized_contact_guard",
-            "effort_residual_peak": effort_residual_peak,
-        }
-
-    def terminal_release(stop_reason: str) -> dict[str, object]:
-        """Relax position-control effort at the endpoint without object truth.
-
-        English contract / 英文契约:
-            Purpose: ``run_joint_path.terminal_release`` implements the terminal release step.
-            Inputs: ``stop_reason``.
-            Output: Returns ``dict[str, object]``.
-            Flow: directly calls ``motor_effort_proxy``, ``effort_observer.sliding_effort_estimate``, ``float``, ``getattr``, ``np.clip``, ``max``; contains 11 decision/iteration nodes.
-            Side effects: may update mutable inputs or runtime objects.
-
-        中文契约：
-            用途：``run_joint_path.terminal_release`` 实现`terminal``release`步骤。
-            输入：``stop_reason``。
-            输出：返回 ``dict[str, object]``。
-            流程：直接调用 ``motor_effort_proxy``、``effort_observer.sliding_effort_estimate``、``float``、``getattr``、``np.clip``、``max``；包含 11 个判断或循环节点。
-            副作用：可能更新可变输入或运行时对象。
-        """
-
-        nonlocal fmax
-        assert effort_observer is not None and contact_tracking and stop_dir is not None
-        projection = float(
-            push_contact_position(model, data, stop_site_name)[:2] @ stop_dir
-        )
-        _, effort_now = sample_effort(projection)
-        sliding_effort = effort_observer.sliding_effort_estimate(effort_now)
-        effort_target = sliding_effort * float(
-            getattr(cfg, "CLUTTER_PUSH_TERMINAL_EFFORT_RATIO", 0.95)
-        )
-        if telemetry is not None:
-            telemetry.effort_target = effort_target
-            telemetry.stop_reason = "terminal_effort_release"
-        blend = float(np.clip(getattr(cfg, "CLUTTER_PUSH_TERMINAL_RELEASE_BLEND", 0.55), 0.0, 1.0))
-        stable_needed = max(int(getattr(cfg, "CLUTTER_PUSH_TERMINAL_STABLE_SAMPLES", 4)), 1)
-        max_steps = max(int(getattr(cfg, "CLUTTER_PUSH_TERMINAL_RELEASE_STEPS", 40)), stable_needed)
-        stable = 0
-        release_steps = 0
-        for release_steps in range(1, max_steps + 1):
-            if effort_now > effort_target:
-                data.ctrl[:5] = data.qpos[:5] + blend * (data.ctrl[:5] - data.qpos[:5])
-                stable = 0
-            if not _step_with_viewer(
-                mujoco,
-                model,
-                data,
-                viewer=viewer,
-                overlay=overlay,
-                telemetry=telemetry,
-                phase=phase,
-            ):
-                return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
-            force = audit_force()
-            fmax = max(fmax, force)
-            if guard_geom_ids is not None:
-                contacts = guarded_robot_contacts(
-                    model,
-                    data,
-                    guard_geom_ids,
-                    allowed_contact_geom_ids,
-                    tolerated_contact_geom_ids,
-                    max_tolerated_penetration,
-                    allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                    tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                )
-                if contacts:
-                    return safety_abort(contacts)
-            projection = float(
-                push_contact_position(model, data, stop_site_name)[:2] @ stop_dir
-            )
-            _, effort_now = sample_effort(projection)
-            if (
-                track_effort
-                and effort_monitor is not None
-                and effort_monitor.ready
-                and effort_now > effort_abort_residual
-            ):
-                return {
-                    "status": "push_effort_limit",
-                    "force": fmax,
-                    "contacts": [],
-                    "phase": phase,
-                    "stop_reason": "state_conditioned_effort_residual",
-                    "effort_residual_peak": effort_residual_peak,
-                }
-            if effort_now <= effort_target:
-                stable += 1
-                if stable >= stable_needed:
-                    break
-            else:
-                stable = 0
-
-        projection = float(
-            push_contact_position(model, data, stop_site_name)[:2] @ stop_dir
-        )
-        position_error = float(stop_projection) - projection
-        position_tolerance = float(
-            getattr(cfg, "CLUTTER_PUSH_TERMINAL_POSITION_TOLERANCE", 0.0015)
-        )
-        if stable < stable_needed:
-            status = "terminal_effort_not_released"
-        elif abs(position_error) > position_tolerance:
-            status = "terminal_position_drift"
-        else:
-            status = "ok"
-        return {
-            "status": status,
-            "force": fmax,
-            "contacts": [],
-            "phase": phase,
-            "stopped_early": False,
-            "stop_reason": stop_reason if status == "ok" else status,
-            "motion_state": effort_observer.state,
-            "effort_baseline": effort_observer.baseline,
-            "effort_peak": effort_observer.effort_peak,
-            "sliding_effort_estimate": sliding_effort,
-            "terminal_effort_target": effort_target,
-            "terminal_effort_final": effort_now,
-            "terminal_release_steps": release_steps,
-            "terminal_position_error": position_error,
-            "effort_residual_peak": effort_residual_peak,
-            "effort_baseline_samples": (
-                len(effort_monitor.states) if effort_monitor is not None else 0
-            ),
-            "planned_contact_confirmed": planned_contact_confirmed,
-        }
-    for waypoint in waypoints:
-        cur = data.ctrl[:6].copy()
-        tgt = np.asarray(waypoint, dtype=float)
-        n = max(int(np.abs(tgt - cur).max() / step_size), 1)
-        i = 0.0
-        advance_floor = float(cfg.CLUTTER_MIN_ADVANCE if min_advance is None else min_advance)
-        advance_ceiling = float(np.clip(max_advance, advance_floor, 1.0))
-        advance = float(np.clip(initial_advance, advance_floor, advance_ceiling))
-        while i < n:
-            active_floor = advance_floor
-            active_ceiling = advance_ceiling
-            remaining = None
-            if taper_enabled:
-                # 只使用夹爪位姿和电机努力量闭环；物块真值仅写入离线遥测。
-                projection = float(
-                    push_contact_position(model, data, stop_site_name)[:2]
-                    @ stop_dir
-                )
-                remaining = float(stop_projection) - projection
-                if remaining <= taper_distance:
-                    active_floor = min(active_floor, terminal_min_advance)
-                    active_ceiling = min(
-                        active_ceiling,
-                        terminal_push_advance_cap(
-                            remaining,
-                            taper_distance,
-                            initial_advance,
-                            terminal_min_advance,
-                        ),
-                    )
-                    advance = min(advance, active_ceiling)
-            if effort_observer is not None:
-                projection = float(
-                    push_contact_position(model, data, stop_site_name)[:2]
-                    @ stop_dir
-                )
-                if effort_observer.in_contact_zone(projection):
-                    advance = min(advance, contact_advance, active_ceiling)
-            i = min(i + advance, n)
-            r = i / n
-            smooth = r * r * (3.0 - 2.0 * r)
-            data.ctrl[:6] = cur + (tgt - cur) * smooth
-            if not _step_with_viewer(
-                mujoco,
-                model,
-                data,
-                viewer=viewer,
-                overlay=overlay,
-                telemetry=telemetry,
-                phase=phase,
-            ):
-                return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
-            force = audit_force()
-            fmax = max(fmax, force)
-            projection = (
-                float(
-                    push_contact_position(model, data, stop_site_name)[:2]
-                    @ stop_dir
-                )
-                if stop_dir is not None
-                else None
-            )
-            _, effort_max = sample_effort(projection)
-            if (
-                track_effort
-                and effort_monitor is not None
-                and effort_monitor.ready
-                and effort_max > effort_abort_residual
-            ):
-                return {
-                    "status": "push_effort_limit",
-                    "force": fmax,
-                    "contacts": [],
-                    "phase": phase,
-                    "stopped_early": True,
-                    "stop_reason": "state_conditioned_effort_residual",
-                    "effort_residual_peak": effort_residual_peak,
-                    "effort_baseline_samples": len(effort_monitor.states),
-                }
-            if guard_geom_ids is not None:
-                contacts = guarded_robot_contacts(
-                    model,
-                    data,
-                    guard_geom_ids,
-                    allowed_contact_geom_ids,
-                    tolerated_contact_geom_ids,
-                    max_tolerated_penetration,
-                    allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                    tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                )
-                if contacts:
-                    return safety_abort(contacts)
-            if track_effort and effort_max > effort_slow_residual:
-                advance = max(advance * cfg.CLUTTER_SLOW_FACTOR, active_floor)
-            else:
-                advance = min(advance * cfg.CLUTTER_RECOVER_FACTOR, active_ceiling)
-            if effort_observer is not None:
-                assert projection is not None
-                inferred_state = effort_observer.update(projection, effort_max)
-                if telemetry is not None:
-                    telemetry.motion_state = inferred_state
-                if require_planned_contact and planned_contact_from_observation(
-                    projection,
-                    required_contact_projection,
-                    inferred_state,
-                ):
-                    planned_contact_confirmed = True
-                if (
-                    require_planned_contact
-                    and not planned_contact_confirmed
-                    and required_contact_projection is not None
-                    and projection >= float(required_contact_projection)
-                ):
-                    return {
-                        "status": "planned_contact_unconfirmed",
-                        "force": fmax,
-                        "contacts": [],
-                        "phase": phase,
-                        "stopped_early": True,
-                        "stop_reason": "no_effort_loading_at_planned_contact",
-                        "motion_state": inferred_state,
-                        "effort_residual_peak": effort_residual_peak,
-                        "effort_baseline_samples": (
-                            len(effort_monitor.states)
-                            if effort_monitor is not None
-                            else 0
-                        ),
-                        "planned_contact_confirmed": False,
-                    }
-                if motion_confirmation_distance is not None:
-                    confirmation_margin = float(
-                        getattr(cfg, "CLUTTER_PUSH_BOUNDED_LAG_CONFIRMATION_MARGIN", 0.004)
-                    )
-                    confirmation_projection = (
-                        float(effort_observer.contact_projection)
-                        + max(float(motion_confirmation_distance), 0.0)
-                        + max(confirmation_margin, 0.0)
-                    )
-                    if (
-                        projection >= confirmation_projection
-                        and inferred_state not in {"sliding", "low_resistance_progress"}
-                    ):
-                        return {
-                            "status": "push_motion_unconfirmed",
-                            "force": fmax,
-                            "contacts": [],
-                            "phase": phase,
-                            "stopped_early": True,
-                            "motion_state": inferred_state,
-                            "effort_baseline": effort_observer.baseline,
-                            "effort_peak": effort_observer.effort_peak,
-                            "effort_residual_peak": effort_residual_peak,
-                            "motion_confirmation_distance": float(
-                                motion_confirmation_distance
-                            ),
-                        }
-                if taper_enabled:
-                    remaining = float(stop_projection) - projection
-                    if remaining <= taper_distance:
-                        sliding_effort = effort_observer.sliding_effort_estimate(effort_max)
-                        effort_target = terminal_effort_envelope(
-                            sliding_effort,
-                            remaining,
-                            taper_distance,
-                            float(getattr(cfg, "CLUTTER_PUSH_TERMINAL_EFFORT_RATIO", 0.95)),
-                        )
-                        if telemetry is not None:
-                            telemetry.effort_target = effort_target
-                        if effort_max > effort_target:
-                            advance = max(advance * cfg.CLUTTER_SLOW_FACTOR, terminal_min_advance)
-                if (
-                    inferred_state in {"sliding", "low_resistance_progress"}
-                    and bool(getattr(cfg, "CLUTTER_PUSH_STOP_ON_MOTION_INFERENCE", False))
-                ):
-                    return {
-                        "status": "ok",
-                        "force": fmax,
-                        "contacts": [],
-                        "phase": phase,
-                        "stopped_early": True,
-                        "motion_state": inferred_state,
-                        "effort_baseline": effort_observer.baseline,
-                        "effort_peak": effort_observer.effort_peak,
-                        "effort_residual_peak": effort_residual_peak,
-                        "planned_contact_confirmed": planned_contact_confirmed,
-                    }
-            if contact_tracking and stop_dir is not None and stop_projection is not None:
-                site_xy = push_contact_position(
-                    model, data, stop_site_name
-                )[:2]
-                if float(site_xy @ stop_dir) >= float(stop_projection):
-                    if taper_enabled:
-                        return terminal_release("planned_projection_effort_released")
-                    return {
-                        "status": "ok",
-                        "force": fmax,
-                        "contacts": [],
-                        "phase": phase,
-                        "stopped_early": False,
-                        "stop_reason": "planned_projection",
-                        "motion_state": effort_observer.state if effort_observer is not None else "unobserved",
-                        "effort_baseline": effort_observer.baseline if effort_observer is not None else None,
-                        "effort_peak": effort_observer.effort_peak if effort_observer is not None else None,
-                        "effort_residual_peak": effort_residual_peak,
-                        "planned_contact_confirmed": planned_contact_confirmed,
-                    }
-    if taper_enabled:
-        projection = float(
-            push_contact_position(model, data, stop_site_name)[:2] @ stop_dir
-        )
-        position_error = float(stop_projection) - projection
-        position_tolerance = float(
-            getattr(cfg, "CLUTTER_PUSH_TERMINAL_POSITION_TOLERANCE", 0.0015)
-        )
-        if abs(position_error) <= position_tolerance:
-            return terminal_release("path_complete_effort_released")
-        return {
-            "status": "push_endpoint_shortfall" if position_error > 0.0 else "push_endpoint_overshoot",
-            "force": fmax,
-            "contacts": [],
-            "phase": phase,
-            "stopped_early": False,
-            "stop_reason": "terminal_position_error",
-            "motion_state": effort_observer.state,
-            "effort_baseline": effort_observer.baseline,
-            "effort_peak": effort_observer.effort_peak,
-            "terminal_position_error": position_error,
-            "planned_contact_confirmed": planned_contact_confirmed,
-        }
-    settled_count = 0
-    settled = settle_tracking_max is None
-    for _ in range(hold):
-        if not _step_with_viewer(
-            mujoco,
-            model,
-            data,
-            viewer=viewer,
-            overlay=overlay,
-            telemetry=telemetry,
-            phase=phase,
-        ):
-            return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
-        force = audit_force()
-        fmax = max(fmax, force)
-        projection = (
-            float(
-                push_contact_position(model, data, stop_site_name)[:2]
-                @ stop_dir
-            )
-            if stop_dir is not None
-            else None
-        )
-        _, effort_max = sample_effort(projection)
-        if (
-            track_effort
-            and effort_monitor is not None
-            and effort_monitor.ready
-            and effort_max > effort_abort_residual
-        ):
-            return {
-                "status": "push_effort_limit",
-                "force": fmax,
-                "contacts": [],
-                "phase": phase,
-                "stop_reason": "state_conditioned_effort_residual",
-                "effort_residual_peak": effort_residual_peak,
-                "effort_baseline_samples": len(effort_monitor.states),
-            }
-        if guard_geom_ids is not None:
-            contacts = guarded_robot_contacts(
-                model,
-                data,
-                guard_geom_ids,
-                allowed_contact_geom_ids,
-                tolerated_contact_geom_ids,
-                max_tolerated_penetration,
-                allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-            )
-            if contacts:
-                return safety_abort(contacts)
-        if settle_tracking_max is not None:
-            _, tracking_max = joint_tracking_error(data)
-            if tracking_max <= float(settle_tracking_max):
-                settled_count += 1
-                if settled_count >= max(int(settle_samples), 1):
-                    settled = True
-                    break
-            else:
-                settled_count = 0
-    if not settled:
-        tracking_errors = np.asarray(
-            data.ctrl[:5] - data.qpos[:5],
-            dtype=float,
-        )
-        tracking_joint_index = int(np.argmax(np.abs(tracking_errors)))
-        return {
-            "status": f"{phase}_unsettled",
-            "force": fmax,
-            "contacts": [],
-            "phase": phase,
-            "stopped_early": False,
-            "tracking_l2": float(np.linalg.norm(tracking_errors)),
-            "tracking_max": float(np.max(np.abs(tracking_errors), initial=0.0)),
-            "tracking_joint_index": tracking_joint_index,
-            "tracking_errors": tracking_errors.tolist(),
-            "tracking_target_q": np.asarray(data.ctrl[:5], dtype=float).tolist(),
-            "tracking_actual_q": np.asarray(data.qpos[:5], dtype=float).tolist(),
-            "tracking_actuator_force": np.asarray(
-                data.actuator_force[:5],
-                dtype=float,
-            ).tolist(),
-        }
-    return {
-        "status": "ok",
-        "force": fmax,
-        "contacts": [],
-        "phase": phase,
-        "stopped_early": False,
-        "motion_state": effort_observer.state if effort_observer is not None else "unobserved",
-        "effort_baseline": effort_observer.baseline if effort_observer is not None else None,
-        "effort_peak": effort_observer.effort_peak if effort_observer is not None else None,
-        "effort_residual_peak": effort_residual_peak,
-        "effort_baseline_samples": (
-            len(effort_monitor.states) if effort_monitor is not None else 0
-        ),
-    }
+        return execute_push_plan
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# Push phase orchestration and result contract / 推动阶段编排与结果契约
-
-
-def run_group_push_unload(
-    mujoco,
-    model,
-    data,
-    unload_waypoints: tuple[np.ndarray, ...] | list[np.ndarray],
-    blocker_geom_id: int,
-    guard_geom_ids: set[int],
-    push_contact_geom_ids: set[int],
-    forbidden_push_contact_geom_ids: set[int],
-    effort_monitor: StateConditionedEffortMonitor,
-    viewer=None,
-    overlay=None,
-    telemetry: PushExecutionTelemetry | None = None,
-) -> dict[str, object]:
-    """Run a planned endpoint unload and prove release before strict retreat.
-
-    The input waypoints are planned near the completed push endpoint: a short
-    local reverse followed by a local lift. During this unload only, the
-    selected blocker may keep shallow contact with either gripper root. The
-    target, passive blockers, and every other robot surface remain protected.
-    At the final lifted pose the function performs one strict contact check;
-    normal retreat may start only when it is empty. Decisions use robot
-    contacts and motor effort, never object pose.
-
-    输入是已在推动终点附近规划好的局部反向位姿和局部抬升位姿。仅在这段
-    卸载中，当前被推动障碍可以与任一夹爪根部保持极浅接触；目标、被动
-    障碍和其它机械结构仍受保护。到达最终抬升位姿后执行零容忍接触检查，
-    确认完全脱离后才允许正常退让。控制判断只使用机器人接触和电机努力量，
-    不读取物体位姿真值。
-
-    Returns / 返回:
-        The normal ``run_joint_path`` result plus ``release_confirmed``.
-        ``unload_not_released`` means the reverse path completed but a guarded
-        object still touches the robot.
+def __dir__() -> list[str]:
+    """Include moved execution names in interactive inspection.
 
     English contract / 英文契约:
-        Purpose: safely remove residual load after a coupled-blocker push.
-        Inputs: MuJoCo robot state, validated endpoint unload waypoints, the
-        selected blocker, observed-object guards, and gripper contact sets.
-        Output: a path result with an explicit contact-release verdict.
-        Flow: identify both root collision geoms, follow the endpoint-local
-        unload under shallow selected-blocker tolerance, then perform a
-        zero-tolerance contact check.
-        Side effects: advances the robot simulation and updates telemetry.
+        Input: none.
+        Output: module names plus the two compatibility execution names.
+        Side effects: none.
 
     中文契约：
-        用途：在相邻障碍整体推动后安全释放残余载荷。
-        输入：MuJoCo 机器人状态、已验证的终点局部卸载路点、当前障碍、观测物体
-        守卫和夹爪接触集合。
-        输出：带明确脱离判定的路径执行结果。
-        流程：识别两侧根部碰撞几何，在仅容许当前障碍极浅接触的条件下
-        执行局部卸载，最后执行零容忍接触检查。
-        副作用：推进机器人仿真并更新遥测。
+        输入：无。
+        输出：模块现有名称以及两个兼容执行入口名称。
+        副作用：无。这样 ``dir(push_execution)`` 仍显示迁移前的执行入口。
     """
 
-    unload_root_ids = {
-        int(geom_id)
-        for geom_id in forbidden_push_contact_geom_ids
-        if model.geom(geom_id).name in {"fixed_root_col", "moving_root_col"}
-    }
-    result = run_joint_path(
-        mujoco,
-        model,
-        data,
-        [
-            np.asarray(q, dtype=np.float64).copy()
-            for q in unload_waypoints
-        ],
-        blocker_geom_id,
-        hold=8,
-        track_effort=True,
-        step_size=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_STEP", 0.001)),
-        guard_geom_ids=guard_geom_ids,
-        allowed_contact_geom_ids={int(blocker_geom_id)},
-        allowed_robot_contact_geom_ids=push_contact_geom_ids,
-        tolerated_contact_geom_ids={int(blocker_geom_id)},
-        tolerated_robot_contact_geom_ids=unload_root_ids,
-        max_tolerated_penetration=float(
-            getattr(cfg, "ADJACENT_GROUP_UNLOAD_ROOT_GRAZE_TOLERANCE", 0.0002)
-        ),
-        effort_abort_residual=float(
-            cfg.ADJACENT_GROUP_PUSH_EFFORT_ABORT_RESIDUAL
-        ),
-        effort_monitor=effort_monitor,
-        phase="unload",
-        viewer=viewer,
-        overlay=overlay,
-        telemetry=telemetry,
-    )
-    if result["status"] != "ok":
-        return {**result, "release_confirmed": False}
-
-    release_contacts = guarded_robot_contacts(
-        model,
-        data,
-        guard_geom_ids,
-    )
-    if release_contacts:
-        return {
-            **result,
-            "status": "safety_abort",
-            "contacts": [],
-            "offline_safety_contacts": release_contacts,
-            "safety_phase": "unload",
-            "stop_reason": "strict_contact_release_failed",
-            "release_confirmed": False,
-        }
-    return {
-        **result,
-        "stop_reason": "strict_contact_release_confirmed",
-        "release_confirmed": True,
-    }
-
-
-def _push_result(
-    plan: PushPlan,
-    telemetry: PushExecutionTelemetry,
-    errors: tuple[float, ...],
-    *,
-    status: object,
-    force: float,
-    approach_force: float,
-    push_force: float,
-    contacts: object,
-    extra: dict[str, object] | None = None,
-) -> dict[str, object]:
-    """Build the shared execution result without changing legacy fields.
-
-    输入为计划、遥测、IK 误差和当前阶段结果；输出保持原有字典契约。
-    ``extra`` 仅用于 precontact 或完整 push 阶段的附加审计字段。
-
-    English contract / 英文契约:
-        Purpose: ``_push_result`` implements the push result step.
-        Inputs: ``plan``, ``telemetry``, ``errors``, ``status``, ``force``, ``approach_force``, ``push_force``, ``contacts``, ``extra``.
-        Output: Returns ``dict[str, object]``.
-        Flow: directly calls ``list``, ``plan.direction.tolist``, ``float``, ``plan.affected_region[0].tolist``, ``plan.affected_region[1].tolist``, ``dict``; contains 1 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``_push_result`` 实现推动结果步骤。
-        输入：``plan``、``telemetry``、``errors``、``status``、``force``、``approach_force``、``push_force``、``contacts``、``extra``。
-        输出：返回 ``dict[str, object]``。
-        流程：直接调用 ``list``、``plan.direction.tolist``、``float``、``plan.affected_region[0].tolist``、``plan.affected_region[1].tolist``、``dict``；包含 1 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-
-    result = {
-        "blocker": plan.blocker,
-        "group_members": list(plan.group_members),
-        "direct_contact_blocker": plan.direct_contact_blocker or plan.blocker,
-        "edge": plan.edge,
-        "strategy": plan.strategy,
-        "shove_distance": plan.shove_distance,
-        "direction": plan.direction.tolist(),
-        "force": float(force),
-        "approach_force": float(approach_force),
-        "push_force": float(push_force),
-        "status": status,
-        "contacts": list(contacts),
-        "ik_errors": list(errors),
-        "waypoint_errors": list(errors),
-        "affected_region": [
-            plan.affected_region[0].tolist(),
-            plan.affected_region[1].tolist(),
-        ],
-        "blocked_edges": dict(plan.blocked_edges),
-        "contact_mode": plan.contact_mode,
-        "distance_limit": plan.distance_limit,
-        "geometry_path_samples": plan.geometry_path_samples,
-        "long_stroke": bool(plan.long_stroke),
-    }
-    if extra:
-        result.update(extra)
-    result.update(telemetry.summary())
-    return result
-
-
-def execute_push_plan(
-    mujoco,
-    model,
-    data,
-    plan: PushPlan,
-    blocker_geom_id: int,
-    viewer=None,
-    overlay=None,
-    telemetry_callback=None,
-    effort_reference: StateConditionedEffortMonitor | None = None,
-) -> dict[str, object]:
-    """Execute one guarded push and return planning plus measured audit data.
-
-    ``telemetry_callback`` receives read-only video/audit data.
-    ``effort_reference`` may provide a pre-calibrated state/current library from
-    the real robot; when omitted, this episode learns no-contact samples during
-    the guarded approach.
-
-    ``telemetry_callback`` 只接收录像/审计数据。``effort_reference`` 可注入
-    真实机器人预先标定的“状态-电流”基线库；未提供时，本回合会在受守卫
-    接近路径上采集无接触样本。
-
-    English contract / 英文契约:
-        Purpose: ``execute_push_plan`` implements the execute push plan step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``plan``, ``blocker_geom_id``, ``viewer``, ``overlay``, ``telemetry_callback``.
-        Output: Returns ``dict[str, object]``.
-        Flow: directly calls ``PushExecutionTelemetry``, ``np.asarray(q, dtype=np.float64).copy``, ``np.asarray``, ``tuple``, ``float``, ``data.ctrl[:6].copy``; contains 5 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``execute_push_plan`` 实现执行推动规划步骤。
-        输入：``mujoco``、``model``、``data``、``plan``、``blocker_geom_id``、``viewer``、``overlay``、``telemetry_callback``。
-        输出：返回 ``dict[str, object]``。
-        流程：直接调用 ``PushExecutionTelemetry``、``np.asarray(q, dtype=np.float64).copy``、``np.asarray``、``tuple``、``float``、``data.ctrl[:6].copy``；包含 5 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-
-    telemetry = PushExecutionTelemetry(
-        model,
-        data,
-        plan,
-        blocker_geom_id,
-        base_overlay=overlay,
-        sample_callback=telemetry_callback,
-    )
-    effort_monitor = (
-        effort_reference
-        if effort_reference is not None
-        else StateConditionedEffortMonitor()
-    )
-    telemetry_overlay = telemetry.overlay
-    if plan.joint_waypoints is not None:
-        waypoints = [np.asarray(q, dtype=np.float64).copy() for q in plan.joint_waypoints]
-        errors = tuple(float(value) for value in (plan.waypoint_errors or ()))
-    else:
-        seed = data.ctrl[:6].copy()
-        waypoints, errors = solve_push_waypoints(
-            mujoco,
-            model,
-            plan.above_pre,
-            plan.pre,
-            plan.contact,
-            plan.end,
-            plan.height,
-            plan.direction,
-            float(plan.theta),
-            seed,
-            grip_target=plan.grip_target,
-            contact_mode=plan.contact_mode,
-        )
-    if len(waypoints) < 4:
-        telemetry.set_outcome(
-            {
-                "status": "invalid_push_waypoints",
-                "stop_reason": "invalid_push_waypoints",
-            }
-        )
-        return _push_result(
-            plan,
-            telemetry,
-            errors,
-            status="invalid_push_waypoints",
-            force=0.0,
-            approach_force=0.0,
-            push_force=0.0,
-            contacts=[],
-        )
-    q_above, q_pre, q_contact = waypoints[:3]
-    q_push_waypoints = waypoints[3:]
-    q_end = q_push_waypoints[-1]
-    transit_waypoints = [
-        np.asarray(q, dtype=np.float64).copy()
-        for q in plan.transit_waypoints
-    ]
-    transit_errors = tuple(float(value) for value in plan.transit_waypoint_errors)
-    endpoint_unload_waypoints = [
-        np.asarray(q, dtype=np.float64).copy()
-        for q in plan.endpoint_unload_waypoints
-    ]
-    endpoint_unload_errors = tuple(
-        float(value)
-        for value in plan.endpoint_unload_waypoint_errors
-    )
-    max_err = max(
-        *[float(err) for err in errors],
-        *transit_errors,
-        *endpoint_unload_errors,
-    )
-    if max_err > getattr(cfg, "CLUTTER_PUSH_IK_MAX_ERR", 0.008):
-        telemetry.set_outcome({"status": "ik_unreachable", "stop_reason": "ik_unreachable"})
-        return _push_result(
-            plan,
-            telemetry,
-            errors,
-            status="ik_unreachable",
-            force=0.0,
-            approach_force=0.0,
-            push_force=0.0,
-            contacts=[],
-        )
-
-    guard_ids = _push_guard_geom_ids(model)
-    push_contact_ids = _push_contact_geom_ids(model, plan.contact_mode)
-    forbidden_push_contact_ids = _push_forbidden_contact_geom_ids(
-        model,
-        plan.contact_mode,
-    )
-    adjacent_group_push = len(plan.group_members) > 1
-    root_graze_tolerance = 0.0 if plan.contact_mode == "fixed_root" else float(
-        getattr(
-            cfg,
-            (
-                "ADJACENT_GROUP_PUSH_ROOT_GRAZE_TOLERANCE"
-                if adjacent_group_push
-                else "CLUTTER_PUSH_ROOT_GRAZE_TOLERANCE"
-            ),
-            0.0,
-        )
-    )
-    if not push_contact_ids:
-        telemetry.set_outcome(
-            {"status": "push_contact_geom_missing", "stop_reason": "push_contact_geom_missing"}
-        )
-        return _push_result(
-            plan,
-            telemetry,
-            errors,
-            status="push_contact_geom_missing",
-            force=0.0,
-            approach_force=0.0,
-            push_force=0.0,
-            contacts=[],
-        )
-
-    def recover_after_interrupt(
-        waypoints_to_home: list[np.ndarray],
-        interrupted: dict[str, object],
-    ) -> tuple[dict[str, object], bool]:
-        """Run one guarded retreat independent of contact-object identity.
-
-        The low-level contact guard may stop the retreat, but no geom label is
-        inspected to decide what action follows. A fresh RGB-D scan is allowed
-        only after this retreat reaches HOME.
-
-        执行一次不依赖接触物体身份的受守卫回撤。底层接触守卫仍可紧急停止，
-        但后续动作不解析任何 geom 标签；只有成功回到 HOME 后才允许 RGB-D
-        重扫。
-
-        English contract / 英文契约:
-            Purpose: retreat after interruption before allowing perception.
-            Inputs: guarded waypoints to HOME and the interruption result.
-            Output: retreat result and completion boolean.
-            Side effects: advances the robot simulation.
-
-        中文契约：
-            用途：中断后先安全回撤，再允许感知重扫。
-            输入：返回 HOME 的受守卫路点和中断结果。
-            输出：回撤结果与是否完成。
-            副作用：推进机器人仿真。
-        """
-
-        if str(interrupted.get("status", "")) == "viewer_closed":
-            return {
-                "status": "not_run",
-                "contacts": [],
-                "force": 0.0,
-                "phase": "retreat",
-            }, False
-        recovery = run_joint_path(
-            mujoco,
-            model,
-            data,
-            waypoints_to_home,
-            blocker_geom_id,
-            hold=30,
-            step_size=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_STEP", 0.001)),
-            guard_geom_ids=guard_ids,
-            allowed_contact_geom_ids={int(blocker_geom_id)},
-            allowed_robot_contact_geom_ids=push_contact_ids,
-            tolerated_contact_geom_ids={int(blocker_geom_id)},
-            tolerated_robot_contact_geom_ids=forbidden_push_contact_ids,
-            max_tolerated_penetration=root_graze_tolerance,
-            effort_monitor=effort_monitor,
-            phase="retreat",
-            viewer=viewer,
-            overlay=telemetry_overlay,
-            telemetry=telemetry,
-        )
-        return recovery, recovery.get("status") == "ok"
-
-    approach = run_joint_path(
-        mujoco,
-        model,
-        data,
-        [eval_shapes.HOME, *transit_waypoints, q_above, q_pre],
-        blocker_geom_id,
-        hold=45,
-        guard_geom_ids=guard_ids,
-        tolerated_contact_geom_ids={int(blocker_geom_id)},
-        tolerated_robot_contact_geom_ids=push_contact_ids,
-        max_tolerated_penetration=float(
-            getattr(cfg, "CLUTTER_APPROACH_BLOCKER_CONTACT_TOLERANCE", 0.0)
-        ),
-        effort_monitor=effort_monitor,
-        learn_effort_baseline=True,
-        phase="approach",
-        viewer=viewer,
-        overlay=telemetry_overlay,
-        telemetry=telemetry,
-    )
-    if approach["status"] != "ok":
-        recovery, safe_retreat_complete = recover_after_interrupt(
-            [*reversed(transit_waypoints), eval_shapes.HOME],
-            approach,
-        )
-        telemetry.set_outcome(approach)
-        return _push_result(
-            plan,
-            telemetry,
-            errors,
-            status=approach["status"],
-            force=float(approach["force"]),
-            approach_force=float(approach["force"]),
-            push_force=0.0,
-            contacts=approach["contacts"],
-            extra={
-                "offline_safety_contacts": approach.get(
-                    "offline_safety_contacts",
-                    [],
-                ),
-                "safety_phase": approach.get("safety_phase"),
-                "retreat_status": recovery.get("status", "not_run"),
-                "safe_retreat_complete": safe_retreat_complete,
-                "rescan_required": safe_retreat_complete,
-                "effort_residual_peak": effort_monitor.residual_peak,
-                "effort_baseline_samples": len(effort_monitor.states),
-            },
-        )
-
-    precontact = run_joint_path(
-        mujoco,
-        model,
-        data,
-        [q_contact],
-        blocker_geom_id,
-        hold=int(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_MAX_HOLD", 200)),
-        track_effort=True,
-        step_size=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_STEP", 0.001)),
-        guard_geom_ids=guard_ids,
-        # The contact waypoint may already touch the selected blocker.  Permit
-        # only the planned pusher surface against that blocker; passive
-        # blockers, target geometry, pads, and all other robot geoms remain
-        # guarded. / 接触路点可能已经触到选定障碍。这里只允许计划推面与该
-        # 障碍接触；被动障碍、目标、垫片及其它机器人几何仍受严格保护。
-        allowed_contact_geom_ids=(
-            {int(blocker_geom_id)}
-            if plan.contact_mode == "fixed_root"
-            else None
-        ),
-        allowed_robot_contact_geom_ids=(
-            push_contact_ids
-            if plan.contact_mode == "fixed_root"
-            else None
-        ),
-        tolerated_contact_geom_ids=(
-            {int(blocker_geom_id)} if adjacent_group_push else None
-        ),
-        tolerated_robot_contact_geom_ids=None,
-        max_tolerated_penetration=(
-            root_graze_tolerance if adjacent_group_push else 0.0
-        ),
-        stop_direction=plan.direction,
-        stop_projection=plan.stop_projection,
-        stop_site_name=plan.contact_site,
-        initial_advance=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_ADVANCE", 0.03)),
-        min_advance=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_MIN_ADVANCE", 0.02)),
-        max_advance=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_ADVANCE", 0.03)),
-        effort_abort_residual=float(cfg.CLUTTER_PUSH_EFFORT_ABORT_RESIDUAL),
-        effort_monitor=effort_monitor,
-        learn_effort_baseline=True,
-        effort_feedback=True,
-        contact_projection=float(
-            np.dot(plan.contact, plan.direction)
-            + getattr(cfg, "CLUTTER_PUSH_PRECONTACT_FACE_GAP", 0.008)
-        ),
-        settle_tracking_max=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_TRACKING_MAX", 0.003)),
-        settle_samples=int(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_SETTLE_SAMPLES", 8)),
-        phase="precontact",
-        viewer=viewer,
-        overlay=telemetry_overlay,
-        telemetry=telemetry,
-    )
-    if precontact["status"] != "ok":
-        recovery, safe_retreat_complete = recover_after_interrupt(
-            [q_pre, q_above, *reversed(transit_waypoints), eval_shapes.HOME],
-            precontact,
-        )
-        telemetry.set_outcome(precontact)
-        return _push_result(
-            plan,
-            telemetry,
-            errors,
-            status=precontact["status"],
-            force=max(float(approach["force"]), float(precontact["force"])),
-            approach_force=float(approach["force"]),
-            push_force=0.0,
-            contacts=precontact["contacts"],
-            extra={
-                "precontact_force": float(precontact["force"]),
-                "precontact_tracking_l2": precontact.get("tracking_l2"),
-                "precontact_tracking_max": precontact.get("tracking_max"),
-                "precontact_tracking_joint_index": precontact.get(
-                    "tracking_joint_index"
-                ),
-                "precontact_tracking_errors": precontact.get(
-                    "tracking_errors"
-                ),
-                "precontact_target_q": precontact.get("tracking_target_q"),
-                "precontact_actual_q": precontact.get("tracking_actual_q"),
-                "precontact_actuator_force": precontact.get(
-                    "tracking_actuator_force"
-                ),
-                "offline_safety_contacts": precontact.get(
-                    "offline_safety_contacts",
-                    [],
-                ),
-                "safety_phase": precontact.get("safety_phase"),
-                "retreat_status": recovery.get("status", "not_run"),
-                "safe_retreat_complete": safe_retreat_complete,
-                "rescan_required": safe_retreat_complete,
-                "effort_residual_peak": effort_monitor.residual_peak,
-                "effort_baseline_samples": len(effort_monitor.states),
-            },
-        )
-
-    push = run_joint_path(
-        mujoco,
-        model,
-        data,
-        q_push_waypoints,
-        blocker_geom_id,
-        hold=140,
-        track_effort=True,
-        step_size=cfg.CLUTTER_PUSH_STEP,
-        guard_geom_ids=guard_ids,
-        allowed_contact_geom_ids={int(blocker_geom_id)},
-        allowed_robot_contact_geom_ids=push_contact_ids,
-        # Only the contact surface selected by the planner may load the direct
-        # blocker; all other robot geometry remains guarded.
-        # 只有规划器选定的推面可以对直接障碍施力，其余机器人几何仍受保护。
-        tolerated_contact_geom_ids={int(blocker_geom_id)},
-        tolerated_robot_contact_geom_ids=(
-            None if adjacent_group_push else forbidden_push_contact_ids
-        ),
-        max_tolerated_penetration=root_graze_tolerance,
-        stop_direction=plan.direction,
-        stop_projection=plan.stop_projection,
-        stop_site_name=plan.contact_site,
-        initial_advance=float(
-            getattr(
-                cfg,
-                "ADJACENT_GROUP_PUSH_START_ADVANCE"
-                if adjacent_group_push
-                else "CLUTTER_PUSH_START_ADVANCE",
-                0.05 if adjacent_group_push else 0.15,
-            )
-        ),
-        min_advance=float(
-            getattr(
-                cfg,
-                "ADJACENT_GROUP_PUSH_MIN_ADVANCE"
-                if adjacent_group_push
-                else "CLUTTER_MIN_ADVANCE",
-                0.02 if adjacent_group_push else cfg.CLUTTER_MIN_ADVANCE,
-            )
-        ),
-        contact_advance=float(
-            getattr(
-                cfg,
-                "ADJACENT_GROUP_PUSH_CONTACT_ADVANCE"
-                if adjacent_group_push
-                else "CLUTTER_PUSH_CONTACT_ADVANCE",
-                0.03 if adjacent_group_push else cfg.CLUTTER_PUSH_CONTACT_ADVANCE,
-            )
-        ),
-        effort_abort_residual=float(
-            cfg.ADJACENT_GROUP_PUSH_EFFORT_ABORT_RESIDUAL
-            if adjacent_group_push
-            else cfg.CLUTTER_PUSH_EFFORT_ABORT_RESIDUAL
-        ),
-        effort_monitor=effort_monitor,
-        effort_feedback=True,
-        terminal_force_taper=True,
-        contact_projection=float(
-            np.dot(plan.contact, plan.direction)
-            + getattr(cfg, "CLUTTER_PUSH_PRECONTACT_FACE_GAP", 0.008)
-        ),
-        motion_confirmation_distance=plan.lag_bound,
-        require_planned_contact=plan.contact_mode == "fixed_root",
-        required_contact_projection=(
-            float(
-                np.dot(plan.contact, plan.direction)
-                + getattr(cfg, "CLUTTER_PUSH_PRECONTACT_FACE_GAP", 0.008)
-                + max(
-                    getattr(
-                        cfg,
-                        "ADJACENT_GROUP_PUSH_CONTACT_DEADLINE_MARGIN",
-                        0.002,
-                    ),
-                    bounded_lag_low_resistance_progress(plan.lag_bound),
-                )
-            )
-            if plan.contact_mode == "fixed_root"
-            else None
-        ),
-        phase="push",
-        viewer=viewer,
-        overlay=telemetry_overlay,
-        telemetry=telemetry,
-    )
-    fmax = max(float(approach["force"]), float(precontact["force"]), float(push["force"]))
-    telemetry.set_outcome(push)
-    # A moved blocker invalidates the pre-push free-space assumption. Coupled
-    # pushes therefore reverse through the known contact path, prove complete
-    # release, and only then use a strict retreat. Single blockers retain the
-    # legacy guarded reverse path for rollback compatibility.
-    # 障碍移动后，推动前的自由空间假设已经失效。整组推动必须先沿已知接触
-    # 路径反向卸载并确认完全脱离，然后才执行严格退让；单障碍继续保留旧
-    # 的受守卫反向路径，便于回退。
-    if adjacent_group_push:
-        endpoint_local_unload = bool(endpoint_unload_waypoints)
-        unload_path = (
-            endpoint_unload_waypoints
-            if endpoint_local_unload
-            else [q_contact, q_pre]
-        )
-        unload = run_group_push_unload(
-            mujoco,
-            model,
-            data,
-            unload_path,
-            blocker_geom_id,
-            guard_ids,
-            push_contact_ids,
-            forbidden_push_contact_ids,
-            effort_monitor,
-            viewer=viewer,
-            overlay=telemetry_overlay,
-            telemetry=telemetry,
-        )
-        retreat_waypoints = (
-            [*reversed(transit_waypoints), eval_shapes.HOME]
-            if endpoint_local_unload
-            else [q_above, *reversed(transit_waypoints), eval_shapes.HOME]
-        )
-        retreat_allowed_contact_ids = None
-        retreat_allowed_robot_ids = None
-        retreat_tolerated_contact_ids = None
-        retreat_tolerated_robot_ids = None
-        retreat_tolerance = 0.0
-    else:
-        unload = {
-            "status": "not_required",
-            "force": 0.0,
-            "contacts": [],
-            "release_confirmed": True,
-        }
-        retreat_waypoints = (
-            [q_contact, q_pre, q_above, eval_shapes.HOME]
-            if push["status"] != "ok"
-            else [eval_shapes.HOME]
-        )
-        retreat_allowed_contact_ids = {int(blocker_geom_id)}
-        retreat_allowed_robot_ids = push_contact_ids
-        retreat_tolerated_contact_ids = {int(blocker_geom_id)}
-        retreat_tolerated_robot_ids = forbidden_push_contact_ids
-        retreat_tolerance = root_graze_tolerance
-
-    if unload["status"] == "ok" or unload["status"] == "not_required":
-        retreat = run_joint_path(
-            mujoco,
-            model,
-            data,
-            retreat_waypoints,
-            blocker_geom_id,
-            hold=30,
-            step_size=float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_STEP", 0.001)),
-            guard_geom_ids=guard_ids,
-            allowed_contact_geom_ids=retreat_allowed_contact_ids,
-            allowed_robot_contact_geom_ids=retreat_allowed_robot_ids,
-            tolerated_contact_geom_ids=retreat_tolerated_contact_ids,
-            tolerated_robot_contact_geom_ids=retreat_tolerated_robot_ids,
-            max_tolerated_penetration=retreat_tolerance,
-            phase="retreat",
-            viewer=viewer,
-            overlay=telemetry_overlay,
-            telemetry=telemetry,
-        )
-    else:
-        retreat = {
-            "status": "not_run",
-            "force": 0.0,
-            "contacts": [],
-            "phase": "retreat",
-        }
-    fmax = max(fmax, float(unload.get("force", 0.0)), float(retreat.get("force", 0.0)))
-    safe_retreat_complete = (
-        unload.get("status") in {"ok", "not_required"}
-        and retreat.get("status") == "ok"
-    )
-    push_interrupted = push.get("status") != "ok"
-    final = push
-    if unload["status"] not in {"ok", "not_required"}:
-        final = {
-            **push,
-            "status": unload["status"],
-            "contacts": unload.get("contacts", []),
-            "stop_reason": "guarded_unload_failed",
-            "unload_status": unload["status"],
-            "retreat_status": "not_run",
-        }
-    elif retreat["status"] != "ok":
-        final = {
-            **push,
-            "status": retreat["status"],
-            "contacts": retreat.get("contacts", []),
-            "stop_reason": "guarded_retreat_failed",
-            "retreat_status": retreat["status"],
-        }
-    return _push_result(
-        plan,
-        telemetry,
-        errors,
-        status=final["status"],
-        force=fmax,
-        approach_force=float(approach["force"]),
-        push_force=float(push["force"]),
-        contacts=final["contacts"],
-        extra={
-            "incremental": plan.incremental,
-            "clearance_gap_before": plan.clearance_gap_before,
-            "clearance_gap_after": plan.clearance_gap_after,
-            "workspace_radius": plan.workspace_radius,
-            "workspace_planning_radius": plan.workspace_planning_radius,
-            "workspace_distance_before": plan.workspace_distance_before,
-            "workspace_distance_after": plan.workspace_distance_after,
-            "workspace_required_travel": plan.workspace_required_travel,
-            "lag_bound": plan.lag_bound,
-            "lag_mode": plan.lag_mode,
-            "precontact_force": float(precontact["force"]),
-            "stopped_early": bool(push.get("stopped_early", False)),
-            "stop_reason": push.get("stop_reason", "path_complete"),
-            "motion_state": push.get("motion_state", "unobserved"),
-            "effort_baseline": push.get("effort_baseline"),
-            "effort_peak": push.get("effort_peak"),
-            "effort_residual_peak": float(
-                push.get("effort_residual_peak", 0.0) or 0.0
-            ),
-            "episode_effort_residual_peak": effort_monitor.residual_peak,
-            "effort_baseline_samples": len(effort_monitor.states),
-            "sliding_effort_estimate": push.get("sliding_effort_estimate"),
-            "terminal_effort_target": push.get("terminal_effort_target"),
-            "terminal_effort_final": push.get("terminal_effort_final"),
-            "terminal_release_steps": push.get("terminal_release_steps", 0),
-            "terminal_position_error": push.get("terminal_position_error"),
-            "planned_contact_confirmed": bool(
-                push.get(
-                    "planned_contact_confirmed",
-                    plan.contact_mode != "fixed_root",
-                )
-            ),
-            "unload_status": unload.get("status", "unknown"),
-            "unload_release_confirmed": bool(
-                unload.get("release_confirmed", False)
-            ),
-            "unload_path_mode": (
-                "endpoint_local"
-                if adjacent_group_push and endpoint_unload_waypoints
-                else "legacy_contact_pre"
-                if adjacent_group_push
-                else "not_required"
-            ),
-            "unload_waypoints": (
-                len(endpoint_unload_waypoints)
-                if adjacent_group_push and endpoint_unload_waypoints
-                else 2
-                if adjacent_group_push
-                else 0
-            ),
-            "endpoint_unload_waypoint_errors": list(endpoint_unload_errors),
-            "retreat_status": retreat.get("status", "unknown"),
-            "safe_retreat_complete": safe_retreat_complete,
-            "rescan_required": bool(
-                push_interrupted and safe_retreat_complete
-            ),
-            "safety_phase": push.get("safety_phase"),
-            "offline_safety_contacts": push.get(
-                "offline_safety_contacts",
-                [],
-            ),
-        },
-    )
+    return sorted(set(globals()) | {"run_joint_path", "execute_push_plan"})

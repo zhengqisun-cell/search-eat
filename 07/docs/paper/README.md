@@ -6,14 +6,18 @@ build inputs and outputs, writing boundaries, and rollback.
 
 ## Files
 
-- `main.tex`: the single compilation entry point. It defines the document
-  class, shared macros, title, and abstract, and includes the current sections.
-- `problem_statement.tex`: the problem objective, information boundary,
-  compact formal formulation, assumptions, and claim boundary. It deliberately
-  excludes execution details.
-- `method.tex`: the staged observation-driven method, including scene-belief
-  construction, target and workspace NBV, clearing selection, push/relocation
-  execution, post-action rescanning, grasp preflight, and termination.
+- `main.tex`: the single two-column compilation entry point. It defines the
+  document class, shared macros, title, and abstract, and includes the current
+  sections.
+- `problem_statement.tex`: a compact statement of available information,
+  assumptions, admissible actions, and the target problem. It deliberately
+  excludes execution details, research questions, and claim-management notes.
+- `method.tex`: a structural description of the closed-loop method, covering
+  active perception, scene representation, direct-grasp assessment,
+  target-centered clearing, reobservation, and termination. Figure 1 presents
+  the workflow as a single-column TikZ overview compatible with two-column
+  paper templates and is fixed after the Method introduction so it cannot float
+  above the section heading.
 - `related_work.tex`: the manuscript's background and related-work section,
   covering active perception, observed geometry, grasp generation, and
   interactive manipulation in clutter.
@@ -26,13 +30,15 @@ and included only from `main.tex`. Do not add another compilation entry point.
 ## Input Requirements
 
 - A LaTeX distribution with `article`, `amsmath`, `amssymb`, `geometry`,
-  `enumitem`, `booktabs`, `hyperref`, and `xurl`.
+  `enumitem`, `booktabs`, `float`, `tikz`, `hyperref`, and `xurl`.
 - `latexmk` with pdfLaTeX, or `pdflatex` invoked directly.
 - The UTF-8 `.tex` files in this directory.
 - BibTeX and the verified `references.bib` database in this directory.
 
-The manuscript must remain English-only, including titles, captions, comments,
-table headings, figure labels, appendices, and supplementary text.
+The manuscript must remain English-only, including titles, captions, table
+headings, figure labels, appendices, and supplementary text. English `.tex`
+sources are kept free of explanatory comments; file contracts and build notes
+belong in this README.
 
 ## Output
 
@@ -73,21 +79,23 @@ pdflatex -interaction=nonstopmode -halt-on-error main.tex
 
 ## Verified Build
 
-On 2026-07-28, the current source was built with `latexmk 4.83`, pdfTeX from
-TeX Live 2023, and BibTeX. The result is a 10-page A4 PDF with all 10
+On 2026-08-04, the current source was built with `latexmk 4.83`, pdfTeX from
+TeX Live 2023, and BibTeX. The result is a 5-page two-column A4 PDF with all 10
 bibliography entries resolved. The final log contains no LaTeX errors,
 undefined citations, overfull boxes, or underfull boxes.
 
 ## Writing Boundary
 
 - Search-Eat 07 uses an observation-limited, heuristic closed-loop nominal
-  controller and a separately disclosed simulator-only privileged safety
-  shield; it is not a reinforcement-learning result or a completely
+  controller and a separately disclosed simulator-only privileged push
+  feedback adapter; it is not a reinforcement-learning result or a completely
   privilege-free execution stack.
-- Hidden MuJoCo object poses are excluded from online planning.
-- MuJoCo contact identity may only trigger a generic safety abort and guarded
-  retreat. It cannot select nominal actions, while `mj_contactForce()` remains
-  restricted to video and offline audit.
+- Hidden MuJoCo object poses remain excluded from view, blocker, face,
+  direction, and distance planning. After a push is selected, the current
+  simulator adapter may use the selected blocker's contact identity, normal
+  force, and displacement to regulate that execution.
+- Set `CLUTTER_PUSH_FEEDBACK_MODE = "observable_effort"` to restore the
+  retained current-residual execution adapter for comparison.
 - Hypotheses must not be rewritten as confirmed performance results before the
   planned batch evaluation is complete.
 - Keep implementation-audit notes in this README or project documentation,
@@ -101,6 +109,10 @@ undefined citations, overfull boxes, or underfull boxes.
   allowed, what constitutes success, and which assumptions and claims apply.
   Algorithm and execution mechanisms belong in `method.tex`; machine-local
   dependencies and JSON contracts belong in project documentation.
+- While the study is in progress, keep `method.tex` at the architectural level.
+  Add fixed scoring functions, thresholds, controller parameters, and detailed
+  execution procedures only after the corresponding design and evaluation
+  protocol have stabilized.
 
 ## Rollback
 
@@ -125,6 +137,53 @@ The former citation-scope wording is preserved for rollback at:
 
 ```text
 recycle/paper_related_work_preacademic_revision_20260724/reference_scope_en.tex
+```
+
+The longer pre-condensation problem statement is preserved at:
+
+```text
+recycle/paper_problem_statement_full_20260731/problem_statement_en.tex
+```
+
+The source revision immediately before Figure 1 was added is preserved at:
+
+```text
+recycle/paper_workflow_figure_preadd_20260804/
+```
+
+The detailed sequential Method that preceded the architectural revision is
+preserved at:
+
+```text
+recycle/paper_method_detailed_preoverview_20260804/
+```
+
+The cross-column workflow figure that preceded the single-column revision is
+preserved at:
+
+```text
+recycle/paper_method_pre_column_figure_20260804/
+```
+
+The TikZ-based single-column workflow that preceded the dependency-free
+revision is preserved at:
+
+```text
+recycle/paper_method_tikz_preportable_20260804/
+```
+
+The dependency-free workflow that preceded restoration of TikZ is preserved
+at:
+
+```text
+recycle/paper_method_portable_pre_tikz_restore_20260804/
+```
+
+The single-column main-file class lines that preceded restoration of the
+two-column layout are preserved at:
+
+```text
+recycle/paper_main_single_column_pre_twocolumn_20260804/
 ```
 
 To roll back without deleting the English revision, move the current paper

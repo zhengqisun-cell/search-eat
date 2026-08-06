@@ -7,9 +7,23 @@ RGB-D images to accumulated object point clouds, robust obstacle occupancy, and
 the next wrist-camera scan pose. It describes the code as it runs today rather
 than a proposed architecture.
 
+**Current runtime status (2026-08-04):** `safe_roadmap` and `dynamic_only` are
+the sole production NBV choices. Historical `legacy`, `hybrid`, and
+`safe_hybrid` sections below are retained only as implementation history. The
+preferred survey gate is 80% coverage with three views; a clearing-only
+semantic transfer is allowed at 75% when three views explicitly attribute
+unresolved target-sized space to a named blocker and safe camera access is
+exhausted. See `DEV_LOG_20260804_NBV_ROUTE_SHADOW_FIX.md`.
+
 本文说明当前代码如何把腕部相机 RGB-D 图像转换为累积物体点云和稳健障碍
 占用，以及如何从这些观测计算下一次腕部相机扫描位姿。本文描述的是现行实现，
 不是未来方案。
+
+**当前运行状态（2026-08-04）：** 主流程只接受 `safe_roadmap` 和
+`dynamic_only`。下文出现的 `legacy`/`hybrid`/`safe_hybrid` 只是历史记录。
+理想普查门槛是 80% 覆盖和三个视角；若覆盖达 75%、三个视角已将
+未解释的目标尺寸空间归因到具名障碍阴影，且安全相机路线已耗尽，
+则只允许转入清障。详见 `DEV_LOG_20260804_NBV_ROUTE_SHADOW_FIX.md`。
 
 ## Runtime Information Boundary / 运行时信息边界
 
@@ -159,6 +173,49 @@ Global NBV plans only around unattributed and unverified cells. It stops when
 the target is directly detected or when this search-priority set is empty.
 `TARGET_HYPOTHESIS_NBV_ENABLED=False` restores the former fixed-coverage stop.
 
+### Dynamic-only route contract / 纯动态路线契约
+
+`--workspace-scan-policy dynamic_only` turns accounted coverage into a hard
+pre-action gate. HOME remains the one bootstrap observation and may be used as
+a safe transit, but no `env_*` observation pose may be captured. Every online
+candidate carries its final qpose and one of four complete route modes:
+`direct`, `via_home`, `via_dynamic_high`, or `via_home_dynamic_high`.
+`plan_next_workspace_view()` checks every segment with whole-arm observed
+occupancy and known-workplane guards. Calibrated `fixed_pad_col` and
+`moving_pad_col` fingertip proxies remain part of the guarded robot geometry.
+The four base route modes are tried first; bounded deterministic joint detours
+may be tested only when those interpolations collide. Route length is included
+in the score.
+
+Execution follows the same checked route through `scan_motion.move_to_measured()`.
+The controller starts from measured qpos, bounds command lead to `1 mrad`, and
+does not accept a view until measured joints reach the endpoint. Contact or
+tracking timeout reverses the measured route history. Thus a slow servo cannot
+cut across a collision-checked joint-space corner. A failed safe-prefix family
+and physical endpoint are suppressed before replanning.
+
+`dynamic_only` 把 accounted coverage 变成物理动作前的硬门槛。HOME 仍是唯一
+启动视角，也可作为安全中转点，但不得采集任何 `env_*` 预设视角。每个在线
+候选都带有最终 qpose、完整中转路线和四种路线模式之一。规划会检查整条机械臂，
+其中也包括用于表示真实爪尖占用的 `fixed_pad_col` 和 `moving_pad_col` 标定
+碰撞代理。四类基础路线均失败后，才会尝试同样接受整机检查的有界确定性
+关节绕行。
+
+执行阶段通过 `scan_motion.move_to_measured()` 跟随同一条已检查路线。控制器
+从实测 qpos 开始，将指令超前量限制为 `1 mrad`，实测关节到达终点后
+才接受该视角。接触或跟踪超时后倒放实测路径历史，因此慢伺服不能
+在已检查的关节空间拐角内侧抄近路。失败的 safe-prefix 家族和物理终点
+会在重规划前被禁用。
+
+The loop continues until accounted coverage is at least `0.80` and the fused
+history contains at least three distinct successful views, with at most six
+successful dynamic NBVs. Seeing the target early does not bypass this gate.
+Exhaustion returns `dynamic_coverage_unreachable`. Each decision serializes IK,
+path, framing, expected-gain, route-mode, and rejection evidence.
+
+循环要求 accounted coverage 至少 `0.80`，融合历史至少包含 3 个不同成功视角，
+且最多执行 6 个动态 NBV。即使提前看见目标也不能跳过该门槛。
+
 目标不可见时，系统先按已知目标最小占地尺寸过滤未知区，再将剩余位置分为
 未归因、待验证障碍阴影和已解决阴影。动态 NBV 只搜索前两类；目标出现或
 未解决集合为空时才停止。关闭对应开关可恢复旧固定覆盖率逻辑。
@@ -261,13 +318,60 @@ For a partially visible target,
 
 ## 5. Computing The Next Scan Pose / 计算下一个扫描位姿
 
+### Workspace continuation after HOME / HOME 后的工作区延续探索
+
+HOME is the only unconditional bootstrap view. After that frame,
+`rgbd_workplane_edge_continuation()` inspects narrow outer and inner image
+bands. A direction is useful only when the same image rays contain valid bare
+platform points in both bands. Invalid depth, segmented objects, or a depth
+jump from platform to background contribute no continuation evidence.
+
+HOME 是唯一无条件执行的启动视角。此后
+`rgbd_workplane_edge_continuation()` 比较图像边缘的外层与内层
+窄带：只有同一组像素射线在两层中都是有效裸露台面时，
+该方向才值得继续探索。无效深度、物体分割边缘或台面到背景的
+深度突变都不会产生探索证据。
+
+For every continuous ray, the world-space vector from the inner band to the
+outer band is extrapolated by one to three 8 mm cells. These cells seed a
+narrow RGB-D-supported frontier. `workspace_nbv.plan_next_workspace_view()`
+then generates camera goals around that frontier, solves camera IK, rejects
+poses whose optical axis misses the platform or frontier, predicts new visible
+cells, and applies full observed-occupancy and known-free-path guards before
+ranking expected gain.
+
+对每条连续射线，程序沿“内层台面点指向外层台面点”的世界
+坐标方向外推 1至3 个 8 mm 网格，得到窄条的 RGB-D 支持
+frontier。`workspace_nbv.plan_next_workspace_view()` 围绕该 frontier 生成
+相机候选，依次执行相机 IK、主光轴台面构图检查、新可见网格预测、
+完整观测占用与已知自由路径守卫，最后按预期收益排序。
+
+If RGB-D says the frontier remains useful but all safe camera paths are blocked
+by the same observed object, the survey reports
+`open_frontier_blocked_by_observed_occupancy`. It skips the fixed `env_*`
+fallback because another preset camera pose cannot remove a physical blocker;
+the blocker is instead passed to the normal reveal-space clearing queue.
+
+如果 RGB-D 表明该 frontier 仍值得探索，但所有安全相机路径都被
+同一个已观测物体挡住，普查返回
+`open_frontier_blocked_by_observed_occupancy`。此时不再继续固定
+`env_*` 回退视角，因为预设相机姿态不能消除实体遮挡；该障碍会进入
+现有的揭露空间清障队列。
+
 ### Actual runner entry / 当前主循环入口
 
 The current runner calls:
 
 ```python
 candidates, uncertainty = active_view_planning.rank_active_view_candidates(
-    mujoco, model, data, scan, visited_qposes, visited_names, failed_faces
+    mujoco,
+    model,
+    data,
+    scan,
+    visited_qposes,
+    visited_names,
+    failed_faces,
+    minimum_target_points=args.min_target_points,
 )
 ```
 
@@ -278,6 +382,9 @@ active loop so action masks and failed-face feedback are audited in one place.
 当前主循环直接调用 `rank_active_view_candidates()`，再选择第一个安全且分数
 不低于 `--min-view-gain`（默认 `0.12`）的候选。排序和门限选择保留在主动
 视角循环内，使动作 mask 与失败视角反馈可以在同一位置审计。
+目标点数低于 `minimum_target_points` 时，排序器调用
+`_rank_target_search_candidates()`，对所有观测障碍的阴影生成在线候选；
+达到该点数后，才切换为基于目标表面不确定性的定向 NBV。
 
 ### A. Target is partially visible / A. 目标部分可见
 
@@ -469,6 +576,218 @@ MUJOCO_GL=egl ./run.sh \
 
 使用该目录可以审计每次扫描为何被选择或拒绝，而无需读取 MuJoCo 物体位姿
 真值。
+
+## 11. Scan-Only Timing Check / 纯扫描速度检查
+
+On 2026-08-03, the same deterministic
+`distributed_triple_clutter00_occlusion` scene was run twice per policy with
+physical clearing disabled by `--max-scene-actions 0`. The measured perception
+times were:
+
+| Policy / 策略 | Runs / 两次耗时 | Mean / 平均 |
+|---|---:|---:|
+| RGB-D-guided dynamic NBV | 5.949 s, 5.895 s | 5.922 s |
+| Fixed-view survey | 11.260 s, 11.242 s | 11.251 s |
+
+The RGB-D-guided path therefore reduced this scan-stage time by 47.4% and was
+about 1.90 times as fast. It stopped after identifying that an RGB-D-supported
+open frontier was physically blocked by `clutter_02`; the fixed survey kept
+moving through preset views. Both runs ended with `target_search_exhausted`
+because clearing was deliberately disabled, so this benchmark demonstrates
+faster transition to the clearing decision, not improved task success.
+
+2026-08-03 使用同一个确定性三障碍场景，并通过
+`--max-scene-actions 0` 故意禁用物理清障。RGB-D 引导 NBV 平均
+感知耗时为 5.922 s，固定视角普查为 11.251 s，前者减少
+47.4%，约快 1.90 倍。加速来自系统及时识别“值得扫描的平台方向
+被 `clutter_02` 物理挡住”，而非继续执行预设视角。两组都因禁用
+清障而以 `target_search_exhausted` 结束，因此该数据只证明更快地
+转入清障决策，不代表端到端成功率已提高。
+
+Raw audits / 原始审计：
+
+- `results/diagnostics/nbv_speed_dynamic_1_20260803.json`
+- `results/diagnostics/nbv_speed_dynamic_2_20260803.json`
+- `results/diagnostics/nbv_speed_fixed_1_20260803.json`
+- `results/diagnostics/nbv_speed_fixed_2_20260803.json`
+
+## 12. Sealed Legacy And Hybrid Wrist NBV / 封装旧流程与混合腕部 NBV
+
+The runtime now exposes one explicit backend boundary in
+`core/nbv_policy.py`. `LegacyNBVBackend.decide()` preserves the former target
+scan stopping rules and remains the command-line default. The new
+`HybridNBVBackend.decide()` and `SafeHybridNBVBackend` are opt-in through
+`--nbv-backend hybrid|safe_hybrid`; therefore experiments with either combined
+policy cannot silently alter established runs.
+
+运行时现在通过 `core/nbv_policy.py` 提供唯一显式后端边界。
+`LegacyNBVBackend.decide()` 完整保留旧的目标扫描停止条件，并且仍是
+命令行默认值。新的 `HybridNBVBackend.decide()` 只有在显式传入
+`--nbv-backend hybrid` 或 `safe_hybrid` 时才启用，因此不会悄悄改变既有实验。
+
+The hybrid phase order is:
+
+```text
+workspace_exploration
+-> target_discovery / target_completion
+-> path_safety_observation
+-> stop_scanning
+```
+
+### 12.1 Unknown workspace / 未知工作区
+
+The first phase reuses `workspace_nbv.build_workspace_coverage()` and
+`workspace_nbv.plan_next_workspace_view()`. It scores observation-derived
+frontiers by expected newly explained cells, intended-frontier coverage,
+viewpoint diversity, motion cost, and route cost. This follows the general
+information-gain principle of Potthast and Sukhatme's probabilistic NBV work;
+the local implementation remains a deterministic RGB-D grid planner rather
+than a reproduction of their probabilistic belief model.
+
+第一阶段复用当前的工作区 frontier 规划器。它按预期新解释网格、
+frontier 覆盖、视角多样性、关节运动代价和中转路线代价评分。这里只是
+借鉴“未观测空间的信息收益”思想，并未声称复刻论文的概率信念模型。
+
+### 12.2 Closed-loop target gain / 闭环目标收益
+
+After global evidence is sufficient, the normal
+`active_view_planning.rank_active_view_candidates()` loop continues to score
+missing target surfaces and target-blocker boundaries. Every successful camera
+motion triggers real RGB-D capture, refusion, and a fresh decision. This is the
+same closed-loop pattern emphasized by ActiveGrasp: predicted information only
+selects an action; the next decision uses the updated reconstruction.
+
+全局证据足够后，系统继续为目标缺失表面和目标-障碍边界评分。
+每个安全执行的视角都会产生新 RGB-D，然后重新融合、重新决策。预测收益只负责
+选择动作，真实观测才决定下一步。
+
+### 12.3 Provisional path-safety observation / 临时路径安全观测
+
+`build_provisional_path_safety()` rasterizes four horizontal gripper-approach
+envelopes around the observation-derived target cloud. It chooses the corridor
+with the fewest observed obstacle cells, then the smallest unknown ratio. When
+that ratio exceeds `HYBRID_NBV_PATH_MAX_UNKNOWN_RATIO`, its coarse cells are
+passed to `rank_active_view_candidates()` as an additional soft score:
+
+```text
+hybrid_expected_gain = target_information_gain
+                     + path_weight * visible_path_corridor_ratio
+                     - repeat_penalty
+```
+
+This stage is inspired by Arruda et al.'s safety view planning, which observes
+space relevant to a grasp trajectory. The current implementation is deliberately
+more conservative in what it claims: before a final grasp exists, it observes a
+robot-sized provisional approach envelope. It does **not** certify final IK or
+whole-arm safety; the existing grasp preflight remains mandatory.
+
+`build_provisional_path_safety()` 在观测目标周围栅格化四条水平夹爪接近走廊。
+它先选已观测障碍网格最少的走廊，再比较未知比例。若走廊仍含大量未知区，
+该区域就作为相机候选的额外软评分。由于此时还没有最终抓取姿态，它只表示
+“最有希望的机器人尺寸接近包络已被看清”，不代表 IK 或整机械臂路径已通过。
+
+Primary references / 原始资料：
+
+- [Potthast and Sukhatme, A Probabilistic Framework for Next Best View Estimation in a Cluttered Environment](https://robotics.usc.edu/resl/publications/821/)
+- [Breyer et al., Closed-Loop Next-Best-View Planning for Target-Driven Grasping](https://arxiv.org/abs/2207.10543)
+- [Arruda et al., Active Vision for Dexterous Grasping of Novel Objects](https://arxiv.org/abs/1708.04185)
+
+### 12.4 SO-101 safe receding-horizon routes / SO-101 安全短步路线
+
+`safe_hybrid` keeps the same phase order as `hybrid`, but changes the workspace
+route contract. A full candidate route must pass observed 3-D occupancy,
+fixed-workcell, whole-arm, fingertip-pad, and measured-free-workplane checks.
+It may not use the compatibility backend's guarded descent into unknown space.
+
+When only the final part enters unknown workplane space,
+`safe_workspace_exploration.build_safe_route_prefix()` backs away from the
+first rejected sample and preserves earlier HOME/high-transit waypoints.
+`gaze_aligned_prefix_variants()` then turns only the SO-101 wrist-camera joints
+toward the intended frontier. Every gaze variant is checked again. The best
+safe intermediate pose captures real RGB-D; all occupancy/frontier evidence is
+rebuilt before the next route is selected. If no meaningful prefix exists, the
+planner reports no safe candidate without relying on contact to discover the
+failure.
+
+`safe_hybrid` 的阶段顺序与 `hybrid` 相同，但工作区路线契约更严格。完整路线
+必须通过观测三维占用、固定工作台、整条机械臂、两个爪尖 pad 和已测自由台面
+检查，不能使用旧后端“末段进入未知区、交给接触守卫”的兼容例外。
+
+若只有路线末段进入未知台面，`build_safe_route_prefix()` 会退到首个拒绝采样
+之前，同时保留 HOME/高位中转；`gaze_aligned_prefix_variants()` 仅让 SO-101
+腕部相机关节提前看向 frontier。每个变体仍重新执行完整安全检查。安全中间
+位姿拍到真实 RGB-D 后，系统重建占用和 frontier，再决定下一小步。
+
+This is an SO-101 adaptation of three published ideas rather than a line-by-line
+reproduction: unknown-space expansion, closed-loop target gain, and
+collision-aware whole-body gaze.
+
+### 12.5 Failure and rollback semantics / 失败与回退语义
+
+- `legacy`: path evidence is ignored and old stopping behavior is preserved.
+- `hybrid`: unresolved global coverage cannot fall through to a target view;
+  unresolved path evidence returns `hybrid_path_safety_unresolved` without a
+  physical action.
+- `safe_hybrid`: unknown-space route endings become safe observation prefixes;
+  no valid prefix ends with `dynamic_coverage_unreachable` and no fixed pose.
+- Unknown backend names fail during setup.
+- The pre-change files and exact manual restore commands live in
+  `backups/combined_wrist_nbv_20260804-164900/`.
+- The safe-route pre-change snapshot lives in
+  `backups/safe_hybrid_nbv_20260804-172512/`.
+
+### 12.6 Incremental safe roadmap / 增量安全路线图
+
+`--nbv-backend safe_roadmap` evaluates Cartesian camera poses, frontier-joint
+poses, and local-roadmap expansion in every decision. Cartesian IK receives
+55% of the bounded planning time; the remaining budget is reserved for the
+other families. Local expansion uses deterministic 0.04/0.07/0.10-rad steps,
+including coupled pan, shoulder, elbow, wrist, and roll motion toward the live
+frontier. A blocked route may be shortened only to a prefix that passes the
+whole-arm, both-pad, observed-occupancy, known-free-space, camera-framing, and
+positive-gain checks. Guarded descent into unknown space is forbidden.
+Every successful roadmap edge retains its executed waypoint sequence.
+Backtracking replays that sequence in reverse under the runtime guard instead
+of creating a new straight interpolation between graph nodes.
+
+The same public `plan_safe_camera_route()` interface guards workspace-frontier
+and target-shadow views. Hidden-target candidates are first partitioned by
+descending blocker `hypothesis_cells`; route cost and visibility rank candidates
+only inside that blocker tier. The planner may enter the next tier only after
+every candidate in the higher tier has a recorded route rejection or a
+candidate-local zero-gain suppression. The latter is stored as a
+`(blocker, face)` key in `shadow_tier_audit`, so failure on one blocker cannot
+hide the same face of another blocker.
+
+The preferred stop remains 80% accounted coverage. A semantic handoff at 75%
+requires three distinct successful views, at least one positive named blocker
+shadow, no unattributed target-sized region, and exhausted safe NBV branches.
+This handoff is explicitly recorded as `blocker_shadow_understood`; it is not
+reported as full 80% coverage.
+
+每次决策都同时评估 Cartesian、frontier joint 和局部路网候选。
+Cartesian IK 最多使用 55% 规划时间，其余时间留给另两类。局部路网用
+0.04/0.07/0.10 rad 多尺度步长，并让 pan、肩、肘、腕与 roll 朝实时
+frontier 联动。安全前缀必须同时通过整机械臂、两个 pad、观测占用、
+已知自由空间、取景和正收益检查；不允许受守护下降进入未知空间。
+每条已成功路网边保存实际执行的 waypoint 序列；回退时在运行守卫下精确
+逆序重放，不在两个图节点之间重新直线插值。
+
+工作区与目标阴影视角共用 `plan_safe_camera_route()`。隐藏目标候选先按
+`hypothesis_cells` 降序分成障碍层；视线、收益和路线代价只在同层内排序。
+只有上一层全部候选都有明确路线拒绝或当前候选零实测收益证据，才允许
+降级到下一障碍。零收益抑制按 `(blocker, face)` 记录到
+`shadow_tier_audit`，不会误伤另一障碍的同方向视角。
+
+理想停止仍是 80% 覆盖。75% 语义交接还必须有三个成功不同视角、
+正的具名障碍阴影、不再存在未归属的目标尺寸区域，且安全 NBV 分支已耗尽。
+该状态记为 `blocker_shadow_understood`，不会冒充 80% 完整覆盖。
+
+Rollback snapshot / 回退快照：
+`backups/safe_roadmap_nbv_20260804-180234/`.
+
+Current route/shadow rollback snapshot / 当前路网与阴影排序回退快照：
+`backups/nbv_route_shadow_20260804-200358/`.
 
 ## Rollback / 回退
 

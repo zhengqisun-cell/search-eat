@@ -39,6 +39,17 @@ results. Internal planning does not consume MuJoCo object pose truth.
   以事件驱动方式显示累计目标、逐 geom 障碍和平台点云；仅在成功扫描后
   重建，显示数据不会反馈到规划。
 - `active_view_planning.py`: observation-derived next-best-view planning.
+- `nbv_policy.py`: the sole production `safe_roadmap` phase policy plus the
+  scan-to-clearing semantic gate. It consumes fused observation evidence and
+  never executes robot motion. / 唯一主流程 `safe_roadmap` 阶段策略，
+  同时集中管理“扫描转清障”语义门控；只读融合观测证据。
+- `safe_workspace_exploration.py`: route-only SO-101 receding-horizon adapter.
+  It backs a route away from the first rejected sample, creates bounded
+  wrist-gaze variants, and returns checked-route inputs to `workspace_nbv`.
+  It may stop before unknown workplane or observed occupancy and never executes
+  motion or reads object truth. / SO-101 安全短步路线适配器；在首个允许处理的
+  拒绝采样前截断路线并生成有界腕部凝视变体，可在未知台面或
+  已观测障碍前安全停下。
 - `observed_occupancy.py`: robust voxels, percentile bounds, and XY OBBs.
 - `observed_path_safety.py`: robot path checks against observed occupancy.
 - `blocker_action_policy.py`: choose push versus pick-and-place.
@@ -51,10 +62,21 @@ results. Internal planning does not consume MuJoCo object pose truth.
   candidate generation, IK/path rejection, and local/reveal/edge planning.
   It returns `PushPlan | None` and never advances simulation state or reads
   object pose truth. / 负责仅基于观测信息的推动规划，不执行仿真。
-- `push_execution.py`: guarded approach, precontact, force-aware push, retreat,
-  and read-only video/offline telemetry. It consumes a `PushPlan` and returns
-  the legacy execution-result dictionary. / 负责带接触守卫和力反馈的推动执行，
-  并输出兼容的执行结果字典。
+- `push_execution.py`: shared push telemetry, contact classification,
+  force/effort feedback helpers, and compatibility exports. It does not own
+  path interpolation or task-level phase sequencing. / 保存推动遥测、接触分类、
+  力/努力量反馈辅助函数与兼容导出，不再承担路径插值或任务级阶段编排。
+- `push_path_controller.py`: execute one validated joint path with tracking,
+  TCP-speed, contact, force, and effort guards. It returns one phase-local path
+  result and never selects blockers or later phases. / 执行单条已验证关节路径，
+  负责跟踪、末端速度、接触、推力和努力量守卫，但不选择障碍或后续阶段。
+- `push_plan_executor.py`: sequence recovery, approach, precontact, push,
+  unload, and retreat for one `PushPlan`; assemble the legacy result dictionary
+  without duplicating path-control logic. The final phase explicitly owns
+  `status` and `stop_reason`; fully allowed and shallow-tolerated robot contact
+  sets are made disjoint before path execution. / 编排单个推动计划的恢复、接近、
+  预接触、推动、卸载和回撤，并组装兼容结果字典。最终阶段明确拥有
+  `status` 与 `stop_reason`；完整许可和浅接触容差集合会在执行前变为互斥。
 - `blocker_relocation.py`, `blocker_relocation_execution.py`: placement planning
   and guarded blocker relocation.
 - `graspnet_session.py`, `graspnet_from_mujoco.py`: shared GraspNet loading and
@@ -108,7 +130,9 @@ Current push interface / 当前推动接口：
 ```text
 push_clearance.py
     -> push_planning.py
-    -> push_execution.py -> push_planning.py
+    -> push_plan_executor.py -> push_path_controller.py
+                             -> push_execution.py
+    -> push_execution.py (shared telemetry and compatibility)
 ```
 
 The compatibility seam exports ten recommended names. Historical private

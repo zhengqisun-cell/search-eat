@@ -46,8 +46,11 @@ FINAL_RESULT_RE = re.compile(
     r"contacts=(?P<contacts>[^,]+),\s*"
     r"non_target_contacts=(?P<non_target_contacts>\d+),\s*"
     r"non_target_motion=(?P<non_target_motion>\d+),\s*"
+    r"(?:episode_non_target_contacts=\d+,\s*"
+    r"episode_non_target_motion=\d+,\s*)?"
     r"pushes=(?P<pushes>\d+)"
-    r"(?:,\s*relocations=(?P<relocations>\d+),\s*grasp_attempts=(?P<grasp_attempts>\d+))?\s*$",
+    r"(?:,\s*relocations=(?P<relocations>\d+),\s*grasp_attempts=(?P<grasp_attempts>\d+))?"
+    r"(?:,\s*close_attempts=\d+,\s*one_shot_grasp=(?:True|False))?\s*$",
     re.MULTILINE,
 )
 ATTEMPT_RESULT_RE = re.compile(

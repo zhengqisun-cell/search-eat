@@ -1,11 +1,13 @@
 """Stable entry point for observation-driven obstacle pushing.
 
 This module is the compatibility seam used by ``workflow.py``, diagnostic
-tools, and existing tests. Planning and execution live in separate deep
-modules so callers only need one import path.
+tools, and existing tests. Planning, guarded path following, and task-level
+execution orchestration live in separate deep modules so callers only need one
+import path.
 
-本文件是 ``workflow.py``、诊断工具和既有测试共用的稳定入口。推动规划与
-推动执行分别放在两个职责明确的深模块中，调用方仍只需要导入一个路径。
+本文件是 ``workflow.py``、诊断工具和既有测试共用的稳定入口。推动规划、
+带守卫的路径跟随和任务级阶段编排分别放在职责明确的深模块中，调用方仍只
+需要导入一个路径。
 
 Public inputs / 公开输入:
     RGB-D-derived occupancies and target points, robot kinematics/state, and
@@ -22,9 +24,11 @@ Information boundary / 信息边界:
 
 from __future__ import annotations
 
-import push_execution as _execution
+import push_execution as _execution_support
+import push_path_controller as _path_controller
+import push_plan_executor as _plan_executor
 import push_planning as _planning
-from push_execution import execute_push_plan
+from push_plan_executor import execute_push_plan
 from push_planning import (
     AdjacentPushGroup,
     PushPlan,
@@ -70,7 +74,12 @@ def __getattr__(name: str):
         副作用：未检测到直接外部状态写入。
     """
 
-    for module in (_planning, _execution):
+    for module in (
+        _planning,
+        _plan_executor,
+        _path_controller,
+        _execution_support,
+    ):
         if hasattr(module, name):
             return getattr(module, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -94,5 +103,10 @@ def __dir__() -> list[str]:
         副作用：未检测到直接外部状态写入。
     """
 
-    legacy = set(vars(_planning)) | set(vars(_execution))
+    legacy = (
+        set(vars(_planning))
+        | set(vars(_plan_executor))
+        | set(vars(_path_controller))
+        | set(vars(_execution_support))
+    )
     return sorted(set(globals()) | legacy)

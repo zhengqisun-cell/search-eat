@@ -22,36 +22,6 @@ ENVIRONMENT_SUPPLEMENTAL_OFFSETS = {
 }
 
 
-def set_home_and_settle(mujoco, model, data, steps: int = 300) -> None:
-    """Put the wrist camera in the nominal observation pose.
-
-    English contract / 英文契约:
-        Purpose: ``set_home_and_settle`` implements the set home and settle step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``steps``.
-        Output: Returns ``None``.
-        Flow: directly calls ``min``, ``len``, ``mujoco.mj_forward``, ``range``, ``mujoco.mj_step``; contains 3 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``set_home_and_settle`` 实现`set``home``and``settle`步骤。
-        输入：``mujoco``、``model``、``data``、``steps``。
-        输出：返回 ``None``。
-        流程：直接调用 ``min``、``len``、``mujoco.mj_forward``、``range``、``mujoco.mj_step``；包含 3 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-
-    nq = min(6, model.nq, len(HOME))
-    nu = min(6, model.nu, len(HOME))
-    data.qpos[:nq] = HOME[:nq]
-    if nu:
-        data.ctrl[:nu] = HOME[:nu]
-    mujoco.mj_forward(model, data)
-    for _ in range(steps):
-        if nu:
-            data.ctrl[:nu] = HOME[:nu]
-        mujoco.mj_step(model, data)
-
-
 def _offset_qposes(
     model,
     offsets: dict[str, np.ndarray],

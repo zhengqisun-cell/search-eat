@@ -38,6 +38,20 @@ class EndToEndAcceptanceTests(unittest.TestCase):
         self.assertEqual(parsed["relocations"], 2)
         self.assertEqual(parsed["grasp_attempts"], 3)
 
+    def test_parse_episode_audit_fields_from_current_runner(self) -> None:
+        parsed = e2e.parse_final_result(
+            "success=False, reason=clear_action_unavailable, contacts=0, "
+            "non_target_contacts=0, non_target_motion=0, "
+            "episode_non_target_contacts=0, episode_non_target_motion=0, "
+            "pushes=1, relocations=0, grasp_attempts=0, close_attempts=0, "
+            "one_shot_grasp=False\n"
+        )
+
+        self.assertIsNotNone(parsed)
+        self.assertFalse(parsed["success"])
+        self.assertEqual(parsed["reason"], "clear_action_unavailable")
+        self.assertEqual(parsed["pushes"], 1)
+
     def test_command_is_end_to_end_observation_limited(self) -> None:
         args = argparse.Namespace(
             search_candidates=96,

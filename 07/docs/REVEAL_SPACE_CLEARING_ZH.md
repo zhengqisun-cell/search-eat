@@ -83,6 +83,32 @@ flowchart TD
 
 这里的 `80` 是“最低可用点数”，`700` 是“比较可靠的目标证据”。
 它们是机器人能力参数，不是某个场景的位置特判。
+当点数少于 `80` 时，这些碎片不用来确定“唯一直接遮挡物”。
+`rank_active_view_candidates()` 仍会为所有观测到的障碍阴影生成候选，
+避免一次不稳定的最近邻判断消耗全部视角预算。
+
+### 三障碍验收的顺序约束
+
+使用 `--workspace-scan-policy dynamic_only` 时，系统必须先把已解释工作台覆盖率
+提高到 80%，然后才能推动或搬移物体。HOME 后的扫描视角都由当前 RGB-D
+生成；没有候选时返回 `dynamic_coverage_unreachable`，不使用预设环境视角。
+
+覆盖达标后，`workspace_shadow_occluder_order()` 严格按 `hypothesis_cells`
+从大到小排障碍，只在同分时用名称保证结果稳定。纯规划失败会立即检查
+下一名。执行后实际位移为零时，当前障碍本轮冷却，机器人回撤并重扫；
+它只消耗最多 2 次的恢复预算，不消耗最多 3 次的有效清障预算。
+
+只有真实目标点至少 700 且观测表面至少 70% 时，系统才进入目标工作区
+清理。60 mm 球形工作区内没有任何最新 occupancy 后，才输出 `grasp_ready`。
+
+推动时，指定推面与指定障碍的首次浅接触会把阶段从 `approach` 切换到
+`precontact/push`，而不是误报碰撞。其它机器人部位的计划外接触最多允许 2 mm
+浅侵入，随即暂停、回撤和重扫；物体位移达到 3 mm 时提前中止，达到 5 mm
+时硬失败。每个实体用 10 ms 滑动平均检查速度：不得超过 0.05 m/s，相邻窗口
+速度变化不得超过 0.02 m/s。
+安全回撤是唯一个“越界后仍可继续”的阶段，否则机械臂会停在
+接触中。继续回撤不会清除越界记录；回合末仍会以
+`object_motion_envelope_violation` 否决该次验收。
 
 ### 遮挡物名单从哪里来
 
@@ -219,6 +245,23 @@ flowchart TD
 `35 mm`。但只要小距离已经找到可行规划，当前排序就会优先选小距离，
 动作后再通过重扫决定是否需要下一次清障。
 
+### 5.1 为什么重扫不再立即重复处理同一障碍
+
+推动或搬移会让旧障碍点云失效，因此下一轮仍从新的 RGB-D 重新建立占用，
+不会把旧几何拼进新场景。工作流只跨轮保存一个很小的符号记忆：
+
+- 每个障碍在本回合已安全完成多少次搜索清障；
+- 本轮观测给出的疑似遮挡物顺序；
+- 每次实际动作选择了哪些单体或组合障碍。
+
+`prioritize_search_occluders()` 先按“已完成次数少”排序，再用最新观测顺序
+打破平局。例如观测顺序为 `00,01,02`，而 `00` 已推动一次，则下一轮顺序为
+`01,02,00`。当三者都处理过一次后，次数重新相同，系统又恢复最新观测顺序，
+所以旧障碍只是暂时降级，不会被永久禁止回访。
+
+该记忆不保存点、AABB、OBB 或物体位姿，也不读取 MuJoCo 物体真值。
+`SEARCH_CLEAR_EXPLORATION_MEMORY_ENABLED=False` 可恢复原来的逐轮纯观测顺序。
+
 接触点会组合：
 
 - 横向位置：中心、左右半宽、左右边缘；
@@ -240,7 +283,8 @@ flowchart TD
 3. `_push_corridor()`：建立夹爪接近和推动扫过的立体走廊；
 4. `_corridor_blocker_name()`：走廊不能穿过其他障碍；
 5. `solve_push_waypoints()`：把夹爪世界坐标点换成关节角；
-6. IK 最大位置误差不得超过 `8 mm`；
+6. 接触与推动路点的 IK 最大位置误差不得超过 `10 mm`；上方非接触转向
+   路点可使用独立的 `20 mm` 门限，但仍须通过完整扫掠几何检查；
 7. `push_geometry_path_reason()`：检查整个机器人的几何体，不只是夹爪尖；
 8. 不允许目标、其他障碍、夹爪根部或其他机器人部件非法接触。
 
@@ -298,13 +342,48 @@ RGB-D 分割点云建立的占用尺寸：
 ```
 
 - `fixed_pad` 只允许 `fixed_pad_col` 接触当前障碍，两个根部仍是禁用几何；
-- `fixed_root` 只允许 `fixed_root_col` 接触当前直接受力障碍，垫片和活动根部
-  仍是禁用几何；
+- `fixed_root` 仍只把 `fixed_root_col` 当作计划推面；垫片始终禁用。单障碍
+  推动和安全回撤阶段可由 `CLUTTER_PUSH_MOVING_ROOT_GRAZE_ENABLED` 允许
+  `moving_root_col` 对当前障碍发生最多 `1 mm` 的被动浅擦碰，但接近阶段、
+  成组推动、目标及其它障碍仍严格禁止该接触；
 - 成组障碍的 `member_count > 1`，因此一定不会误入爪尖模式；
 - 设置 `CLUTTER_PUSH_SCALE_AWARE_CONTACT=False` 可恢复全局统一接触模式。
 
+两个 pad collision geom 的闭合轴完整厚度保持 `3.5 mm`，因此内侧接触面、
+pad site 和夹取闭合标定不变；仅把切向完整横截面由约
+`12–14 × 12.5 mm` 缩为 `4 × 4 mm`。它们是局部接触代理，不应以过宽的
+不可见体积阻挡合法的根部推轨迹。视觉网格、根部碰撞体、摩擦参数和抓取双侧
+接触判定均未删除。
+
+平台安全不使用缩小后的 pad 体积。`_robot_platform_contact_reason()` 会把
+原标定指尖半尺寸按当前姿态投影到世界 Z 轴，计算真实指尖最低点；最低点进入
+平台时仍返回 `platform_geometry:fixed_pad_col/moving_pad_col`。因此缩小的是
+障碍接触代理，不是机器人穿桌保护范围。
+
+2026-07-30 的同场景递进验证表明：缩到 `8 × 8 mm` 后，`local_7` 的
+`fixed_pad_col` 拒绝由 `6` 次降到 `3` 次；缩到 `4 × 4 mm` 后，该方向的
+固定 pad 拒绝消失，但主拒绝转为 `moving_root_col:shove_lag_guard`，另一个
+方向仍由活动 pad 的中心路径穿过障碍。说明缩小夹垫修掉了一层假碰撞，却不能
+解决活动根部的真实结构扫掠，因此不继续把 pad 缩成失去抓取接触意义的近零体积。
+
 受力面选定后，同一个 `contact_mode` 会传给接触间隙、TCP site、IK、硬姿态
 复核、整机路径碰撞检查和执行器，避免“规划按爪尖、执行却碰根部”。
+活动根部容差也由 `moving_root_shove_graze_tolerance()` 同时提供给规划和
+执行：常规膨胀占用只报告邻近时可以继续，向内缩小 `1 mm` 后仍有观测点
+落入活动根部则拒绝。关闭 `CLUTTER_PUSH_MOVING_ROOT_GRAZE_ENABLED` 可恢复
+原来的零容忍行为。
+
+实验开关 `CLUTTER_PUSH_ROOT_ROLL_SEARCH_ENABLED` 可让单障碍 `fixed_root`
+调用 `fixed_root_roll_seed_candidates()`：保持推面位置和法向不变，只把当前
+腕部滚转角分别作为 `0°`、`-45°`、`+45°` 偏移的三个确定性 IK 初值。这样
+活动夹爪可绕推力轴落在不同方位。每个解仍须通过同一套 IK、平台、目标、其它
+障碍和整机插值路径守卫；这不是碰撞豁免。诊断会记录
+`ik_seed_wrist_roll` 与 `solution_wrist_roll`。
+
+该开关默认关闭。2026-07-30 在相同 `full_occlusion` 场景的严格 A/B 中，启用
+后通过 IK 的候选由 `18` 增至 `24`，清障规划耗时由 `4.30 s` 增至
+`14.86 s`，但两组都没有安全推动计划。剩余拒绝来自固定/活动夹垫扫掠及接近
+平台几何，因此不能把“更多可达 IK”误写成任务能力提升。
 
 ## 11. 推动是怎样实际执行的
 
@@ -527,6 +606,7 @@ RGB-D 分割点云建立的占用尺寸：
 | `_corridor_blocker_name()` | 返回第一个占据走廊的其他障碍名；无障碍返回 `None`。 |
 | `solve_push_waypoints()` | 对 above/pre/contact/end 四个点求 IK，返回关节路点和误差。 |
 | `push_ik_seed_candidates()` | 生成当前、HOME、中点和肩/肘偏转等确定性 IK 初值。 |
+| `fixed_root_roll_seed_candidates()` | 单障碍根部推保持推面法向不变，仅改变腕滚初值以探索不同镜像姿态；可由配置开关关闭。 |
 | `_reveal_search_variants()` | 把横向、高度、接近间隙、上方高度、倾角和 IK 初值组合成搜索表。 |
 | `push_geometry_path_reason()` | 沿关节路径采样整机几何，返回首个碰撞/目标保护/推面错误理由。 |
 | `_push_forbidden_contact_geom_ids()` | 按 `contact_mode` 取得除当前计划推面之外的禁用夹爪 geom。 |
@@ -544,6 +624,27 @@ RGB-D 分割点云建立的占用尺寸：
 | `_step_with_viewer()` | 执行一个 MuJoCo 步，同步 viewer/录像字幕和 telemetry。 |
 | `run_joint_path()` | 平滑执行关节路径，同时做力限、接触、努力量、终点减力和稳定检查。 |
 | `execute_push_plan()` | 串联 approach/precontact/push/retreat，返回状态、力、碰撞、距离和停止原因。 |
+| `workflow.push_consumes_scene_action()` | 用沿程、横向和竖直观测位移判断推动是否真正改变场景；不足 1 mm 的安全中止不扣预算。 |
+| `workflow.scene_action_count()` | 统计有效推动与搬移动作；完整失败尝试仍留在日志，但不再直接用列表长度冒充预算。 |
+
+### 15.4.1 `core/observed_path_safety.py`：整机观测路径守卫
+
+| 函数 | 作用 |
+|---|---|
+| `robot_collision_geom_ids()` | 找出机器人所有参与碰撞的实体，而不是只取末端或 TCP。 |
+| `check_robot_pose_against_points()` | 在一个关节姿态下，把每个机器人实体与一组 RGB-D 世界点比较；只有调用者明确列出的计划接触实体可豁免。 |
+| `check_robot_pose_against_known_environment()` | 用临时 MuJoCo 状态只检查机器人和静态平台；不会用可动物体 qpos 或接触身份帮助规划。 |
+| `check_observed_qpose_chain()` | 对多段关节路点逐段插值，在每个采样点检查整机、平台和所有观测占用，并返回首个障碍名、机器人实体和路径进度。 |
+| `check_observed_joint_path()` | 两端点路径的兼容接口，内部复用 `check_observed_qpose_chain()`。 |
+
+应用范围：扫描路径；推动的接近、接触、长行程推动和回撤；目标抓取的
+current-to-pregrasp-to-grasp 预检；障碍搬移的拾取、抬升和高位转运规划。
+平台和无关障碍始终执行整机硬避碰。直接推动的障碍使用观测表面而不做实体
+补全，并区分三类情况：最多 1 mm 的 RGB-D 表面误差；配置指定的
+`fixed_pad`/`fixed_root` 计划接触；以及保守网格 AABB 无法精确裁决的手腕和
+夹爪网格重叠。最后一类必须在执行期用真实接触守卫裁决：手腕最多 2 mm，
+未命名固定/活动夹爪网格为零容差。目标没有任何此类豁免。搬移的放置和
+回撤目前仍由执行期接触守卫保护，不属于这里宣称的完整预规划范围。
 
 ### 15.5 `core/blocker_relocation.py` 和 `core/blocker_relocation_execution.py`
 

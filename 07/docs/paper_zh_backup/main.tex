@@ -13,15 +13,19 @@
 % 编译：
 %   latexmk -xelatex -interaction=nonstopmode -halt-on-error main.tex
 
-\documentclass[UTF8,a4paper,11pt]{ctexart}
+\documentclass[UTF8,a4paper,11pt,twocolumn]{ctexart}
 
 \usepackage[margin=2.5cm]{geometry}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{booktabs}
 \usepackage{enumitem}
+\usepackage{float}
+\usepackage{tikz}
 \usepackage[hidelinks]{hyperref}
 \usepackage{xurl}
+
+\usetikzlibrary{arrows.meta,positioning}
 
 \setlist[itemize]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}
 \setlist[enumerate]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}

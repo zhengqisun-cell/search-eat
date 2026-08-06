@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation as R
 
 import config as cfg
 import graspnet_from_mujoco as bridge
+import observed_path_safety
 import point_cloud_overlay
 
 
@@ -30,21 +31,6 @@ SOFT_GRIP_MARGIN = 0.0006
 SOFT_GRIP_GAP = 0.0001
 SOFT_GRIP_SOLREF = "0.006 1"
 SOFT_GRIP_SOLIMP = "0.94 0.995 0.0005"
-
-
-@dataclass
-class PerceivedTarget:
-    mode: str
-    target_cloud: object
-    target_points: np.ndarray
-    scene_cloud: object | None
-    center: np.ndarray | None
-    top: float | None
-    bottom: float | None
-    extent: list[float] | None
-    visible_point_count: int
-    rgb: np.ndarray | None = None
-    mask: np.ndarray | None = None
 
 
 @dataclass
@@ -82,37 +68,6 @@ class CandidateRank:
     predicted_target_shift: float = 0.0
 
 
-def runtime_params() -> dict[str, float | int]:
-    """Implement the module's runtime params operation.
-
-    实现本模块的`runtime``params`功能。
-
-    English contract / 英文契约:
-        Purpose: ``runtime_params`` implements the runtime params step.
-        Inputs: none.
-        Output: Returns ``dict[str, float | int]``.
-        Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``runtime_params`` 实现`runtime``params`步骤。
-        输入：无。
-        输出：返回 ``dict[str, float | int]``。
-        流程：直接调用 无直接调用；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    return {
-        "gfc": GFC,
-        "grip_open": GRIP_OPEN,
-        "close_steps": CLOSE_STEPS,
-        "grasp_gap": GRASP_GAP,
-        "grasp_z_bias": GRASP_Z_BIAS,
-        "preclose_clearance": PRECLOSE_CLEARANCE,
-        "move_step": MOVE_STEP,
-        "lift_step": LIFT_STEP,
-    }
-
-
 def apply_runtime_params(args) -> None:
     """Implement the module's apply runtime params operation.
 
@@ -141,51 +96,6 @@ def apply_runtime_params(args) -> None:
     GRASP_Z_BIAS = float(args.grasp_z_bias)
     MOVE_STEP = float(args.move_step)
     LIFT_STEP = float(args.lift_step)
-
-
-def ik_tcp(mujoco, model, data, tcp_id, gripper_body_id, pos, jaw_axis, grip, seed, iters=700, lam=0.06):
-    """Implement the module's ik tcp operation.
-
-    实现本模块的逆运动学`tcp`功能。
-
-    English contract / 英文契约:
-        Purpose: ``ik_tcp`` implements the ik tcp step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``tcp_id``, ``gripper_body_id``, ``pos``, ``jaw_axis``, ``grip``, ``seed``, ``iters``, ``lam``.
-        Output: Returns explicit-path values shaped as: tuple.
-        Flow: directly calls ``np.asarray(seed, dtype=float).copy``, ``np.asarray``, ``range``, ``mujoco.mj_forward``, ``data.xmat[gripper_body_id].reshape``, ``np.cross``; contains 2 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``ik_tcp`` 实现逆运动学`tcp`步骤。
-        输入：``mujoco``、``model``、``data``、``tcp_id``、``gripper_body_id``、``pos``、``jaw_axis``、``grip``、``seed``、``iters``、``lam``。
-        输出：返回显式路径产生的值，形式为：元组。
-        流程：直接调用 ``np.asarray(seed, dtype=float).copy``、``np.asarray``、``range``、``mujoco.mj_forward``、``data.xmat[gripper_body_id].reshape``、``np.cross``；包含 2 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    q = np.asarray(seed, dtype=float).copy()
-    q[5] = grip
-    data.qpos[:6] = q
-    for _ in range(iters):
-        mujoco.mj_forward(model, data)
-        ep = np.asarray(pos) - data.site_xpos[tcp_id]
-        body_rot = data.xmat[gripper_body_id].reshape(3, 3)
-        eo = np.cross(body_rot[:, 0], jaw_axis)
-        jp = np.zeros((3, model.nv))
-        jr = np.zeros((3, model.nv))
-        mujoco.mj_jacSite(model, data, jp, jr, tcp_id)
-        mujoco.mj_jacBody(model, data, None, jr, gripper_body_id)
-        J = np.vstack([jp[:, :6], 0.65 * jr[:, :6]])
-        e = np.concatenate([ep, 0.65 * eo])
-        dq = J.T @ np.linalg.solve(J @ J.T + lam * np.eye(6), e)
-        q[:6] = np.clip(q[:6] + dq, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
-        q[5] = grip
-        data.qpos[:6] = q
-        if np.linalg.norm(ep) < 0.004 and np.linalg.norm(eo) < 0.04:
-            break
-    mujoco.mj_forward(model, data)
-    pos_err = float(np.linalg.norm(np.asarray(pos) - data.site_xpos[tcp_id]))
-    rot_err = float(np.linalg.norm(np.cross(data.xmat[gripper_body_id].reshape(3, 3)[:, 0], jaw_axis)))
-    return q.copy(), pos_err, rot_err
 
 
 def ik_site(
@@ -1251,6 +1161,7 @@ def grasp_preflight_metrics(
     q_grasp: np.ndarray,
     target_points: np.ndarray | None,
     jaw_axis: np.ndarray,
+    obstacle_occupancies=(),
 ) -> dict[str, object]:
     """Run open-path and closure checks / 执行张开路径与闭合可夹持性预检。
 
@@ -1269,10 +1180,33 @@ def grasp_preflight_metrics(
         副作用：未检测到直接外部状态写入。
     """
 
+    path = target_preclose_path_metrics(
+        mujoco, model, data, q_start, q_pre, q_grasp, target_points
+    )
+    if bool(path["safe"]):
+        obstacle_path = observed_path_safety.check_observed_qpose_chain(
+            mujoco,
+            model,
+            (q_start, q_pre, q_grasp),
+            obstacle_occupancies,
+            margin=float(cfg.ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN),
+        )
+        if not obstacle_path.safe:
+            path = {
+                "safe": False,
+                "blocking_geom": obstacle_path.robot_geom or "",
+                "blocking_obstacle": obstacle_path.blocker or "",
+                "sample": (
+                    obstacle_path.sample_index
+                    if obstacle_path.sample_index is not None
+                    else -1
+                ),
+                "sample_count": obstacle_path.sample_count,
+                "segment": "full_robot_observed_occupancy",
+                "joint_fraction": obstacle_path.joint_fraction,
+            }
     return {
-        "path": target_preclose_path_metrics(
-            mujoco, model, data, q_start, q_pre, q_grasp, target_points
-        ),
+        "path": path,
         "closure": grasp_closure_preflight_metrics(
             mujoco, model, data, q_grasp, target_points, jaw_axis
         ),
@@ -1287,6 +1221,7 @@ def score_candidate_for_stability(
     target_points: np.ndarray | None,
     perception_mode: str,
     index: int,
+    obstacle_occupancies=(),
 ) -> CandidateRank | None:
     """Implement the module's score candidate for stability operation.
 
@@ -1345,7 +1280,15 @@ def score_candidate_for_stability(
                 q_pre,
             )
         preflight = grasp_preflight_metrics(
-            mujoco, model, data, q_start, q_pre, q_grasp, target_points, jaw
+            mujoco,
+            model,
+            data,
+            q_start,
+            q_pre,
+            q_grasp,
+            target_points,
+            jaw,
+            obstacle_occupancies,
         )
         path_metrics = preflight["path"]
         closure_metrics = preflight["closure"]
@@ -1402,120 +1345,6 @@ def score_candidate_for_stability(
         if best is None or (rank.feasible, -rank.score) > (best.feasible, -best.score):
             best = rank
     return best
-
-
-def rank_grasp_candidates(
-    mujoco,
-    model,
-    data,
-    poses,
-    target_points: np.ndarray | None,
-    perception_mode: str,
-    max_candidates: int,
-) -> list[CandidateRank]:
-    """Implement the module's rank grasp candidates operation.
-
-    实现本模块的排序抓取`candidates`功能。
-
-    English contract / 英文契约:
-        Purpose: ``rank_grasp_candidates`` implements the rank grasp candidates step.
-        Inputs: ``mujoco``, ``model``, ``data``, ``poses``, ``target_points``, ``perception_mode``, ``max_candidates``.
-        Output: Returns ``list[CandidateRank]``.
-        Flow: directly calls ``len``, ``min``, ``enumerate``, ``score_candidate_for_stability``, ``np.asarray``, ``ranks.append``; contains 2 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``rank_grasp_candidates`` 实现排序抓取`candidates`步骤。
-        输入：``mujoco``、``model``、``data``、``poses``、``target_points``、``perception_mode``、``max_candidates``。
-        输出：返回 ``list[CandidateRank]``。
-        流程：直接调用 ``len``、``min``、``enumerate``、``score_candidate_for_stability``、``np.asarray``、``ranks.append``；包含 2 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    limit = len(poses) if max_candidates <= 0 else min(max_candidates, len(poses))
-    ranks = []
-    for index, pose in enumerate(poses[:limit]):
-        rank = score_candidate_for_stability(mujoco, model, data, np.asarray(pose), target_points, perception_mode, index)
-        if rank is not None:
-            ranks.append(rank)
-    return sorted(ranks, key=lambda item: (not item.feasible, item.score))
-
-
-def _cloud_stats(points: np.ndarray) -> dict[str, object]:
-    """Implement the module's cloud stats operation.
-
-    实现本模块的`cloud``stats`功能。
-
-    English contract / 英文契约:
-        Purpose: ``_cloud_stats`` implements the cloud stats step.
-        Inputs: ``points``.
-        Output: Returns ``dict[str, object]``.
-        Flow: directly calls ``len``, ``np.asarray``, ``np.median(pts, axis=0).tolist``, ``np.median``, ``float``, ``np.percentile``; contains 1 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``_cloud_stats`` 实现`cloud``stats`步骤。
-        输入：``points``。
-        输出：返回 ``dict[str, object]``。
-        流程：直接调用 ``len``、``np.asarray``、``np.median(pts, axis=0).tolist``、``np.median``、``float``、``np.percentile``；包含 1 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    if len(points) == 0:
-        return {"center": None, "top": None, "bottom": None, "extent": None}
-    pts = np.asarray(points, dtype=float)
-    return {
-        "center": np.median(pts, axis=0).tolist(),
-        "top": float(np.percentile(pts[:, 2], 95)),
-        "bottom": float(np.percentile(pts[:, 2], 5)),
-        "extent": (np.percentile(pts, 95, axis=0) - np.percentile(pts, 5, axis=0)).tolist(),
-    }
-
-
-def _object_pose_from_center(center: np.ndarray) -> np.ndarray:
-    """Implement the module's object pose from center operation.
-
-    实现本模块的`object``pose``from``center`功能。
-
-    English contract / 英文契约:
-        Purpose: ``_object_pose_from_center`` implements the object pose from center step.
-        Inputs: ``center``.
-        Output: Returns ``np.ndarray``.
-        Flow: directly calls ``np.eye``, ``np.asarray``; contains 0 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``_object_pose_from_center`` 实现`object``pose``from``center`步骤。
-        输入：``center``。
-        输出：返回 ``np.ndarray``。
-        流程：直接调用 ``np.eye``、``np.asarray``；包含 0 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    pose = np.eye(4, dtype=np.float64)
-    pose[:3, 3] = np.asarray(center, dtype=np.float64)
-    return pose
-
-
-def _preview_path(base: Path, shape_name: str, trial: int) -> Path:
-    """Implement the module's preview path operation.
-
-    实现本模块的`preview`路径功能。
-
-    English contract / 英文契约:
-        Purpose: ``_preview_path`` implements the preview path step.
-        Inputs: ``base``, ``shape_name``, ``trial``.
-        Output: Returns ``Path``.
-        Flow: directly calls ``base.with_name``; contains 1 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``_preview_path`` 实现`preview`路径步骤。
-        输入：``base``、``shape_name``、``trial``。
-        输出：返回 ``Path``。
-        流程：直接调用 ``base.with_name``；包含 1 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    if base.suffix:
-        return base.with_name(f"{base.stem}-{shape_name}-trial{trial + 1:02d}{base.suffix}")
-    return base / f"{shape_name}-trial{trial + 1:02d}.png"
 
 
 def _pin_freejoint(data, qadr: int, pos: np.ndarray) -> None:
@@ -2433,6 +2262,31 @@ def video_collision_status_lines(model, data, robot_body_ids: set[int]) -> list[
     return [f"SIM COLLISION: {len(contacts)} | {summary}"]
 
 
+def recording_frame_interval_seconds(
+    model_timestep: float,
+    every: int,
+    synchronize_sim_time: bool,
+) -> float:
+    """Return encoded seconds represented by one recorded frame.
+
+    English contract:
+        Inputs: MuJoCo timestep, capture decimation, and synchronization mode.
+        Output: positive frame interval in seconds. Simulation-time mode uses
+        ``timestep * every``; legacy mode remains exactly 60 ms.
+        Side effects: none.
+
+    中文契约：
+        输入：MuJoCo 仿真步长、录像抽帧间隔和是否启用仿真时间同步。
+        输出：每帧代表的正数秒数；同步模式使用 ``timestep * every``，
+        旧模式保持原来的 60 ms。
+        副作用：无。
+    """
+
+    if not synchronize_sim_time:
+        return 0.060
+    return max(float(model_timestep), 1e-9) * max(int(every), 1)
+
+
 class OffscreenRecorder:
     """Capture MuJoCo frames and write GIF or H.264 MP4 by file suffix.
 
@@ -2451,6 +2305,7 @@ class OffscreenRecorder:
         every: int = 40,
         show_collision: bool = False,
         show_point_cloud: bool = False,
+        synchronize_sim_time: bool = False,
     ):
         """Implement the module's init operation.
 
@@ -2478,13 +2333,25 @@ class OffscreenRecorder:
         self.frames = []
         self.width = int(width)
         self.height = int(height)
-        self.frame_duration_ms = 60
+        self.synchronize_sim_time = bool(synchronize_sim_time)
+        self.frame_interval_seconds = recording_frame_interval_seconds(
+            float(model.opt.timestep),
+            self.every,
+            self.synchronize_sim_time,
+        )
+        self.frame_duration_ms = 1000.0 * self.frame_interval_seconds
+        self.simulation_time_origin: float | None = None
         self.started_at = time.perf_counter()
         self.latest_stage = "initializing"
         self.latest_stage_fields: dict[str, object] = {}
         self.sticky_fields: dict[str, object] = {}
         self.last_data = None
-        self.stage_snapshot_repeats = 4
+        # Decision-only holds make labels readable but invent video duration
+        # without advancing MuJoCo. Simulation-time recordings therefore keep
+        # stage state for the next physical frame and append no synthetic hold.
+        # 纯决策静帧便于阅读文字，却会在 MuJoCo 未前进时增加视频时长；仿真
+        # 时间同步模式只保存阶段状态，等待下一张真实物理帧再显示。
+        self.stage_snapshot_repeats = 0 if self.synchronize_sim_time else 4
         self.show_point_cloud = bool(show_point_cloud)
         self.point_cloud_panel: np.ndarray | None = None
         self.point_cloud_panel_width = max(190, min(280, int(self.width * 0.44)))
@@ -2529,7 +2396,7 @@ class OffscreenRecorder:
         # not disappear between two motion sequences.
         # 纯决策阶段后面可能没有仿真步；保留短暂静帧，避免“暴露成功”等
         # 阶段在两段运动之间一闪而过或完全没有进入录像。
-        if self.last_data is not None:
+        if self.last_data is not None and self.stage_snapshot_repeats > 0:
             self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
 
     def update_point_cloud(
@@ -2564,7 +2431,7 @@ class OffscreenRecorder:
             view_name=view_name,
             view_count=view_count,
         )
-        if self.last_data is not None:
+        if self.last_data is not None and self.stage_snapshot_repeats > 0:
             self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
 
     def _status_overlay(self, data, overlay=None) -> dict[str, object]:
@@ -2600,10 +2467,24 @@ class OffscreenRecorder:
                 for key, value in self.sticky_fields.items()
             )
             lines.append(context)
-        lines.append(
-            f"time: wall={time.perf_counter() - self.started_at:.1f}s"
-            f"  sim={float(data.time):.2f}s  frame={len(self.frames) + 1}"
-        )
+        if bool(getattr(self, "synchronize_sim_time", False)):
+            frame_interval = float(getattr(self, "frame_interval_seconds", 0.060))
+            video_time = (len(self.frames) + 1) * frame_interval
+            origin = getattr(self, "simulation_time_origin", None)
+            sim_elapsed = (
+                video_time
+                if origin is None
+                else max(float(data.time) - float(origin), 0.0)
+            )
+            lines.append(
+                f"time: sim={sim_elapsed:.2f}s"
+                f"  video={video_time:.2f}s  frame={len(self.frames) + 1}"
+            )
+        else:
+            lines.append(
+                f"time: wall={time.perf_counter() - self.started_at:.1f}s"
+                f"  sim={float(data.time):.2f}s  frame={len(self.frames) + 1}"
+            )
         lines.extend(video_collision_status_lines(self.model, data, self.robot_body_ids))
         if self.latest_stage != active_stage:
             lines.append(f"event: {self.latest_stage}")
@@ -2715,6 +2596,14 @@ class OffscreenRecorder:
         self.step += 1
         if self.step % self.every:
             return True
+        if self.synchronize_sim_time and self.simulation_time_origin is None:
+            # The first captured frame follows ``every`` physical steps. Make
+            # its elapsed simulation time equal one encoded frame interval.
+            # 第一张录像帧已经经过 ``every`` 个物理步，因此把时间原点设在
+            # 该区间之前，使首帧的 sim 与 video 都从一个帧间隔开始。
+            self.simulation_time_origin = (
+                float(data.time) - self.frame_interval_seconds
+            )
         self._append_frame(data, overlay)
         return True
 
@@ -2756,7 +2645,7 @@ class OffscreenRecorder:
                 "-s:v",
                 f"{self.width}x{self.height}",
                 "-r",
-                f"{1000.0 / self.frame_duration_ms:.6f}",
+                f"{1.0 / self.frame_interval_seconds:.6f}",
                 "-i",
                 "-",
                 "-an",
@@ -2962,151 +2851,6 @@ def candidate_jaw_axes(pose: np.ndarray) -> list[np.ndarray]:
         if not any(abs(float(np.dot(axis, old))) > 0.98 for old in unique):
             unique.append(axis)
     return unique
-
-
-def attempt_candidate(
-    mujoco,
-    model,
-    pose: np.ndarray,
-    target_points: np.ndarray | None = None,
-    perception_mode: str = "privileged",
-    preferred_jaw: np.ndarray | None = None,
-    overlay_context: dict[str, object] | None = None,
-    status_callback=None,
-    gui: bool = False,
-    hold_seconds: float = 3.0,
-    latch_grasp: bool = False,
-    show_collision: bool = False,
-    record_path: Path | None = None,
-    record_every: int = 40,
-    record_width: int = 480,
-    record_height: int = 360,
-    preclose_extra_geom_ids: set[int] | list[int] | None = None,
-    preclose_extra_max_penetration: float = 0.0,
-) -> tuple[bool, dict[str, object]]:
-    """Implement the module's attempt candidate operation.
-
-    实现本模块的`attempt`候选功能。
-
-    English contract / 英文契约:
-        Purpose: ``attempt_candidate`` implements the attempt candidate step.
-        Inputs: ``mujoco``, ``model``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``overlay_context``, ``status_callback``, ``gui``, ``hold_seconds``, ``latch_grasp``, ``show_collision``, ``record_path``, ``record_every``, ``record_width``, ``record_height``, ``preclose_extra_geom_ids``, ``preclose_extra_max_penetration``.
-        Output: Returns ``tuple[bool, dict[str, object]]``.
-        Flow: directly calls ``mujoco.MjData``, ``mujoco.mj_forward``, ``mujoco.viewer.launch_passive``, ``viewer_cm.__enter__``, ``hasattr``, ``OffscreenRecorder``; contains 7 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``attempt_candidate`` 实现`attempt`候选步骤。
-        输入：``mujoco``、``model``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``overlay_context``、``status_callback``、``gui``、``hold_seconds``、``latch_grasp``、``show_collision``、``record_path``、``record_every``、``record_width``、``record_height``、``preclose_extra_geom_ids``、``preclose_extra_max_penetration``。
-        输出：返回 ``tuple[bool, dict[str, object]]``。
-        流程：直接调用 ``mujoco.MjData``、``mujoco.mj_forward``、``mujoco.viewer.launch_passive``、``viewer_cm.__enter__``、``hasattr``、``OffscreenRecorder``；包含 7 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-    data = mujoco.MjData(model)
-    data.qpos[:6] = HOME
-    data.ctrl[:6] = HOME
-    mujoco.mj_forward(model, data)
-    viewer_cm = None
-    viewer = None
-    if gui:
-        import mujoco.viewer
-
-        viewer_cm = mujoco.viewer.launch_passive(model, data)
-        viewer = viewer_cm.__enter__()
-        if hasattr(viewer, "cam"):
-            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-            viewer.cam.lookat[:] = [0.25, 0.0, 0.08]
-            viewer.cam.distance = 0.75
-            viewer.cam.azimuth = 125
-            viewer.cam.elevation = -25
-        if show_collision:
-            viewer.opt.geomgroup[3] = 1
-    elif record_path is not None:
-        viewer = OffscreenRecorder(
-            mujoco,
-            model,
-            record_path,
-            width=record_width,
-            height=record_height,
-            every=record_every,
-            show_collision=show_collision,
-        )
-
-    try:
-        return _attempt_candidate_live(
-            mujoco,
-            model,
-            data,
-            pose,
-            target_points=target_points,
-            perception_mode=perception_mode,
-            preferred_jaw=preferred_jaw,
-            overlay_context=overlay_context,
-            status_callback=status_callback,
-            viewer=viewer,
-            hold_seconds=hold_seconds,
-            latch_grasp=latch_grasp,
-            preclose_extra_geom_ids=preclose_extra_geom_ids,
-            preclose_extra_max_penetration=preclose_extra_max_penetration,
-        )
-    finally:
-        if viewer_cm is not None:
-            viewer_cm.__exit__(None, None, None)
-        elif hasattr(viewer, "close"):
-            viewer.close()
-
-
-def attempt_candidate_from_state(
-    mujoco,
-    model,
-    source_data,
-    pose: np.ndarray,
-    target_points: np.ndarray | None = None,
-    perception_mode: str = "privileged",
-    preferred_jaw: np.ndarray | None = None,
-    overlay_context: dict[str, object] | None = None,
-    status_callback=None,
-    viewer=None,
-    hold_seconds: float = 3.0,
-    latch_grasp: bool = False,
-    preclose_extra_geom_ids: set[int] | list[int] | None = None,
-    preclose_extra_max_penetration: float = 0.0,
-) -> tuple[bool, dict[str, object]]:
-    """Implement the module's attempt candidate from state operation.
-
-    实现本模块的`attempt`候选`from``state`功能。
-
-    English contract / 英文契约:
-        Purpose: ``attempt_candidate_from_state`` implements the attempt candidate from state step.
-        Inputs: ``mujoco``, ``model``, ``source_data``, ``pose``, ``target_points``, ``perception_mode``, ``preferred_jaw``, ``overlay_context``, ``status_callback``, ``viewer``, ``hold_seconds``, ``latch_grasp``, ``preclose_extra_geom_ids``, ``preclose_extra_max_penetration``.
-        Output: Returns ``tuple[bool, dict[str, object]]``.
-        Flow: directly calls ``clone_data_state``, ``_attempt_candidate_live``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``attempt_candidate_from_state`` 实现`attempt`候选`from``state`步骤。
-        输入：``mujoco``、``model``、``source_data``、``pose``、``target_points``、``perception_mode``、``preferred_jaw``、``overlay_context``、``status_callback``、``viewer``、``hold_seconds``、``latch_grasp``、``preclose_extra_geom_ids``、``preclose_extra_max_penetration``。
-        输出：返回 ``tuple[bool, dict[str, object]]``。
-        流程：直接调用 ``clone_data_state``、``_attempt_candidate_live``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    data = clone_data_state(mujoco, model, source_data)
-    return _attempt_candidate_live(
-        mujoco,
-        model,
-        data,
-        pose,
-        target_points=target_points,
-        perception_mode=perception_mode,
-        preferred_jaw=preferred_jaw,
-        overlay_context=overlay_context,
-        status_callback=status_callback,
-        viewer=viewer,
-        hold_seconds=hold_seconds,
-        latch_grasp=latch_grasp,
-        preclose_extra_geom_ids=preclose_extra_geom_ids,
-        preclose_extra_max_penetration=preclose_extra_max_penetration,
-    )
 
 
 def required_lift_distance(target_points: np.ndarray | None) -> tuple[float, float | None]:

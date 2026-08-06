@@ -20,9 +20,9 @@ Program flow / 程序流程:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import time
-from typing import Iterable
+from typing import Callable, Iterable
 
 import numpy as np
 
@@ -31,6 +31,7 @@ import clutter_perception
 import config as cfg
 import observed_path_safety
 import robot_observation
+import safe_workspace_exploration
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class WorkspaceFrontier:
     center_xy: np.ndarray
     known_side_direction: np.ndarray
     area: float
+    rgbd_edge_support_cells: int = 0
 
     def to_json(self) -> dict[str, object]:
         """Implement the module's to json operation.
@@ -70,6 +72,7 @@ class WorkspaceFrontier:
             "center_xy": np.round(self.center_xy, 5).tolist(),
             "known_side_direction": np.round(self.known_side_direction, 5).tolist(),
             "area": float(self.area),
+            "rgbd_edge_support_cells": int(self.rgbd_edge_support_cells),
         }
 
 
@@ -88,9 +91,11 @@ class WorkspaceCoverageState:
     accounted_coverage_ratio: float
     frontiers: tuple[WorkspaceFrontier, ...]
     successful_distinct_views: int
+    open_workplane_boundary_cells: frozenset[int] = frozenset()
     target_detected: bool = False
     target_hypothesis_cells: frozenset[int] = frozenset()
     unattributed_target_hypothesis_cells: frozenset[int] = frozenset()
+    unattributed_target_regions: int = 0
     unverified_shadow_hypothesis_cells: frozenset[int] = frozenset()
     resolved_shadow_hypothesis_cells: frozenset[int] = frozenset()
     search_priority_cells: frozenset[int] = frozenset()
@@ -128,11 +133,15 @@ class WorkspaceCoverageState:
             "plane_coverage_ratio": self.plane_coverage_ratio,
             "accounted_coverage_ratio": self.accounted_coverage_ratio,
             "successful_distinct_views": self.successful_distinct_views,
+            "open_workplane_boundary_cells": len(
+                self.open_workplane_boundary_cells
+            ),
             "target_detected": self.target_detected,
             "target_hypothesis_cells": len(self.target_hypothesis_cells),
             "unattributed_target_hypothesis_cells": len(
                 self.unattributed_target_hypothesis_cells
             ),
+            "unattributed_target_regions": int(self.unattributed_target_regions),
             "unverified_shadow_hypothesis_cells": len(
                 self.unverified_shadow_hypothesis_cells
             ),
@@ -166,6 +175,10 @@ class WorkspaceViewCandidate:
     motion_cost: float
     position_error: float
     angular_error: float
+    route_qposes: tuple[np.ndarray, ...] = ()
+    route_mode: str = "direct"
+    route_cost: float = 0.0
+    route_warnings: tuple[dict[str, object], ...] = ()
 
     def to_json(self) -> dict[str, object]:
         """Implement the module's to json operation.
@@ -199,6 +212,12 @@ class WorkspaceViewCandidate:
             "motion_cost": self.motion_cost,
             "position_error": self.position_error,
             "angular_error": self.angular_error,
+            "route_mode": self.route_mode,
+            "route_cost": self.route_cost,
+            "route_qposes": [
+                np.round(qpose, 5).tolist() for qpose in self.route_qposes
+            ],
+            "route_warnings": list(self.route_warnings),
         }
 
 
@@ -237,6 +256,203 @@ class WorkspaceViewDecision:
             "rejected": list(self.rejected),
             "planning_time_s": self.planning_time_s,
             "stop_reason": self.stop_reason,
+        }
+
+
+@dataclass(frozen=True)
+class SafeCameraRoute:
+    """A fully checked route to a camera pose or safe observation prefix.
+
+    Inputs / 输入:
+        Selected route waypoints, route mode/cost, and complete rejection audit.
+    Outputs / 输出:
+        Immutable route evidence shared by workspace and target-directed NBV.
+
+    路线中的每个路点和插值段都已经过整机械臂、两个 pad、已观测占用与
+    已知自由台面检查。``qposes`` 为空表示没有安全动作。
+    """
+
+    qposes: tuple[np.ndarray, ...]
+    mode: str | None
+    cost: float
+    rejections: tuple[dict[str, object], ...]
+    warnings: tuple[dict[str, object], ...]
+
+    @property
+    def available(self) -> bool:
+        """Return whether the planner produced an executable waypoint chain.
+
+        Inputs / 输入:
+            This immutable route record / 当前不可变路线记录。
+        Outputs / 输出:
+            ``True`` only when both route mode and qposes exist; no state is
+            changed. / 仅当路线模式与关节路点同时存在时返回 ``True``；
+            不修改任何状态。
+        """
+
+        return bool(self.qposes and self.mode)
+
+    def to_json(self) -> dict[str, object]:
+        """Return a JSON-safe route audit without changing planner state.
+
+        Inputs / 输入:
+            This route, its rejection audit, and warnings / 当前路线、拒绝审计
+            与警告记录。
+        Outputs / 输出:
+            A serializable dictionary containing availability, mode, cost,
+            qposes, rejections, and warnings. / 返回包含可用性、模式、代价、
+            关节路点、拒绝项和警告的可序列化字典。
+        """
+
+        return {
+            "available": self.available,
+            "mode": self.mode,
+            "cost": float(self.cost),
+            "qposes": [np.round(qpose, 5).tolist() for qpose in self.qposes],
+            "rejections": list(self.rejections),
+            "warnings": list(self.warnings),
+        }
+
+
+@dataclass
+class WorkspaceRoadmapNode:
+    """One verified observation node in the bounded roadmap. / 已验证路网节点。"""
+
+    node_id: int
+    qpose: np.ndarray
+    parent_id: int | None
+    edge_qposes: tuple[np.ndarray, ...] = ()
+    attempted_signatures: set[str] = field(default_factory=set)
+
+    def to_json(self) -> dict[str, object]:
+        """Return the node and tried branches as JSON-safe audit evidence.
+
+        返回可序列化的节点、父节点与已尝试分支审计证据。
+        """
+
+        return {
+            "node_id": int(self.node_id),
+            "parent_id": self.parent_id,
+            "qpose": np.round(self.qpose, 5).tolist(),
+            "edge_qposes": [
+                np.round(qpose, 5).tolist() for qpose in self.edge_qposes
+            ],
+            "attempted_signatures": sorted(self.attempted_signatures),
+        }
+
+
+@dataclass
+class WorkspaceRoadmapMemory:
+    """Remember the verified scan-node chain for bounded backtracking.
+
+    Inputs / 输入:
+        Joint poses are recorded only after a guarded camera motion succeeds.
+        只记录通过运动守卫并成功采集的关节姿态。
+
+    Outputs / 输出:
+        ``parent`` exposes the previous verified node. ``commit_backtrack``
+        removes the dead-end node only after the return motion succeeds.
+        ``parent`` 返回上一个已验证节点；只有实际回退成功后，
+        ``commit_backtrack`` 才会移除死路节点。
+
+    The memory stores robot-observable joint states only. It contains no scene
+    name or object-pose truth and deliberately does not alter candidate scores.
+    记忆只保存机器人可观测关节状态，不含场景名和物体位姿真值，
+    也不修改候选评分。
+    """
+
+    nodes: list[np.ndarray] = field(default_factory=list)
+    graph_nodes: list[WorkspaceRoadmapNode] = field(default_factory=list)
+    active_node_ids: list[int] = field(default_factory=list)
+    backtrack_count: int = 0
+
+    def record(
+        self,
+        qpose: np.ndarray,
+        *,
+        edge_qposes: Sequence[np.ndarray] = (),
+    ) -> None:
+        """Append one node and the exact successful route from its parent.
+
+        记录一个成功节点，以及父节点到它的真实成功路点。
+        """
+
+        value = np.asarray(qpose, dtype=np.float64).reshape(-1)[:6].copy()
+        if self.nodes and np.allclose(self.nodes[-1], value, atol=1e-9):
+            return
+        parent_id = self.active_node_ids[-1] if self.active_node_ids else None
+        node_id = len(self.graph_nodes)
+        self.graph_nodes.append(
+            WorkspaceRoadmapNode(
+                node_id=node_id,
+                qpose=value.copy(),
+                parent_id=parent_id,
+                edge_qposes=tuple(
+                    np.asarray(item, dtype=np.float64).reshape(-1)[:6].copy()
+                    for item in edge_qposes
+                ),
+            )
+        )
+        self.nodes.append(value)
+        self.active_node_ids.append(node_id)
+
+    def mark_attempted(self, signatures: Iterable[str]) -> None:
+        """Record candidate branches tried from the current safe node.
+
+        记录当前安全节点已尝试的候选分支，便于回退后审计不同分支，
+        不改变候选的几何或安全性。
+        """
+
+        if not self.active_node_ids:
+            return
+        node = self.graph_nodes[self.active_node_ids[-1]]
+        node.attempted_signatures.update(str(item) for item in signatures if str(item))
+
+    @property
+    def parent(self) -> np.ndarray | None:
+        """Return the previous verified node without changing memory / 查看父节点。"""
+
+        if len(self.nodes) < 2:
+            return None
+        return self.nodes[-2].copy()
+
+    @property
+    def reverse_edge_qposes(self) -> tuple[np.ndarray, ...]:
+        """Return the last verified edge in reverse execution order.
+
+        返回最后一条已成功边的逆向执行路点。这不重新插值成直线。
+        """
+
+        if len(self.active_node_ids) < 2:
+            return ()
+        node = self.graph_nodes[self.active_node_ids[-1]]
+        parent = self.graph_nodes[self.active_node_ids[-2]].qpose.copy()
+        forward = tuple(np.asarray(item, dtype=np.float64).copy() for item in node.edge_qposes)
+        if not forward:
+            return (parent,)
+        intermediate = list(reversed(forward[:-1]))
+        if not intermediate or not np.allclose(intermediate[-1], parent, atol=1e-9):
+            intermediate.append(parent)
+        return tuple(intermediate)
+
+    def commit_backtrack(self) -> None:
+        """Remove one dead end after a verified return / 回退成功后移除死路。"""
+
+        if len(self.nodes) < 2:
+            raise RuntimeError("workspace roadmap has no parent node")
+        self.nodes.pop()
+        self.active_node_ids.pop()
+        self.backtrack_count += 1
+
+    def to_json(self) -> dict[str, object]:
+        """Return compact, JSON-safe roadmap evidence / 返回精简路线图审计。"""
+
+        return {
+            "depth": len(self.nodes),
+            "backtrack_count": self.backtrack_count,
+            "nodes": [np.round(qpose, 5).tolist() for qpose in self.nodes],
+            "active_node_ids": list(self.active_node_ids),
+            "graph_nodes": [node.to_json() for node in self.graph_nodes],
         }
 
 
@@ -619,6 +835,7 @@ def build_workspace_frontiers(
     shape: tuple[int, int],
     resolution: float,
     accounted_cells: Iterable[int] = (),
+    open_boundary_cells: Iterable[int] = (),
 ) -> tuple[WorkspaceFrontier, ...]:
     """Build connected known/unknown boundaries without case-specific labels.
 
@@ -639,11 +856,20 @@ def build_workspace_frontiers(
 
     unknown = {int(cell) for cell in unknown_cells}
     accounted = {int(cell) for cell in accounted_cells}
-    frontier_cells = {
+    geometric_frontier_cells = {
         cell
         for cell in unknown
         if any(neighbor in accounted for neighbor in _cell_neighbors(cell, shape))
     }
+    open_cells = {int(cell) for cell in open_boundary_cells}
+    rgbd_frontier_cells = unknown & open_cells
+    # Prefer the narrow unknown strip that RGB-D rays say continues beyond the
+    # current frame. Falling back to the whole unknown component made its
+    # centroid drift toward the platform centre and could aim the camera above
+    # empty air instead of across the visible platform edge.
+    # 优先使用 RGB-D 边缘射线外推得到的窄条未知区。若直接使用
+    # 整块未知平台，其中心会偏向平台中央，容易让相机朝空中抬头。
+    frontier_cells = geometric_frontier_cells | rgbd_frontier_cells
     remaining = frontier_cells or unknown
     components: list[set[int]] = []
     while remaining:
@@ -662,7 +888,12 @@ def build_workspace_frontiers(
             components.append(component)
     components.sort(key=lambda cells: (-len(cells), min(cells)))
     frontiers = []
-    for index, cells in enumerate(components):
+    open_neighbors = {
+        neighbor
+        for cell in open_cells
+        for neighbor in _cell_neighbors(cell, shape)
+    }
+    for cells in components:
         boundary = {
             cell
             for cell in cells
@@ -681,15 +912,65 @@ def build_workspace_frontiers(
             known_direction = np.array([-1.0, 0.0], dtype=np.float64)
         frontiers.append(
             WorkspaceFrontier(
-                frontier_id=f"frontier_{index:02d}",
+                frontier_id="pending",
                 cells=frozenset(cells),
                 boundary_cells=frozenset(boundary),
                 center_xy=center_xy,
                 known_side_direction=known_direction,
                 area=float(len(cells) * resolution * resolution),
+                rgbd_edge_support_cells=len(
+                    (cells & open_cells) | (boundary & open_neighbors)
+                ),
             )
         )
-    return tuple(frontiers)
+    frontiers.sort(
+        key=lambda item: (
+            -int(item.rgbd_edge_support_cells),
+            -len(item.cells),
+            min(item.cells),
+        )
+    )
+    return tuple(
+        WorkspaceFrontier(
+            frontier_id=f"frontier_{index:02d}",
+            cells=item.cells,
+            boundary_cells=item.boundary_cells,
+            center_xy=item.center_xy,
+            known_side_direction=item.known_side_direction,
+            area=item.area,
+            rgbd_edge_support_cells=item.rgbd_edge_support_cells,
+        )
+        for index, item in enumerate(frontiers)
+    )
+
+
+def count_connected_regions(
+    cells: Iterable[int],
+    shape: tuple[int, int],
+) -> int:
+    """Count four-connected workplane regions. / 统计四连通工作区块。
+
+    Inputs / 输入:
+        Linear workplane-cell indices and the grid shape.
+        工作区网格编号及网格尺寸。
+    Outputs / 输出:
+        Number of disconnected regions. This converts the cell-level target
+        hypothesis evidence into the region-level survey contract.
+        不相连区域数，用于将单元格证据转成扫描交接所需的区域语义。
+    """
+
+    remaining = {int(cell) for cell in cells}
+    region_count = 0
+    while remaining:
+        region_count += 1
+        stack = [remaining.pop()]
+        while stack:
+            current = stack.pop()
+            for neighbor in _cell_neighbors(current, shape):
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    stack.append(neighbor)
+    return region_count
 
 
 def build_workspace_coverage(
@@ -718,6 +999,9 @@ def build_workspace_coverage(
     _, shape = clutter_perception.workplane_grid()
     total = max(1, shape[0] * shape[1])
     observed = frozenset(int(cell) for cell in scan.get("observed_plane_cells", set()))
+    open_boundary = frozenset(
+        int(cell) for cell in scan.get("open_workplane_boundary_cells", set())
+    )
     footprints = frozenset(
         int(cell) for cell in scan.get("confident_obstacle_footprint_cells", set())
     )
@@ -761,11 +1045,33 @@ def build_workspace_coverage(
             search_reason = "unattributed_target_sized_region_remains"
         else:
             search_reason = "blocker_shadow_needs_more_views"
-    frontier_cells = (
-        search_priority
-        if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)) and not target_detected
-        else unknown
+    target_guided_frontier = bool(
+        getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)
+        and not target_detected
     )
+    frontier_cells = search_priority if target_guided_frontier else unknown
+    # Target-sized hypotheses can fragment below the minimum frontier size
+    # while a broad, genuinely unobserved platform region still remains. Use
+    # that live unknown grid as the online fallback regardless of the current
+    # coverage ratio; no named or fixed observation pose is introduced.
+    # 目标尺寸假设可能碎成小于最小 frontier 的区块，但平台上仍有
+    # 大片真实未观测区。无论当前覆盖率多少，都改用该实时未知
+    # 网格继续在线探索，不引入具名或固定视角。
+    frontiers = build_workspace_frontiers(
+        frontier_cells,
+        shape,
+        resolution,
+        accounted,
+        open_boundary,
+    )
+    if target_guided_frontier and not frontiers and unknown:
+        frontiers = build_workspace_frontiers(
+            unknown,
+            shape,
+            resolution,
+            accounted,
+            open_boundary,
+        )
     return WorkspaceCoverageState(
         scene_epoch=int(scene_epoch),
         resolution=resolution,
@@ -776,16 +1082,13 @@ def build_workspace_coverage(
         unknown_cells=unknown,
         plane_coverage_ratio=float(len(observed) / total),
         accounted_coverage_ratio=float(len(accounted) / total),
-        frontiers=build_workspace_frontiers(
-            frontier_cells,
-            shape,
-            resolution,
-            accounted,
-        ),
+        frontiers=frontiers,
         successful_distinct_views=successful_views,
+        open_workplane_boundary_cells=open_boundary,
         target_detected=target_detected,
         target_hypothesis_cells=hypotheses,
         unattributed_target_hypothesis_cells=unattributed,
+        unattributed_target_regions=count_connected_regions(unattributed, shape),
         unverified_shadow_hypothesis_cells=unverified,
         resolved_shadow_hypothesis_cells=resolved,
         search_priority_cells=frozenset(search_priority),
@@ -799,6 +1102,9 @@ def global_exploration_required(
     scan: dict[str, object],
     min_target_points: int,
     state: WorkspaceCoverageState | None = None,
+    *,
+    accounted_coverage_goal: float | None = None,
+    minimum_distinct_views: int = 1,
 ) -> bool:
     """Skip global exploration when bootstrap already provides target evidence.
 
@@ -817,12 +1123,540 @@ def global_exploration_required(
         副作用：未检测到直接外部状态写入。
     """
 
+    if accounted_coverage_goal is not None and state is not None:
+        return not bool(
+            state.accounted_coverage_ratio >= float(accounted_coverage_goal)
+            and state.successful_distinct_views >= int(minimum_distinct_views)
+        )
     points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
     if len(points) >= int(min_target_points):
         return False
     if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False)) and state is not None:
         return not state.target_search_complete
     return True
+
+
+def _dynamic_high_transit_qpose(model, target_qpose: np.ndarray) -> np.ndarray:
+    """Build an online high transit whose pan follows the selected frontier.
+
+    English: HOME supplies a stable arm shape, the selected camera candidate
+    supplies pan, and configured joint offsets lift the arm above the observed
+    workplane. This is a transit only and is never captured as a scan view.
+
+    中文：以 HOME 作为稳定臂形，以当前候选的 pan 指向对应 frontier，再用
+    配置偏移抬高机械臂。它只用于中转，不会被当作扫描视角采集。
+    """
+
+    target = np.asarray(target_qpose, dtype=np.float64).reshape(-1)[:6]
+    transit = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+    transit[0] = target[0]
+    transit[1:4] = np.asarray(
+        cfg.GLOBAL_VIEW_DYNAMIC_HIGH_ARM_POSTURE,
+        dtype=np.float64,
+    )
+    transit[4] = target[4]
+    return np.clip(transit, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
+
+
+def _workspace_route_candidates(
+    model,
+    current_qpose: np.ndarray,
+    target_qpose: np.ndarray,
+) -> tuple[tuple[str, tuple[np.ndarray, ...]], ...]:
+    """Return direct, high-transit, and bounded collision-detour routes.
+
+    The original four routes remain first. If their joint interpolation sweeps
+    a fingertip or link through observed occupancy, deterministic symmetric
+    detours stage pan, elbow, wrist, and roll around the occupied volume. Every
+    returned segment still passes the same whole-arm collision checks.
+
+    原有四类路线保持优先。若关节插值会让爪尖或连杆扫过观测占用，则追加
+    少量确定性、对称的关节绕行点，让 pan、肘、腕和滚转绕过占用。所有返回
+    路段仍必须通过同一套整机碰撞检查。
+    """
+
+    target = np.asarray(target_qpose, dtype=np.float64).reshape(-1)[:6]
+    current = np.asarray(current_qpose, dtype=np.float64).reshape(-1)[:6]
+    home = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+    current_high = _dynamic_high_transit_qpose(model, current)
+    home_high = _dynamic_high_transit_qpose(model, home)
+    target_high = _dynamic_high_transit_qpose(model, target)
+    routes: list[tuple[str, tuple[np.ndarray, ...]]] = [
+        ("direct", (target,)),
+        ("via_home", (home, target)),
+        ("via_dynamic_high", (current_high, target_high, target)),
+        (
+            "via_home_dynamic_high",
+            (home, home_high, target_high, target),
+        ),
+    ]
+    # These are geometry-independent joint detours, not scene-specific poses.
+    # Small symmetric pan/roll offsets move the asymmetric gripper around an
+    # observed blocker while a folded elbow keeps the fingertip above it. The
+    # route selector accepts a detour only after auditing every interpolated
+    # robot geom, including both fingertip pad proxies.
+    # 这些是与场景名称无关的关节绕行，不是预设观察位姿。小幅对称 pan/roll
+    # 偏移让非对称夹爪绕开障碍，收肘使爪尖保持较高；只有整条插值路线（包括
+    # 两个 pad）通过碰撞检查后，路线选择器才会接受它。
+    detour_offsets = (
+        (-0.30, 0.00, -0.25, 0.20, -0.60),
+        (-0.30, 0.00, -0.25, 0.20, 0.60),
+        (-0.30, 0.00, -0.25, 0.40, -0.60),
+        (-0.30, 0.00, -0.25, 0.40, 0.60),
+        (0.30, 0.00, -0.25, 0.20, 0.60),
+        (0.30, 0.00, -0.25, 0.20, -0.60),
+        (0.30, 0.00, -0.25, 0.40, 0.60),
+        (0.30, 0.00, -0.25, 0.40, -0.60),
+    )
+    for index, offsets in enumerate(detour_offsets):
+        detour = target.copy()
+        detour[:5] += np.asarray(offsets, dtype=np.float64)
+        detour = np.clip(detour, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
+        routes.append(
+            (
+                f"via_dynamic_high_detour_{index}",
+                (current_high, target_high, detour, target),
+            )
+        )
+        routes.append(
+            (
+                f"via_home_dynamic_high_detour_{index}",
+                (home, home_high, target_high, detour, target),
+            )
+        )
+    return tuple(routes)
+
+
+def _route_cost(current_qpose: np.ndarray, route_qposes: tuple[np.ndarray, ...]) -> float:
+    """Return normalized joint length for a complete routed camera motion.
+
+    返回一条完整相机中转路线的归一化关节路径长度。
+    """
+
+    chain = (np.asarray(current_qpose, dtype=np.float64),) + tuple(route_qposes)
+    distance = sum(
+        float(np.linalg.norm(goal[:5] - start[:5]))
+        for start, goal in zip(chain, chain[1:])
+    )
+    return distance / max(np.sqrt(5.0) * np.pi, 1e-6)
+
+
+def _bounded_joint_route_search(
+    model,
+    start_qpose: np.ndarray,
+    goal_qpose: np.ndarray,
+    edge_is_safe: Callable[[np.ndarray, np.ndarray], bool],
+    *,
+    max_nodes: int = 180,
+    max_step: float = 0.22,
+) -> tuple[np.ndarray, ...] | None:
+    """Search a short collision-free joint route without scene templates.
+
+    English contract:
+        Inputs are the current/goal six-joint poses, robot joint limits, and an
+        observation-backed edge predicate. A deterministic goal-biased RRT
+        explores only joint space; it never reads a case name or object pose.
+        Output is a shortcut waypoint chain including start and goal, or
+        ``None``. The function itself has no simulator side effects.
+
+    中文契约：
+        输入当前/目标六关节姿态、关节限位和由观测支撑的边安全
+        函数。确定性、目标偏置的 RRT 只在关节空间搜索，不读取场景
+        名或物体位姿。输出包含起点和终点的简化路点链，失败则
+        返回 ``None``。函数本身不修改模拟器状态。
+    """
+
+    start = np.asarray(start_qpose, dtype=np.float64).reshape(-1)[:6].copy()
+    goal = np.asarray(goal_qpose, dtype=np.float64).reshape(-1)[:6].copy()
+    if edge_is_safe(start, goal):
+        return (start, goal)
+
+    lower = np.asarray(model.jnt_range[:5, 0], dtype=np.float64)
+    upper = np.asarray(model.jnt_range[:5, 1], dtype=np.float64)
+    # Derive the RNG seed from the request itself so repeated runs make the
+    # same route decision without exposing scenario identity to the planner.
+    # 从本次起终姿态生成随机种子，使同一请求可复现，且不引入场景身份。
+    seed_values = np.rint(np.concatenate((start[:5], goal[:5])) * 1000.0).astype(np.int64)
+    seed = int(np.bitwise_xor.reduce(seed_values.astype(np.uint64))) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
+    nodes: list[np.ndarray] = [start]
+    parents: list[int] = [-1]
+
+    for iteration in range(max(1, int(max_nodes))):
+        if iteration % 8 == 0:
+            sample = goal.copy()
+        else:
+            sample = goal.copy()
+            sample[:5] = rng.uniform(lower, upper)
+        distances = np.asarray(
+            [np.linalg.norm(node[:5] - sample[:5]) for node in nodes],
+            dtype=np.float64,
+        )
+        parent_index = int(np.argmin(distances))
+        parent = nodes[parent_index]
+        delta = sample - parent
+        length = float(np.linalg.norm(delta[:5]))
+        candidate = sample.copy()
+        if length > float(max_step):
+            candidate = parent + delta * (float(max_step) / length)
+        candidate[:5] = np.clip(candidate[:5], lower, upper)
+        candidate[5] = start[5]
+        if not edge_is_safe(parent, candidate):
+            continue
+        nodes.append(candidate)
+        parents.append(parent_index)
+        new_index = len(nodes) - 1
+        if (
+            float(np.linalg.norm(candidate[:5] - goal[:5])) > 0.30
+            or not edge_is_safe(candidate, goal)
+        ):
+            continue
+        nodes.append(goal)
+        parents.append(new_index)
+        cursor = len(nodes) - 1
+        reverse_path: list[np.ndarray] = []
+        while cursor >= 0:
+            reverse_path.append(nodes[cursor])
+            cursor = parents[cursor]
+        path = list(reversed(reverse_path))
+
+        # Greedily remove unnecessary RRT vertices while retaining the same
+        # collision predicate on every replacement edge.
+        # 贪心删除不必要的 RRT 节点，每条替换边仍执行同一碰撞检查。
+        shortcut = [path[0]]
+        source = 0
+        while source < len(path) - 1:
+            destination = len(path) - 1
+            while (
+                destination > source + 1
+                and not edge_is_safe(path[source], path[destination])
+            ):
+                destination -= 1
+            shortcut.append(path[destination])
+            source = destination
+        return tuple(np.asarray(item, dtype=np.float64).copy() for item in shortcut)
+    return None
+
+
+def _select_safe_workspace_route(
+    mujoco,
+    model,
+    data,
+    target_qpose: np.ndarray,
+    scan: dict[str, object],
+    state: WorkspaceCoverageState,
+    *,
+    route_policy: str = "compatibility",
+    endpoint_validator: Callable[[np.ndarray], str | None] | None = None,
+) -> tuple[
+    tuple[np.ndarray, ...] | None,
+    str | None,
+    float,
+    list[dict[str, object]],
+    tuple[dict[str, object], ...],
+]:
+    """Audit direct and generic transit routes and return the first safe one.
+
+    All segments use full-arm observed-occupancy, fixed-workcell, and unknown-
+    workplane checks. In ``receding_horizon`` mode, a route ending in unknown
+    space is shortened to a strictly safe observation prefix; compatibility
+    mode retains the established guarded-descent exception.
+    所有路段都检查整条机械臂、固定工作台、观测占用和未知台面。经过标定的
+    爪尖夹垫代理默认参与检查；忽略列表只作为显式紧急回退开关保留。
+    """
+
+    if route_policy not in {"compatibility", "receding_horizon", "safe_roadmap"}:
+        raise ValueError(f"unknown workspace route policy: {route_policy!r}")
+    current = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+    ignored = tuple(getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ()))
+    rejections: list[dict[str, object]] = []
+
+    def endpoint_is_informative(
+        route_mode: str,
+        route_qposes: tuple[np.ndarray, ...],
+    ) -> bool:
+        """Apply camera framing/gain semantics before accepting a safe route.
+
+        在接受安全路线前验证终点取景和信息收益。
+        """
+
+        if endpoint_validator is None:
+            return True
+        reason = endpoint_validator(np.asarray(route_qposes[-1], dtype=np.float64))
+        if reason is None:
+            return True
+        rejections.append(
+            {
+                "route_mode": route_mode,
+                "reason": str(reason),
+                "stage": "route_endpoint_validation",
+            }
+        )
+        return False
+
+    for route_mode, route_qposes in _workspace_route_candidates(
+        model,
+        current,
+        target_qpose,
+    ):
+        chain = (current,) + route_qposes
+        occupancy_check = observed_path_safety.check_observed_qpose_chain(
+            mujoco,
+            model,
+            chain,
+            scan.get("occupancies", {}).values(),
+            margin=float(cfg.GLOBAL_VIEW_PATH_OCCUPANCY_MARGIN),
+            ignored_robot_geoms=ignored,
+        )
+        if not occupancy_check.safe:
+            rejections.append(
+                {"route_mode": route_mode, **occupancy_check.to_log()}
+            )
+            if route_policy == "safe_roadmap":
+                prefix = safe_workspace_exploration.build_safe_route_prefix(
+                    chain,
+                    occupancy_check,
+                    accepted_reasons=("observed_occupancy_collision",),
+                )
+                if prefix is not None:
+                    for gaze_mode, prefix_qposes in (
+                        safe_workspace_exploration.gaze_aligned_prefix_variants(
+                            prefix,
+                            target_qpose,
+                        )
+                    ):
+                        prefix_chain = (current,) + prefix_qposes
+                        prefix_occupancy = observed_path_safety.check_observed_qpose_chain(
+                            mujoco,
+                            model,
+                            prefix_chain,
+                            scan.get("occupancies", {}).values(),
+                            margin=float(cfg.GLOBAL_VIEW_PATH_OCCUPANCY_MARGIN),
+                            ignored_robot_geoms=ignored,
+                        )
+                        prefix_known = observed_path_safety.check_known_free_qpose_chain(
+                            mujoco,
+                            model,
+                            prefix_chain,
+                            state.observed_plane_cells,
+                            safe_z=float(cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z),
+                            ignored_robot_geoms=ignored,
+                        )
+                        if not prefix_occupancy.safe or not prefix_known.safe:
+                            failed = (
+                                prefix_occupancy
+                                if not prefix_occupancy.safe
+                                else prefix_known
+                            )
+                            rejections.append(
+                                {
+                                    "route_mode": (
+                                        f"safe_prefix[{route_mode}:{gaze_mode}]"
+                                    ),
+                                    **failed.to_log(),
+                                }
+                            )
+                            continue
+                        warning = {
+                            "route_mode": route_mode,
+                            "gaze_mode": gaze_mode,
+                            "roadmap_expansion": True,
+                            **prefix.to_log(),
+                        }
+                        prefix_mode = f"safe_prefix[{route_mode}:{gaze_mode}]"
+                        if not endpoint_is_informative(prefix_mode, prefix_qposes):
+                            continue
+                        return (
+                            prefix_qposes,
+                            prefix_mode,
+                            _route_cost(current, prefix_qposes),
+                            rejections,
+                            (warning,),
+                        )
+            continue
+        unknown_check = observed_path_safety.check_known_free_qpose_chain(
+            mujoco,
+            model,
+            chain,
+            state.observed_plane_cells,
+            safe_z=float(cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z),
+            ignored_robot_geoms=ignored,
+        )
+        if not unknown_check.safe:
+            if route_policy in {"receding_horizon", "safe_roadmap"}:
+                rejections.append(
+                    {"route_mode": route_mode, **unknown_check.to_log()}
+                )
+                prefix = safe_workspace_exploration.build_safe_route_prefix(
+                    chain,
+                    unknown_check,
+                    accepted_reasons=("unknown_workplane_path",),
+                )
+                if prefix is None:
+                    continue
+                for gaze_mode, prefix_qposes in (
+                    safe_workspace_exploration.gaze_aligned_prefix_variants(
+                        prefix,
+                        target_qpose,
+                    )
+                ):
+                    prefix_chain = (current,) + prefix_qposes
+                    prefix_occupancy = (
+                        observed_path_safety.check_observed_qpose_chain(
+                            mujoco,
+                            model,
+                            prefix_chain,
+                            scan.get("occupancies", {}).values(),
+                            margin=float(cfg.GLOBAL_VIEW_PATH_OCCUPANCY_MARGIN),
+                            ignored_robot_geoms=ignored,
+                        )
+                    )
+                    prefix_known = (
+                        observed_path_safety.check_known_free_qpose_chain(
+                            mujoco,
+                            model,
+                            prefix_chain,
+                            state.observed_plane_cells,
+                            safe_z=float(
+                                cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z
+                            ),
+                            ignored_robot_geoms=ignored,
+                        )
+                    )
+                    if not prefix_occupancy.safe or not prefix_known.safe:
+                        failed = (
+                            prefix_occupancy
+                            if not prefix_occupancy.safe
+                            else prefix_known
+                        )
+                        rejections.append(
+                            {
+                                "route_mode": (
+                                    f"safe_prefix[{route_mode}:{gaze_mode}]"
+                                ),
+                                **failed.to_log(),
+                            }
+                        )
+                        continue
+                    warning = {
+                        "route_mode": route_mode,
+                        "gaze_mode": gaze_mode,
+                        **prefix.to_log(),
+                    }
+                    prefix_mode = f"safe_prefix[{route_mode}:{gaze_mode}]"
+                    if not endpoint_is_informative(prefix_mode, prefix_qposes):
+                        continue
+                    return (
+                        prefix_qposes,
+                        prefix_mode,
+                        _route_cost(current, prefix_qposes),
+                        rejections,
+                        (warning,),
+                    )
+                # ``safe_roadmap`` and ``receding_horizon`` may advance only
+                # to a fully checked prefix.  Falling through to the legacy
+                # guarded descent would move a pad into unobserved space and
+                # make runtime contact, rather than RGB-D evidence, discover
+                # the obstacle.
+                # ``safe_roadmap`` 和 ``receding_horizon`` 只能前进到完整
+                # 通过检查的安全前缀。若继续落入旧的受守护下降，
+                # pad 会进入未观测空间，变成靠真实接触发现障碍。
+                continue
+            exploratory_geoms = {
+                str(name)
+                for name in getattr(
+                    cfg,
+                    "GLOBAL_VIEW_EXPLORATORY_DESCENT_GEOMS",
+                    (),
+                )
+            }
+            high_route = bool(
+                route_mode in {"via_dynamic_high", "via_home_dynamic_high"}
+                or route_mode.startswith("via_dynamic_high_detour_")
+                or route_mode.startswith("via_home_dynamic_high_detour_")
+            )
+            exploratory_descent = bool(
+                unknown_check.reason == "unknown_workplane_path"
+                and str(unknown_check.robot_geom) in exploratory_geoms
+                and float(unknown_check.joint_fraction or 0.0)
+                >= float(cfg.GLOBAL_VIEW_EXPLORATORY_DESCENT_MIN_FRACTION)
+                and high_route
+            )
+            if not exploratory_descent:
+                rejections.append(
+                    {"route_mode": route_mode, **unknown_check.to_log()}
+                )
+                continue
+            warning = {
+                "route_mode": route_mode,
+                "reason": "guarded_unknown_descent",
+                "runtime_contact_guard": True,
+                **unknown_check.to_log(),
+            }
+            warning["reason"] = "guarded_unknown_descent"
+            if not endpoint_is_informative(route_mode, route_qposes):
+                continue
+            return (
+                route_qposes,
+                route_mode,
+                _route_cost(current, route_qposes),
+                rejections,
+                (warning,),
+            )
+        if not endpoint_is_informative(route_mode, route_qposes):
+            continue
+        return (
+            route_qposes,
+            route_mode,
+            _route_cost(current, route_qposes),
+            rejections,
+            (),
+        )
+    return None, None, float("inf"), rejections, ()
+
+
+def plan_safe_camera_route(
+    mujoco,
+    model,
+    data,
+    target_qpose: np.ndarray,
+    scan: dict[str, object],
+    state: WorkspaceCoverageState,
+    *,
+    route_policy: str,
+    endpoint_validator: Callable[[np.ndarray], str | None] | None = None,
+) -> SafeCameraRoute:
+    """Plan one observation-backed whole-arm route through the shared seam.
+
+    Inputs / 输入:
+        Current robot state, a desired camera joint pose, fused RGB-D scan,
+        workspace coverage, and an explicit route policy.
+    Outputs / 输出:
+        ``SafeCameraRoute``. No MuJoCo command is issued by this function.
+
+    Workspace-frontier and target-directed NBV call this same interface, so a
+    target view cannot bypass the pad and known-free checks used by the global
+    survey. 工作区与目标导向 NBV 共用此接口，目标视角不能绕过全局扫描使用
+    的 pad、整机占用和已知自由空间检查。
+    """
+
+    qposes, mode, cost, rejections, warnings = _select_safe_workspace_route(
+        mujoco,
+        model,
+        data,
+        target_qpose,
+        scan,
+        state,
+        route_policy=route_policy,
+        endpoint_validator=endpoint_validator,
+    )
+    return SafeCameraRoute(
+        qposes=tuple(qposes or ()),
+        mode=mode,
+        cost=float(cost),
+        rejections=tuple(rejections),
+        warnings=tuple(warnings),
+    )
 
 
 def _vantage_specs(state: WorkspaceCoverageState) -> list[_VantageSpec]:
@@ -881,7 +1715,12 @@ def _vantage_specs(state: WorkspaceCoverageState) -> list[_VantageSpec]:
             xy[1] = np.clip(xy[1], cfg.PLATFORM_Y_RANGE[0] - 0.03, cfg.PLATFORM_Y_RANGE[1] + 0.03)
             for height_index, height in enumerate((0.225, 0.270)):
                 camera_position = np.array([xy[0], xy[1], height], dtype=np.float64)
-                coarse = float(len(frontier.cells)) + 0.2 * float(len(frontier.boundary_cells))
+                edge_support = float(frontier.rgbd_edge_support_cells)
+                coarse = (
+                    float(len(frontier.cells))
+                    + 0.2 * float(len(frontier.boundary_cells))
+                    + float(cfg.GLOBAL_VIEW_EDGE_CONTINUATION_SCORE_WEIGHT) * edge_support
+                )
                 specs.append(
                     _VantageSpec(
                         name=(
@@ -926,11 +1765,29 @@ def _frontier_joint_candidates(
 
     per_frontier: list[list[tuple[str, WorkspaceFrontier, np.ndarray]]] = []
     base_xy = np.array([cfg.PLATFORM_X_RANGE[0] - 0.10, 0.0], dtype=np.float64)
+    # Keep the wrist camera pitched toward the workplane. The previous negative
+    # shoulder/elbow offsets raised the arm but rotated the optical axis above
+    # the platform, so candidates gained a few edge cells while looking at air.
+    # 保持腕部相机朝向台面。旧的负肩/肘偏移虽然抬高了机械臂，却会把主光轴
+    # 转到平台上方，形成“画面边缘有少量台面、中心在看空气”的假收益。
+    # Generic camera-bearing posture basis. These are not an ordered scan list:
+    # frontier geometry still chooses pan and predicted RGB-D gain ranks every
+    # resulting pose. Negative shoulder / positive elbow postures keep the root
+    # above clutter; the old all-positive family lowered it through obstacles.
+    # 通用相机臂形基底，不是固定扫描顺序。frontier 决定 pan，实时预测收益
+    # 决定最终视角。负肩/正肘组合让夹爪根部保持在障碍上方；旧的全正偏移
+    # 会使根部下降并扫过障碍。
     postures = (
-        (-0.12, -0.42, 0.02, 0.00),
-        (-0.18, -0.05, -0.22, 0.00),
-        (-0.25, -0.25, -0.15, 0.25),
-        (-0.25, -0.25, -0.15, -0.25),
+        (-0.25, 0.47, 0.20, 1.20),
+        (-0.25, 0.47, 0.20, -1.20),
+        (-0.15, 0.18, -0.03, 0.00),
+        (-0.25, 0.45, -0.55, 0.00),
+        (-0.55, 0.65, -0.75, 0.00),
+        (-0.50, 0.80, -0.85, 0.00),
+        (-0.20, 0.35, -0.35, 0.35),
+        (-0.20, 0.35, -0.35, -0.35),
+        (-0.35, 0.55, -0.65, 0.75),
+        (-0.35, 0.55, -0.65, -0.75),
     )
     for frontier in state.frontiers[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_FRONTIERS))]:
         frontier_candidates: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
@@ -941,8 +1798,13 @@ def _frontier_joint_candidates(
             center_pan,
             float(np.clip(center_pan + np.sign(-center_pan or 1.0) * 0.22, -1.0, 1.0)),
         )
-        for pan_index, pan_value in enumerate(pan_values):
-            for posture_index, (shoulder, elbow, wrist, roll) in enumerate(postures):
+        # Interleave bearing before exhausting posture variants. With the old
+        # pan-outer ordering, the global candidate cap admitted only pan=0 and
+        # silently discarded the actual frontier-bearing poses.
+        # 先覆盖不同方位，再扩展臂形。旧的 pan 外层循环会让候选上限全部被
+        # pan=0 占满，真正朝向 frontier 的姿态反而从未进入安全检查。
+        for posture_index, (shoulder, elbow, wrist, roll) in enumerate(postures):
+            for pan_index, pan_value in enumerate(pan_values):
                 qpose = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
                 qpose[:5] += np.array(
                     [pan_value, shoulder, elbow, wrist, roll],
@@ -978,6 +1840,211 @@ def _frontier_joint_candidates(
                 if len(result) >= candidate_limit:
                     return result
     return result
+
+
+def _local_roadmap_joint_candidates(
+    model,
+    data,
+    state: WorkspaceCoverageState,
+    *,
+    mujoco=None,
+    camera_id: int | None = None,
+) -> list[tuple[str, WorkspaceFrontier, np.ndarray]]:
+    """Expand the currently verified-safe configuration by one local step.
+
+    Inputs / 输入:
+        Current measured robot qpose and live RGB-D frontier state. Optional
+        MuJoCo/camera handles enable a bounded frontier look-at correction.
+    Outputs / 输出:
+        Deterministic neighbouring qposes paired with the frontier they may
+        explain. The caller still performs whole-arm/pad collision, known-free,
+        framing, line-of-sight, and information-gain checks.
+
+    This is the sensor-roadmap expansion step: it samples a small coordinate
+    basis around the current safe node instead of inventing another distant
+    camera endpoint. It contains no case names or object-pose truth.
+
+    这是传感路线图的局部扩展：围绕当前安全节点沿关节坐标基小步采样，而
+    不是再生成一个遥远终点。可选的 MuJoCo/相机句柄用于让五个
+    关节朝实时 frontier 联动；函数不读取场景名或物体位姿真值。
+    """
+
+    current = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+    configured_steps = tuple(
+        float(step)
+        for step in getattr(
+            cfg,
+            "SAFE_ROADMAP_LOCAL_JOINT_STEPS",
+            (cfg.SAFE_ROADMAP_LOCAL_JOINT_STEP,),
+        )
+        if float(step) > 0.0
+    )
+    joint_steps = configured_steps or (max(float(cfg.SAFE_ROADMAP_LOCAL_JOINT_STEP), 1e-3),)
+    roll_ratio = float(cfg.SAFE_ROADMAP_LOCAL_ROLL_STEP) / max(
+        float(cfg.SAFE_ROADMAP_LOCAL_JOINT_STEP),
+        1e-3,
+    )
+
+    # Each scale receives the same deterministic basis. Families are interleaved
+    # below, so the global cap cannot silently keep only the smallest or largest
+    # step. ``align_frontier`` entries couple pan/shoulder/elbow/wrist and then
+    # replace pan with a bounded turn toward the live frontier bearing.
+    # 每个尺度使用同一组可复现基向量，再轮询合并，避免全局上限只留下
+    # 某一种步长。带 ``align_frontier`` 的样本联动 pan/肩/肘/腕，
+    # pan 还会被当前 frontier 的实时方位限幅修正。
+    seed_values = np.rint(current[:5] * 1000.0).astype(np.int64)
+    seed = int(np.bitwise_xor.reduce(seed_values.astype(np.uint64))) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
+    random_basis: list[np.ndarray] = []
+    for _ in range(max(0, int(cfg.SAFE_ROADMAP_LOCAL_COMBINATION_SAMPLES))):
+        raw = rng.uniform(-1.0, 1.0, size=5)
+        raw /= max(float(np.max(np.abs(raw))), 1e-9)
+        random_basis.append(raw)
+
+    per_scale: dict[float, dict[str, list[tuple[np.ndarray, bool, float]]]] = {}
+    for regular_step in joint_steps:
+        roll_step = regular_step * roll_ratio
+        coordinate_family: list[tuple[np.ndarray, bool, float]] = []
+        for joint_index in range(5):
+            step = roll_step if joint_index == 4 else regular_step
+            for sign in (-1.0, 1.0):
+                delta = np.zeros(6, dtype=np.float64)
+                delta[joint_index] = sign * step
+                coordinate_family.append((delta, False, regular_step))
+        coupled_family: list[tuple[np.ndarray, bool, float]] = []
+        for shoulder_sign in (-1.0, 1.0):
+            for roll_sign in (-1.0, 1.0):
+                delta = np.zeros(6, dtype=np.float64)
+                delta[1:4] = regular_step * np.array(
+                    [0.35 * shoulder_sign, -0.45 * shoulder_sign, 0.55 * shoulder_sign],
+                    dtype=np.float64,
+                )
+                delta[4] = roll_sign * 0.35 * roll_step
+                coupled_family.append((delta, True, regular_step))
+        random_family: list[tuple[np.ndarray, bool, float]] = []
+        for raw in random_basis:
+            delta = np.zeros(6, dtype=np.float64)
+            delta[:4] = raw[:4] * regular_step
+            delta[4] = raw[4] * roll_step
+            random_family.append((delta, False, regular_step))
+        per_scale[regular_step] = {
+            "coordinate": coordinate_family,
+            "coupled": coupled_family,
+            "random": random_family,
+        }
+
+    # Preserve the proven 0.10-rad coordinate/diagonal neighbourhood first,
+    # then reserve explicit slots for the new short and medium scales plus
+    # frontier-aligned coupled motion.  A simple round-robin placed only
+    # coordinate/coupled samples inside the 24-candidate cap and accidentally
+    # removed the useful deterministic diagonal family.
+    # 先保留已验证的 0.10 rad 单关节与对角线邻域，再为新的
+    # 短、中步长及 frontier 联动候选预留位置。旧的简单轮询
+    # 会让 24 个候选全被单关节/联动占满，反而丢掉有用的对角线。
+    largest_step = max(per_scale)
+    directions: list[tuple[np.ndarray, bool, float]] = []
+    directions.extend(per_scale[largest_step]["coordinate"])
+    directions.extend(per_scale[largest_step]["random"][:8])
+    directions.extend(per_scale[largest_step]["coupled"][:2])
+    for regular_step in sorted(per_scale):
+        if regular_step == largest_step:
+            continue
+        directions.extend(per_scale[regular_step]["coordinate"][:1])
+        directions.extend(per_scale[regular_step]["coupled"][:1])
+    directions.extend(per_scale[largest_step]["random"][8:])
+    directions.extend(per_scale[largest_step]["coupled"][2:])
+    for regular_step in sorted(per_scale):
+        if regular_step == largest_step:
+            continue
+        directions.extend(per_scale[regular_step]["random"])
+        directions.extend(per_scale[regular_step]["coordinate"][1:])
+        directions.extend(per_scale[regular_step]["coupled"][1:])
+
+    candidates: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
+    frontiers = state.frontiers[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_FRONTIERS))]
+    node_signature = "_".join(
+        f"{int(round(value * 10.0)):+03d}" for value in current[:5]
+    )
+    if mujoco is not None and camera_id is not None and int(camera_id) >= 0:
+        # Correct the camera gaze with the real wrist-camera Jacobian, then
+        # clamp the coupled five-joint result to each local roadmap radius.
+        # The normal occupancy and route checks remain authoritative.
+        # 用真实腕部相机 Jacobian 校正视线，再把五关节联动结果
+        # 限制在每个局部路网半径内；占用和路线守卫仍是最终依据。
+        for regular_step in sorted(joint_steps, reverse=True):
+            for frontier in frontiers:
+                look_at = np.array(
+                    [
+                        frontier.center_xy[0],
+                        frontier.center_xy[1],
+                        float(cfg.PLAT_TOP),
+                    ],
+                    dtype=np.float64,
+                )
+                refined, _ = active_view_planning.camera_look_at_ik(
+                    mujoco,
+                    model,
+                    data,
+                    int(camera_id),
+                    look_at,
+                    current,
+                    iters=36,
+                )
+                delta = np.asarray(refined, dtype=np.float64) - current
+                maximum = float(np.max(np.abs(delta[:5])))
+                if maximum <= 1e-9:
+                    continue
+                delta[:5] *= min(1.0, regular_step / maximum)
+                delta[5] = 0.0
+                qpose = np.clip(
+                    current + delta,
+                    model.jnt_range[:6, 0],
+                    model.jnt_range[:6, 1],
+                )
+                candidates.append(
+                    (
+                        (
+                            f"nbv_workspace_{frontier.frontier_id}"
+                            f"_roadmap_local_gaze_step_"
+                            f"{int(round(1000.0 * regular_step)):03d}"
+                            f"_node_{node_signature}"
+                        ),
+                        frontier,
+                        qpose,
+                    )
+                )
+    base_xy = np.array([cfg.PLATFORM_X_RANGE[0] - 0.10, 0.0], dtype=np.float64)
+    for direction_index, (delta, align_frontier, regular_step) in enumerate(directions):
+        for frontier in frontiers:
+            qpose = current + delta
+            if align_frontier:
+                bearing = frontier.center_xy - base_xy
+                desired_pan = float(
+                    np.clip(-np.arctan2(bearing[1], bearing[0]), -1.0, 1.0)
+                )
+                qpose[0] = current[0] + float(
+                    np.clip(desired_pan - current[0], -regular_step, regular_step)
+                )
+            qpose = np.clip(qpose, model.jnt_range[:6, 0], model.jnt_range[:6, 1])
+            if np.allclose(qpose[:5], current[:5], atol=1e-9):
+                continue
+            candidates.append(
+                (
+                    (
+                            f"nbv_workspace_{frontier.frontier_id}"
+                            f"_roadmap_local_{direction_index:02d}"
+                            f"_step_{int(round(1000.0 * regular_step)):03d}"
+                            f"_node_{node_signature}"
+                    ),
+                    frontier,
+                    qpose,
+                )
+            )
+    # ``direction`` is the outer loop, so candidates are already interleaved
+    # across frontiers and one large frontier cannot consume the entire budget.
+    # ``direction`` 位于外层，天然在不同 frontier 间轮询，最大 frontier
+    # 不会独占全部检查预算。
+    return candidates[: max(1, int(cfg.GLOBAL_CANDIDATE_MAX_IK))]
 
 
 def _candidate_visible_cells(
@@ -1025,6 +2092,115 @@ def _candidate_visible_cells(
     )
     relevant = state.search_priority_cells or state.unknown_cells
     return {int(index) for index in np.flatnonzero(mask)} & set(relevant)
+
+
+def _repeat_distance_for_candidate(name: str) -> float:
+    """Return the view-history distance appropriate for one candidate family.
+
+    Inputs / 输入:
+        Candidate name, including the encoded local-roadmap step when present.
+        候选名称；局部路网名称中包含步长编码。
+    Outputs / 输出:
+        Joint-space distance below which the endpoint is considered a repeat.
+        低于该关节空间距离时将终点视为重复。
+
+    Local roadmap nodes are intermediate exploration states, so their repeat
+    gate must be smaller than their own 0.04/0.07-rad expansion.  Completed
+    camera views still use the normal global gate everywhere else.
+    局部路网节点是探索中间态，其重复门限必须小于自身
+    0.04/0.07 rad 步长；其他完整视角仍使用全局门限。
+    """
+
+    default = float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+    marker = "_roadmap_local_"
+    step_marker = "_step_"
+    if marker not in name or step_marker not in name:
+        return default
+    encoded = name.split(step_marker, 1)[1].split("_", 1)[0]
+    try:
+        step = float(int(encoded)) / 1000.0
+    except ValueError:
+        return default
+    return min(default, max(0.5 * step, 1e-3))
+
+
+def workspace_view_framing_reason(
+    camera_position: np.ndarray,
+    camera_matrix: np.ndarray,
+    frontier_xy: np.ndarray,
+) -> str | None:
+    """Reject workspace views whose useful geometry sits only at image edges.
+
+    English contract:
+        Inputs: measured candidate camera pose and the selected frontier centre.
+        Output: ``None`` when the camera optical axis reaches the platform and
+        the frontier projects into the central image region; otherwise a stable
+        rejection reason. Side effects: none.
+
+    中文契约：
+        输入：候选相机的实际位姿与当前未知区域中心。
+        输出：主光轴落在平台附近且未知区域位于画面中央时返回 ``None``；
+        否则返回稳定的拒绝原因。副作用：无。
+
+    MuJoCo cameras look along local ``-Z``. This check uses the solved camera
+    orientation rather than the requested look-at pose, so IK orientation error
+    cannot turn an apparently useful candidate into an upward-looking scan.
+
+    MuJoCo 相机沿局部 ``-Z`` 观察。本检查使用 IK 解算后的真实相机姿态，
+    而不是请求的 look-at，因此姿态误差不能让候选悄悄抬头看空气。
+    """
+
+    position = np.asarray(camera_position, dtype=np.float64)
+    rotation = np.asarray(camera_matrix, dtype=np.float64).reshape(3, 3)
+    frontier = np.asarray(frontier_xy, dtype=np.float64)
+    optical_axis = -rotation[:, 2]
+    minimum_downward = max(
+        float(cfg.GLOBAL_VIEW_MIN_DOWNWARD_AXIS_COMPONENT),
+        0.0,
+    )
+    if float(optical_axis[2]) > -minimum_downward:
+        return "optical_axis_not_downward"
+
+    plane_delta = float(cfg.PLAT_TOP) - float(position[2])
+    distance = plane_delta / float(optical_axis[2])
+    if distance <= 0.0:
+        return "optical_axis_misses_workplane"
+    axis_hit = position + distance * optical_axis
+    margin = max(float(cfg.GLOBAL_VIEW_PLATFORM_FRAMING_MARGIN), 0.0)
+    if not (
+        float(cfg.PLATFORM_X_RANGE[0]) - margin
+        <= float(axis_hit[0])
+        <= float(cfg.PLATFORM_X_RANGE[1]) + margin
+        and float(cfg.PLATFORM_Y_RANGE[0]) - margin
+        <= float(axis_hit[1])
+        <= float(cfg.PLATFORM_Y_RANGE[1]) + margin
+    ):
+        return "optical_axis_misses_platform"
+
+    frontier_world = np.array(
+        [float(frontier[0]), float(frontier[1]), float(cfg.PLAT_TOP)],
+        dtype=np.float64,
+    )
+    local = (frontier_world - position) @ rotation
+    depth = -float(local[2])
+    if depth <= 1e-6:
+        return "frontier_behind_camera"
+    fovy = np.deg2rad(float(cfg.ENVIRONMENT_SCAN_FOVY))
+    focal = 0.5 * float(cfg.RGBD_HEIGHT) / np.tan(fovy / 2.0)
+    x_px = float(local[0]) / depth * focal + float(cfg.RGBD_WIDTH) / 2.0
+    y_px = -float(local[1]) / depth * focal + float(cfg.RGBD_HEIGHT) / 2.0
+    x_offset = abs(x_px - float(cfg.RGBD_WIDTH) / 2.0) / max(
+        float(cfg.RGBD_WIDTH) / 2.0,
+        1.0,
+    )
+    y_offset = abs(y_px - float(cfg.RGBD_HEIGHT) / 2.0) / max(
+        float(cfg.RGBD_HEIGHT) / 2.0,
+        1.0,
+    )
+    maximum_offset = float(cfg.GLOBAL_VIEW_FRONTIER_MAX_NORMALIZED_IMAGE_OFFSET)
+    if max(x_offset, y_offset) > maximum_offset:
+        return "frontier_outside_central_image"
+    return None
 
 
 def _voxel_keys(scan: dict[str, object]) -> tuple[float, set[tuple[int, int, int]]]:
@@ -1138,6 +2314,8 @@ def plan_next_workspace_view(
     state: WorkspaceCoverageState,
     visited_qposes: list[np.ndarray],
     visited_names: set[str],
+    *,
+    route_policy: str = "compatibility",
 ) -> WorkspaceViewDecision:
     """Generate, guard, and rank one online workspace NBV action.
 
@@ -1157,6 +2335,10 @@ def plan_next_workspace_view(
     """
 
     started = time.monotonic()
+    planning_budget = float(cfg.GLOBAL_VIEW_PLANNING_TIME_BUDGET)
+    cartesian_budget = planning_budget * float(
+        np.clip(cfg.GLOBAL_VIEW_CARTESIAN_BUDGET_FRACTION, 0.0, 1.0)
+    )
     rejected: list[dict[str, object]] = []
     ranked: list[WorkspaceViewCandidate] = []
     if not state.frontiers:
@@ -1185,9 +2367,73 @@ def plan_next_workspace_view(
         np.asarray(data.qpos[:6], dtype=np.float64),
         np.asarray(robot_observation.HOME, dtype=np.float64),
     )
+
+    def workspace_endpoint_reason(
+        qpose: np.ndarray,
+        frontier: WorkspaceFrontier,
+        *,
+        allow_edge_continuation: bool,
+    ) -> str | None:
+        """Reject safe route endpoints that do not provide a useful image.
+
+        安全路径不等于有用视角；这里在路由层返回前同时验证取景、
+        frontier 可见性和正预期收益。
+        """
+
+        scratch = mujoco.MjData(model)
+        active_view_planning.set_robot_only_state(mujoco, model, scratch, qpose)
+        camera_position = scratch.cam_xpos[camera_id].copy()
+        camera_matrix = scratch.cam_xmat[camera_id].reshape(3, 3).copy()
+        framing_reasons = [
+            workspace_view_framing_reason(
+                camera_position,
+                camera_matrix,
+                item.center_xy,
+            )
+            for item in state.frontiers
+        ]
+        framing_reason = (
+            None
+            if any(reason is None for reason in framing_reasons)
+            else workspace_view_framing_reason(
+                camera_position,
+                camera_matrix,
+                frontier.center_xy,
+            )
+        )
+        visible_cells = _visible_after_los(
+            camera_position,
+            _candidate_visible_cells(
+                model,
+                camera_id,
+                camera_position,
+                camera_matrix,
+                state,
+            ),
+            state,
+            voxel_size,
+            occupied,
+        )
+        all_frontier_cells = {
+            cell for item in state.frontiers for cell in item.cells
+        }
+        frontier_visible = len(visible_cells & all_frontier_cells)
+        edge_step = bool(
+            allow_edge_continuation
+            and framing_reason == "optical_axis_misses_platform"
+            and frontier.rgbd_edge_support_cells > 0
+            and frontier_visible > 0
+        )
+        if framing_reason is not None and not edge_step:
+            return framing_reason
+        expected_gain = float(len(visible_cells) / total_cells)
+        if expected_gain < float(cfg.GLOBAL_VIEW_MIN_EXPECTED_GAIN):
+            return "expected_gain_below_threshold"
+        return None
+
     for spec in _vantage_specs(state):
-        if time.monotonic() - started > float(cfg.GLOBAL_VIEW_PLANNING_TIME_BUDGET):
-            rejected.append({"name": spec.name, "reason": "planning_time_budget"})
+        if time.monotonic() - started > cartesian_budget:
+            rejected.append({"name": spec.name, "reason": "cartesian_family_budget"})
             break
         if spec.name in visited_names:
             rejected.append({"name": spec.name, "reason": "visited_name"})
@@ -1222,34 +2468,72 @@ def plan_next_workspace_view(
         ):
             rejected.append({"name": spec.name, "reason": "repeat_qpose"})
             continue
-        occupancy_check = observed_path_safety.check_observed_joint_path(
-            mujoco,
-            model,
-            data,
-            qpose,
-            scan.get("occupancies", {}).values(),
-        )
-        if not occupancy_check.safe:
-            rejected.append(
-                {"name": spec.name, "reason": occupancy_check.reason, **occupancy_check.to_log()}
+        route_qposes, route_mode, route_cost, route_rejections, route_warnings = (
+            _select_safe_workspace_route(
+                mujoco,
+                model,
+                data,
+                qpose,
+                scan,
+                state,
+                route_policy=route_policy,
+                endpoint_validator=lambda endpoint, frontier=spec.frontier: (
+                    workspace_endpoint_reason(
+                        endpoint,
+                        frontier,
+                        allow_edge_continuation=False,
+                    )
+                ),
             )
-            continue
-        unknown_check = observed_path_safety.check_known_free_joint_path(
-            mujoco,
-            model,
-            data,
-            qpose,
-            state.observed_plane_cells,
         )
-        if not unknown_check.safe:
-            rejected.append(
-                {"name": spec.name, "reason": unknown_check.reason, **unknown_check.to_log()}
-            )
+        rejected.extend(
+            {
+                "name": spec.name,
+                "qpos": np.round(qpose, 5).tolist(),
+                **record,
+            }
+            for record in route_rejections
+        )
+        if route_qposes is None or route_mode is None:
             continue
+        effective_qpose = np.asarray(route_qposes[-1], dtype=np.float64)
+        if any(
+            float(np.linalg.norm(effective_qpose[:5] - old[:5]))
+            < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+            for old in visited_qposes
+        ):
+            rejected.append({"name": spec.name, "reason": "repeat_safe_prefix"})
+            continue
+        candidate_name = spec.name
+        if route_mode.startswith("safe_prefix["):
+            progress = float(route_warnings[0].get("route_progress", 0.0))
+            candidate_name = f"{spec.name}__safe_prefix_{int(round(100.0 * progress)):02d}"
         scratch = mujoco.MjData(model)
-        active_view_planning.set_robot_only_state(mujoco, model, scratch, qpose)
+        active_view_planning.set_robot_only_state(
+            mujoco, model, scratch, effective_qpose
+        )
         camera_position = scratch.cam_xpos[camera_id].copy()
         camera_matrix = scratch.cam_xmat[camera_id].reshape(3, 3).copy()
+        framing_reasons = [
+            workspace_view_framing_reason(
+                camera_position,
+                camera_matrix,
+                item.center_xy,
+            )
+            for item in state.frontiers
+        ]
+        framing_reason = (
+            None
+            if any(reason is None for reason in framing_reasons)
+            else workspace_view_framing_reason(
+                camera_position,
+                camera_matrix,
+                spec.frontier.center_xy,
+            )
+        )
+        if framing_reason is not None:
+            rejected.append({"name": spec.name, "reason": framing_reason})
+            continue
         frustum_cells = _candidate_visible_cells(
             model,
             camera_id,
@@ -1271,10 +2555,18 @@ def plan_next_workspace_view(
         if expected_gain < float(cfg.GLOBAL_VIEW_MIN_EXPECTED_GAIN):
             rejected.append({"name": spec.name, "reason": "expected_gain_below_threshold"})
             continue
-        frontier_visible = len(visible_cells & set(spec.frontier.cells))
-        frontier_ratio = frontier_visible / max(1, len(spec.frontier.cells))
+        frontier_visible = len(
+            visible_cells
+            & {cell for item in state.frontiers for cell in item.cells}
+        )
+        frontier_ratio = frontier_visible / max(
+            1,
+            len({cell for item in state.frontiers for cell in item.cells}),
+        )
         motion_cost = float(
-            np.linalg.norm(qpose[:5] - np.asarray(data.qpos[:5], dtype=np.float64))
+            np.linalg.norm(
+                effective_qpose[:5] - np.asarray(data.qpos[:5], dtype=np.float64)
+            )
             / max(np.sqrt(5.0) * np.pi, 1e-6)
         )
         diversity = min(
@@ -1289,11 +2581,12 @@ def plan_next_workspace_view(
             + 0.25 * frontier_ratio
             + 0.10 * diversity
             - 0.15 * motion_cost
+            - float(cfg.GLOBAL_VIEW_ROUTE_COST_WEIGHT) * route_cost
         )
         ranked.append(
             WorkspaceViewCandidate(
-                name=spec.name,
-                qpos=qpose,
+                name=candidate_name,
+                qpos=effective_qpose,
                 frontier_id=spec.frontier.frontier_id,
                 camera_position=camera_position,
                 look_at=spec.look_at,
@@ -1304,50 +2597,108 @@ def plan_next_workspace_view(
                 motion_cost=motion_cost,
                 position_error=float(position_error),
                 angular_error=float(angular_error),
+                route_qposes=route_qposes,
+                route_mode=route_mode,
+                route_cost=route_cost,
+                route_warnings=route_warnings,
             )
         )
     # A 5-DOF wrist camera cannot always realize an arbitrary Cartesian camera
     # pose while looking down at the platform. If that deep IK family yields no
     # safe action, evaluate a frontier-bearing joint family. It remains online:
     # frontier geometry chooses pan and real predicted coverage chooses the pose.
-    if not ranked:
-        for name, frontier, qpose in _frontier_joint_candidates(model, state):
-            if time.monotonic() - started > float(cfg.GLOBAL_VIEW_PLANNING_TIME_BUDGET):
+    if route_policy == "safe_roadmap" or not ranked:
+        joint_candidates: list[tuple[str, WorkspaceFrontier, np.ndarray]] = []
+        if route_policy == "safe_roadmap":
+            joint_candidates.extend(
+                _local_roadmap_joint_candidates(
+                    model,
+                    data,
+                    state,
+                    mujoco=mujoco,
+                    camera_id=camera_id,
+                )
+            )
+        joint_candidates.extend(_frontier_joint_candidates(model, state))
+        for name, frontier, qpose in joint_candidates:
+            if time.monotonic() - started > planning_budget:
                 rejected.append({"name": name, "reason": "planning_time_budget"})
                 break
             if name in visited_names:
                 continue
+            repeat_distance = _repeat_distance_for_candidate(name)
             if any(
                 float(np.linalg.norm(qpose[:5] - old[:5]))
-                < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+                < repeat_distance
                 for old in visited_qposes
             ):
                 rejected.append({"name": name, "reason": "repeat_qpose"})
                 continue
-            occupancy_check = observed_path_safety.check_observed_joint_path(
-                mujoco,
-                model,
-                data,
-                qpose,
-                scan.get("occupancies", {}).values(),
+            route_qposes, route_mode, route_cost, route_rejections, route_warnings = (
+                _select_safe_workspace_route(
+                    mujoco,
+                    model,
+                    data,
+                    qpose,
+                    scan,
+                    state,
+                    route_policy=route_policy,
+                    endpoint_validator=lambda endpoint, item=frontier, local=(
+                        route_policy == "safe_roadmap" and "_roadmap_local_" in name
+                    ): workspace_endpoint_reason(
+                        endpoint,
+                        item,
+                        allow_edge_continuation=local,
+                    ),
+                )
             )
-            if not occupancy_check.safe:
-                rejected.append({"name": name, **occupancy_check.to_log()})
-                continue
-            unknown_check = observed_path_safety.check_known_free_joint_path(
-                mujoco,
-                model,
-                data,
-                qpose,
-                state.observed_plane_cells,
+            rejected.extend(
+                {
+                    "name": name,
+                    "qpos": np.round(qpose, 5).tolist(),
+                    **record,
+                }
+                for record in route_rejections
             )
-            if not unknown_check.safe:
-                rejected.append({"name": name, **unknown_check.to_log()})
+            if route_qposes is None or route_mode is None:
                 continue
+            effective_qpose = np.asarray(route_qposes[-1], dtype=np.float64)
+            if any(
+                float(np.linalg.norm(effective_qpose[:5] - old[:5]))
+                < repeat_distance
+                for old in visited_qposes
+            ):
+                rejected.append({"name": name, "reason": "repeat_safe_prefix"})
+                continue
+            candidate_name = name
+            if route_mode.startswith("safe_prefix["):
+                progress = float(route_warnings[0].get("route_progress", 0.0))
+                candidate_name = (
+                    f"{name}__safe_prefix_{int(round(100.0 * progress)):02d}"
+                )
             scratch = mujoco.MjData(model)
-            active_view_planning.set_robot_only_state(mujoco, model, scratch, qpose)
+            active_view_planning.set_robot_only_state(
+                mujoco, model, scratch, effective_qpose
+            )
             camera_position = scratch.cam_xpos[camera_id].copy()
             camera_matrix = scratch.cam_xmat[camera_id].reshape(3, 3).copy()
+            framing_reasons = [
+                workspace_view_framing_reason(
+                    camera_position,
+                    camera_matrix,
+                    item.center_xy,
+                )
+                for item in state.frontiers
+            ]
+            framing_reason = (
+                None
+                if any(reason is None for reason in framing_reasons)
+                else workspace_view_framing_reason(
+                    camera_position,
+                    camera_matrix,
+                    frontier.center_xy,
+                )
+            )
             visible_cells = _visible_after_los(
                 camera_position,
                 _candidate_visible_cells(
@@ -1361,24 +2712,62 @@ def plan_next_workspace_view(
                 voxel_size,
                 occupied,
             )
-            frontier_visible = len(visible_cells & set(frontier.cells))
-            if frontier_visible == 0:
-                rejected.append({"name": name, "reason": "frontier_not_visible"})
+            frontier_visible = len(
+                visible_cells
+                & {cell for item in state.frontiers for cell in item.cells}
+            )
+            local_edge_step = bool(
+                route_policy == "safe_roadmap"
+                and "_roadmap_local_" in name
+                and framing_reason == "optical_axis_misses_platform"
+                and frontier.rgbd_edge_support_cells > 0
+                and frontier_visible > 0
+            )
+            if framing_reason is not None and not local_edge_step:
+                rejected.append({"name": name, "reason": framing_reason})
                 continue
             expected_gain = float(len(visible_cells) / total_cells)
             if expected_gain < float(cfg.GLOBAL_VIEW_MIN_EXPECTED_GAIN):
                 rejected.append({"name": name, "reason": "expected_gain_below_threshold"})
                 continue
-            frontier_ratio = frontier_visible / max(1, len(frontier.cells))
+            frontier_ratio = frontier_visible / max(
+                1,
+                len({cell for item in state.frontiers for cell in item.cells}),
+            )
             motion_cost = float(
-                np.linalg.norm(qpose[:5] - np.asarray(data.qpos[:5], dtype=np.float64))
+                np.linalg.norm(
+                    effective_qpose[:5]
+                    - np.asarray(data.qpos[:5], dtype=np.float64)
+                )
                 / max(np.sqrt(5.0) * np.pi, 1e-6)
             )
-            score = expected_gain + 0.25 * frontier_ratio - 0.15 * motion_cost
+            edge_support_ratio = float(frontier.rgbd_edge_support_cells) / max(
+                1.0,
+                float(len(frontier.boundary_cells)),
+            )
+            score = (
+                expected_gain
+                + 0.25 * frontier_ratio
+                + float(cfg.GLOBAL_VIEW_EDGE_CONTINUATION_SCORE_WEIGHT)
+                * edge_support_ratio
+                - 0.15 * motion_cost
+                - float(cfg.GLOBAL_VIEW_ROUTE_COST_WEIGHT) * route_cost
+            )
+            if local_edge_step:
+                route_warnings = tuple(route_warnings) + (
+                    {
+                        "reason": "rgbd_edge_guided_local_step",
+                        "framing_exception": framing_reason,
+                        "rgbd_edge_support_cells": int(
+                            frontier.rgbd_edge_support_cells
+                        ),
+                        "predicted_frontier_cells": int(frontier_visible),
+                    },
+                )
             ranked.append(
                 WorkspaceViewCandidate(
-                    name=name,
-                    qpos=qpose,
+                    name=candidate_name,
+                    qpos=effective_qpose,
                     frontier_id=frontier.frontier_id,
                     camera_position=camera_position,
                     look_at=np.array(
@@ -1392,6 +2781,10 @@ def plan_next_workspace_view(
                     motion_cost=motion_cost,
                     position_error=0.0,
                     angular_error=0.0,
+                    route_qposes=route_qposes,
+                    route_mode=route_mode,
+                    route_cost=route_cost,
+                    route_warnings=route_warnings,
                 )
             )
     ranked.sort(key=lambda item: (-item.score, item.name))

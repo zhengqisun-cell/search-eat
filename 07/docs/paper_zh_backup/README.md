@@ -5,12 +5,13 @@
 
 ## Files
 
-- `main.tex`：唯一论文编译入口，定义文档类型、通用宏、标题和摘要，并通过
+- `main.tex`：唯一双栏论文编译入口，定义文档类型、通用宏、标题和摘要，并通过
   `\input` 载入各章节。
-- `problem_statement.tex`：只负责研究目标、信息边界、精简形式化定义、成立假设
-  和声明边界，不包含执行算法细节。
-- `method.tex`：负责观测场景信念、目标与工作空间 NBV、清障选择、推动/搬移执行、
-  动作后重扫、抓取预检和终止逻辑。
+- `problem_statement.tex`：只说明可用信息、基本假设、允许动作和目标问题；不包含
+  执行算法、研究问题或论文声明管理说明。
+- `method.tex`：从结构层面描述闭环方法，包括主动感知、场景表示、直接抓取
+  评估、目标中心清障、重新观测和终止；图 1 使用兼容双栏模板的 TikZ 单栏
+  宽度流程图，并固定在 Method 引导段落之后，不允许浮动到章节标题之前。
 - `related_work.tex`：论文的研究背景与相关工作章节，涵盖主动感知、观测几何、
   抓取生成和杂乱环境交互。
 - `../paper/references.bib`：与英文正式稿共享、经过核对的 BibTeX 数据库；中文
@@ -25,7 +26,7 @@
 
 - 支持 UTF-8 中文的 XeLaTeX；
 - `ctexart`、`amsmath`、`amssymb`、`geometry`、`enumitem`、`booktabs`、
-  `hyperref` 和 `xurl` 宏包；
+  `float`、`tikz`、`hyperref` 和 `xurl` 宏包；
 - 本目录中的 `main.tex` 与被载入的章节文件。
 - 英文正式稿目录中的 `../paper/references.bib` 和 BibTeX。
 
@@ -61,8 +62,8 @@ xelatex -interaction=nonstopmode -halt-on-error main.tex
 
 ## Verified Build
 
-2026-07-28 已使用 `latexmk 4.83`、XeTeX/TeX Live 2023、BibTeX 和
-`ctexart` 成功编译当前版本。输出为 10 页 A4 PDF，10 条引用均已解析；编译日志
+2026-08-04 已使用 `latexmk 4.83`、XeTeX/TeX Live 2023、BibTeX 和
+`ctexart` 成功编译当前版本。输出为 5 页双栏 A4 PDF，10 条引用均已解析；编译日志
 没有 LaTeX 错误、未定义引用或行溢出。Fandol 字体仅报告不影响当前输出的 CJK
 script 元数据提示。
 
@@ -71,8 +72,9 @@ script 元数据提示。
 - 07 使用观测受限的启发式闭环名义控制器，并单独披露仿真专用特权安全盾；
   它不是强化学习结果，也不是完全无特权执行系统。
 - MuJoCo 隐藏物体位姿不能作为在线规划输入。
-- MuJoCo 接触身份只能触发统一安全中止与回撤，不能选择名义动作；
-  `mj_contactForce()` 仅用于录像和离线审计。
+- 默认 MuJoCo 推动执行器只能在 RGB-D 高层推动方案固定后使用选定接触身份、
+  接触力和障碍真实位移；这些特权量不能选择视角、障碍、动作类型、推动几何、
+  行程或抓取。
 - 未完成批量实验前，研究假设不能改写成已经验证的性能结论。
 - 实现核查与引用管理规则只写在 README 或项目文档中，不写入论文正文；相关工作
   对比必须准确说明评测路径实际使用的外部组件。
@@ -80,6 +82,8 @@ script 元数据提示。
   正文统一使用“本文系统”“本文方法”等学术表达。
 - 问题陈述只回答“解决什么、允许知道什么、怎样算成功、依赖哪些假设”；
   算法和执行机制写入 `method.tex`，机器环境和 JSON 契约保留在项目文档中。
+- 研究进行期间，`method.tex` 只保留系统架构和模块关系。具体评分函数、阈值、
+  控制器参数和详细执行步骤应在设计与评测方案稳定后再加入。
 
 ## Rollback
 
@@ -105,4 +109,46 @@ mv docs/paper_zh_backup recycle/paper_zh_backup_rollback_20260724/
 
 ```text
 recycle/paper_related_work_preacademic_revision_20260724/reference_scope_zh.tex
+```
+
+压缩前的完整问题陈述保存在：
+
+```text
+recycle/paper_problem_statement_full_20260731/problem_statement_zh.tex
+```
+
+添加图 1 之前的论文源文件保存在：
+
+```text
+recycle/paper_workflow_figure_preadd_20260804/
+```
+
+精简为总体结构之前的详细时序 Method 保存在：
+
+```text
+recycle/paper_method_detailed_preoverview_20260804/
+```
+
+改为单栏宽度之前的跨栏流程图保存在：
+
+```text
+recycle/paper_method_pre_column_figure_20260804/
+```
+
+改为无绘图宏包依赖版本之前的 TikZ 单栏流程图保存在：
+
+```text
+recycle/paper_method_tikz_preportable_20260804/
+```
+
+恢复 TikZ 之前的无绘图宏包依赖版本保存在：
+
+```text
+recycle/paper_method_portable_pre_tikz_restore_20260804/
+```
+
+恢复双栏布局之前的单栏文档类型设置保存在：
+
+```text
+recycle/paper_main_single_column_pre_twocolumn_20260804/
 ```

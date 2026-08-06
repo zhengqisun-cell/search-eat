@@ -1082,19 +1082,19 @@
           n("s2_revisit_requested", 2, 4, "decision", "本周期携带清障后关键视角计划?", "perceive_easy_scene()", "普通清障后的下一周期会携带 source_view_name、qpos 和原 FOV；首次扫描和搜索清障通常没有。", "revisit_views", "是：安全重访；否：评估目标", "len(revisit_views) > 0"),
           n("s2_revisit", 4, 5, "process", "重访清障前关键方向", "capture_view()", "HOME 同姿态直接复用；其他关键方向逐个通过路径/接触守卫，并以 source_view_name 关联清障前后点云。", "saved qpos + FOV", "post-clear matched observations"),
           n("s2_initial_merge", 2, 6, "process", "融合当前全部真实观测", "merge_views() + complete_scan()", "累积目标点、逐物体点云、实测工作台单元、障碍足迹、来源视角和清障后匹配审计，再重建占用与不确定性。", "successful view outputs", "fresh scan"),
-          n("s2_need_survey", 2, 7, "decision", "目标点不足且允许主动广域探索?", "perceive_easy_scene()", "只有目标点低于 min_target_points、环境普查开关开启、主动视角开启且不是 single 模式时才探索工作空间。", "target count + flags", "是：动态 NBV；否：输出融合 scan", "hidden_survey && active && !single && points < min"),
+          n("s2_need_survey", 2, 7, "decision", "需要主动广域探索?", "perceive_easy_scene()", "dynamic_only 在非 single 且允许主动视角时必须执行工作区 NBV，即使 HOME 已提前看见目标。兼容模式仍只在目标点不足时启动。", "scan policy + target count + flags", "是：动态 NBV；否：输出融合 scan", "dynamic_only || points < min"),
           n("s2_global_enabled", 2, 8, "decision", "动态全局覆盖 NBV 开启?", "GLOBAL_COVERAGE_NBV_ENABLED", "开启时先从当前真实未知网格在线生成视角；关闭时直接进入旧固定视角兼容路径。", "config flag", "是：动态循环；否：检查固定回退", "GLOBAL_COVERAGE_NBV_ENABLED"),
           n("s2_dynamic_state", 4, 9, "process", "重建目标位置假设图", "build_workspace_coverage()", "先用真实平面点排除空台面，再用目标最小尺寸腐蚀未知区；逐视角相机位置和障碍 OBB 将剩余位置分为未归因、待验证阴影和已解决阴影。纯理论视锥不能冒充真实覆盖。", "observed plane cells + per-view camera pose/frustum + occupancies", "target hypotheses + shadow attribution + search frontiers"),
-          n("s2_target_found", 4, 10, "decision", "已有足够直接目标证据?", "global_exploration_required()", "一旦真实目标点达到要求，动态全局探索立即停止，不为了覆盖数字继续移动机械臂。", "fresh target points", "是：动态结束；否：检查覆盖", "!global_exploration_required"),
-          n("s2_coverage_met", 4, 11, "decision", "目标位置假设已全部解决?", "run_global_coverage_nbv()", "当目标仍不可见时，只有不存在未归因的目标尺寸区域，且所有剩余阴影都由至少两个来源视角支持的障碍解释，才允许结束全局搜索并转入清障。95% 覆盖率仅在关闭新逻辑时使用。", "target hypothesis state", "是：动态结束；否：检查预算", "search_priority_cells is empty"),
-          n("s2_dynamic_budget", 4, 12, "decision", "动态视角预算仍有剩余?", "GLOBAL_VIEW_MAX_VIEWS", "达到预算后以 view_budget_exhausted 结束本轮动态探索，再判断是否需要固定回退。", "dynamic_index", "是：规划候选；否：动态结束", "dynamic_index < max_views"),
-          n("s2_plan_dynamic", 4, 13, "process", "从未解决目标区域在线规划相机位姿", "plan_next_workspace_view()", "只对仍能容纳目标、但没有障碍解释或障碍证据不足的 search_priority_cells 聚类前沿；随后生成 look-at 姿态，执行 IK、未知工作台安全高度、占用路径和重复视角筛选，并按可消除的目标假设比例排序。", "target hypotheses + robot state + visited views", "ranked dynamic candidates"),
+          n("s2_target_found", 4, 10, "decision", "扫描已达理想覆盖，或已理解具体障碍阴影?", "evaluate_workspace_survey()", "理想完成是 accounted coverage >= 0.80 且至少三个视角。语义交接要求覆盖 >= 0.75、至少三个视角、具名障碍有正 hypothesis_cells、不再存在未归属的目标尺寸区域，且当前安全 NBV 分支耗尽。", "coverage + views + attributed shadows + unattributed regions + exhausted routes", "是：转目标观测/阴影清障；否：继续 frontier", "full_coverage || semantic_shadow_ready"),
+          n("s2_coverage_met", 4, 11, "decision", "仍有可用的在线 frontier?", "run_global_coverage_nbv()", "优先使用未解决目标假设的 frontier；这些假设已暂时解释时，为了达到硬覆盖门槛，仍会从其余真实未知平台区域生成 frontier。", "target hypotheses + global unknown cells", "是：检查预算；否：动态耗尽", "frontiers nonempty"),
+          n("s2_dynamic_budget", 4, 12, "decision", "成功动态 NBV 仍少于 6?", "GLOBAL_VIEW_MAX_VIEWS", "最多执行 6 个成功动态 NBV。dynamic_only 在预算耗尽且覆盖未达标时返回 dynamic_coverage_unreachable，不进入固定回退。", "successful dynamic views", "是：规划候选；否：动态耗尽", "successful_dynamic_views < 6"),
+          n("s2_plan_dynamic", 4, 13, "process", "三类候选全局比较并检查完整路线", "plan_next_workspace_view()", "每轮同时评估 Cartesian、frontier joint 和 0.04/0.07/0.10 rad local-roadmap。Cartesian 最多占 55% 规划时间。每条直达、HOME、动态高位或安全前缀路线都必须重检整机械臂、两个 pad、已知自由空间、相机取景与正收益；不允许受守护下降进入未知空间。", "frontiers + robot state + HOME + occupancies", "全局最优的有信息安全路线"),
           n("s2_dynamic_candidate", 4, 14, "decision", "存在安全且有收益的动态候选?", "plan_next_workspace_view()", "没有通过 IK、路径和最小收益门限的候选时记录 no_safe_dynamic_candidate；不会伪造固定方向为动态结果。", "candidate ranking", "是：执行；否：动态结束", "selected is not None"),
           n("s2_dynamic_capture", 4, 15, "process", "执行动态候选并重新建立假设图", "capture_view() + build_workspace_coverage()", "候选仍经过运动前 occupancy 守卫和实时 contact 守卫；到位后用真实 RGB-D 统计新排除或新归因了多少目标位置假设，同时保留传统 accounted cells 审计。", "selected online qpos", "actual_resolved_target_hypotheses + actual_new_accounted_cells"),
           n("s2_real_gain", 4, 16, "decision", "真实消除的目标假设达到最低值?", "GLOBAL_VIEW_MIN_REAL_CELL_GAIN", "预测高分但没有实际减少 search_priority_cells 时累计 low_gain_count；真实解决的目标区域足够才清零计数。关闭新逻辑时恢复传统单元收益。", "actual hypothesis reduction", "是：继续动态循环；否：累计低收益", "resolved hypotheses >= minimum"),
           n("s2_low_patience", 2, 17, "decision", "连续低收益达到耐心上限?", "GLOBAL_VIEW_LOW_GAIN_PATIENCE", "连续低收益达到门限后以 global_view_low_gain 停止；否则抑制失败视角并从新覆盖状态再规划。", "low_gain_count", "是：动态结束；否：继续动态循环", "low_gain_count >= patience"),
-          n("s2_dynamic_done", 2, 18, "process", "记录动态 NBV 审计结果", "run_global_coverage_nbv()", "保存每轮前后覆盖、frontier、期望收益、实际新增单元、规划耗时、停止原因和 scene_epoch。", "dynamic decisions", "environment_survey.dynamic"),
-          n("s2_fixed_needed", 2, 19, "decision", "目标仍不足、仍有未解决假设且固定回退开启?", "perceive_easy_scene()", "动态候选不可达或低收益，且 search_priority_cells 仍非空时才允许使用固定 env_* 池；固定姿态只是有界兼容回退。", "fresh target + hypothesis audit + fallback flag", "是：固定回退；否：输出", "points < min && !target_search_complete && fixed_fallback"),
+          n("s2_dynamic_done", 2, 18, "process", "记录动态 NBV 审计结果", "run_global_coverage_nbv()", "保存每轮候选的 IK、路径、视锥、期望/实际收益、路线模式、拒绝原因、覆盖前后状态、耗时和 scene_epoch。", "dynamic decisions", "environment_survey"),
+          n("s2_fixed_needed", 2, 19, "decision", "主流程是否允许预设固定视角?", "perceive_easy_scene()", "不允许。生产接口只接受 dynamic_only；候选耗尽时要么以 blocker_shadow_understood 转入清障，要么明确返回 dynamic_coverage_unreachable。", "survey gate audit", "直接输出或失败", "always false in production"),
           n("s2_fixed_survey", 4, 20, "process", "执行有界固定视角假设消除回退", "run_hidden_target_environment_survey()", "固定池内部仍按预计平台增量排序，但每次真实采集后立即重建目标假设图；一旦没有未归因或待验证的目标尺寸区域便提前停止，不再为凑 95% 做无用动作。", "fixed candidates + target hypotheses", "fallback hypothesis audit"),
           n("s2_home_safe", 4, 21, "decision", "固定普查后回 HOME 路径安全?", "check_observed_joint_path()", "只在已观测占用允许时回到统一规划起点；否则保持当前安全姿态。动态路径未进入固定回退时不强制执行此恢复。", "HOME + latest occupancies", "回 HOME 或保持当前位姿", "home_path.safe"),
           n("s2_ready", 2, 22, "end", "输出最新融合 scan", "complete_scan(merge_views())", "输出真实多视角融合点云、逐视角元数据、动态/固定普查审计、清障后重访审计，交给占用、补全和目标主动视角阶段。", "all successful observations", "scan + environment_survey")
@@ -1104,7 +1104,7 @@
           e("s2_boot_capture", "s2_revisit_requested"), e("s2_revisit_requested", "s2_revisit", "是 / Yes", "yes"), e("s2_revisit_requested", "s2_initial_merge", "否 / No", "no"), e("s2_revisit", "s2_initial_merge"),
           e("s2_initial_merge", "s2_need_survey"), e("s2_need_survey", "s2_global_enabled", "是 / Yes", "yes"), e("s2_need_survey", "s2_ready", "否 / No", "no"),
           e("s2_global_enabled", "s2_dynamic_state", "是 / Yes", "yes"), e("s2_global_enabled", "s2_fixed_needed", "否 / No", "no"), e("s2_dynamic_state", "s2_target_found"),
-          e("s2_target_found", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_target_found", "s2_coverage_met", "否 / No", "no"), e("s2_coverage_met", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_coverage_met", "s2_dynamic_budget", "否 / No", "no"),
+          e("s2_target_found", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_target_found", "s2_coverage_met", "否 / No", "no"), e("s2_coverage_met", "s2_dynamic_budget", "是 / Yes", "yes"), e("s2_coverage_met", "s2_dynamic_done", "否 / No", "no"),
           e("s2_dynamic_budget", "s2_plan_dynamic", "是 / Yes", "yes"), e("s2_dynamic_budget", "s2_dynamic_done", "否 / No", "no"), e("s2_plan_dynamic", "s2_dynamic_candidate"), e("s2_dynamic_candidate", "s2_dynamic_capture", "是 / Yes", "yes"), e("s2_dynamic_candidate", "s2_dynamic_done", "否 / No", "no"),
           e("s2_dynamic_capture", "s2_real_gain"), e("s2_real_gain", "s2_dynamic_state", "是：更新后继续", "loop"), e("s2_real_gain", "s2_low_patience", "否 / No", "no"), e("s2_low_patience", "s2_dynamic_done", "是 / Yes", "yes"), e("s2_low_patience", "s2_dynamic_state", "否：抑制后继续", "loop"),
           e("s2_dynamic_done", "s2_fixed_needed"), e("s2_fixed_needed", "s2_fixed_survey", "是 / Yes", "yes"), e("s2_fixed_needed", "s2_ready", "否 / No", "no"), e("s2_fixed_survey", "s2_home_safe"), e("s2_home_safe", "s2_ready", "是：回 HOME", "yes"), e("s2_home_safe", "s2_ready", "否：保持当前位姿", "no")
@@ -1177,12 +1177,12 @@
         source: "core/active_view_planning.py",
         nodes: [
           n("s5_start", 2, 0, "start", "进入动态 NBV 候选生成", "rank_active_view_candidates()", "输入当前 scan、已访问关节位姿、已访问名称和被抑制的低收益表面。", "model, data, scan, visited, failures", "ranked ActiveViewCandidate list"),
-          n("s5_visible", 2, 1, "decision", "不确定性记录是否 enabled?", "target_surface_uncertainty()", "代码以能否建立目标表面不确定性区分已见目标模式和隐藏目标搜索模式。", "uncertainty.enabled", "是：已见目标；否：隐藏目标搜索", "target points >= 3 and completion bounds available"),
+          n("s5_visible", 2, 1, "decision", "目标点数可靠且不确定性 enabled?", "rank_active_view_candidates()", "只有目标点达到 minimum_target_points 且能建立表面不确定性时才进入已知目标模式。稀疏碎片仍按所有观测障碍阴影搜索。", "target points + uncertainty.enabled", "是：已知目标；否：跨障碍阴影搜索", "target points >= minimum && uncertainty.enabled"),
           n("s5_partial", 4, 2, "process", "从未知面和遮挡方向生成方向", "_candidate_directions()", "优先目标背面、目标-障碍接触侧和抓取通道附近的缺失面。", "unknown faces, occluded_by", "direction + weight + reason"),
           n("s5_hidden", 0, 2, "process", "构建隐藏目标空间假设", "target_search_hypotheses()", "从每个已观测障碍的后方阴影中提出可能的目标搜索区，不读取目标真值。", "clutter occupancies, camera position", "search hypotheses"),
           n("s5_survey", 0, 3, "decision", "存在障碍阴影假设?", "target_search_hypotheses()", "广域环境普查已在进入 NBV 前独立完成；这里若没有阴影假设就直接返回空候选。", "observed clutter", "是：生成阴影视角；否：无搜索候选", "len(hypotheses) > 0"),
           n("s5_env", 0, 4, "warning", "返回空候选", "_rank_target_search_candidates()", "没有观测障碍就无法从传感器证据推断目标搜索阴影。", "no hypotheses", "[] + target_cloud_too_small"),
-          n("s5_union", 2, 4, "decision", "多个障碍阴影存在可共同观测区?", "target_search_union_vantage()", "如果一个视角能同时检查多个未探索阴影，优先用联合视点减少扫描次数。", "search hypotheses", "是：union look-at；否：单阴影 look-at", "shared vantage exists"),
+          n("s5_union", 2, 4, "decision", "多个障碍阴影存在可共同观测区?", "target_search_union_vantage()", "联合视点可以同时检查多个阴影，但它会被归入 hypothesis_cells 最高的障碍层，而且终点必须真正看到该层阴影，不能越级。", "search hypotheses + shadow priorities", "是：归入最高阴影层；否：单阴影 look-at", "shared vantage exists"),
           n("s5_look", 2, 5, "process", "生成关节模板或显式相机位姿", "_qposes_from_direction() / known_target_vantage_specs()", "普通方向使用 HOME 加关节偏移；部分遮挡和联合阴影另生成显式 camera position + look-at。", "direction/hypothesis + observed geometry", "candidate joint seed or camera pose"),
           n("s5_repeat", 2, 6, "decision", "与已访问/失败视角过近?", "rank_active_view_candidates()", "比较视角名称和关节距离，避免反复执行几乎相同的低收益视角。", "candidate, visited_qposes/names", "是：丢弃或重罚；否：IK", "duplicate or too close"),
           n("s5_drop_repeat", 0, 7, "warning", "丢弃重复候选", "candidate filter", "已失败的名称或过近关节位姿不再执行。", "repeat candidate", "masked candidate"),
@@ -1213,10 +1213,10 @@
           n("s6_los", 2, 4, "process", "沿相机到样本检查视线", "_candidate_target_visibility()", "只对视锥内样本计算障碍遮挡，得到 LOS 和可见表面比例。", "camera position, samples, blockers", "frustum ratio + LOS + visible ratio"),
           n("s6_los_ok", 2, 5, "decision", "可见性过滤门限通过?", "rank_active_view_candidates()", "启用过滤时，同时要求表面进入视锥比例和 LOS 比例达到配置下限。", "frustum ratio + LOS ratio", "是：使用 visible_ratio；否：visibility_score=0", "ratios above configured floors"),
           n("s6_mask_los", 0, 6, "warning", "可见性得分归零", "visibility filter", "候选仍可写入列表，但 expected_gain 通常变为 0；不是在这里删除路径不安全候选。", "failed visibility floors", "visibility_score=0"),
-          n("s6_gain", 2, 6, "process", "计算启发式分数", "rank_active_view_candidates()", "已见目标模式计算不确定性收益×可见性；隐藏模式使用 0.82×可见性+0.12×阴影覆盖+0.06×新工作区。", "uncertainty, visibility, workspace metrics", "score / expected_gain"),
+          n("s6_gain", 2, 6, "process", "先按阴影硬分层，再计算层内分数", "rank_active_view_candidates()", "隐藏目标时先按障碍 hypothesis_cells 降序分层，只在同层内用 0.82×可见性+0.12×阴影覆盖+0.06×新工作区排序。高层全部路线不可用后才可降级。", "shadow priorities + visibility + workspace metrics", "hard tier + within_blocker_score"),
           n("s6_repeat", 2, 7, "process", "保存候选评分字段", "ActiveViewCandidate", "近重复名称、关节位姿和失败面已在生成前过滤；当前 repeat_penalty 字段为 0。", "scored candidate", "serializable candidate record"),
           n("s6_more", 2, 8, "decision", "还有未评分候选?", "ranking loop", "对每个候选重复 scratch FK、视锥、LOS 和得分计算。", "candidate index", "是：处理下一个；否：排序", "remaining candidates > 0"),
-          n("s6_threshold", 2, 11, "decision", "排名最高分 >= min_view_gain?", "perceive_easy_scene()", "普通补扫要求预期收益达标；target-search 模式为避免过早停止，将门限设为 0。", "sorted scores, selection_min_gain", "是：选 top-1；否：无候选", "best.score >= selection_min_gain"),
+          n("s6_threshold", 2, 11, "decision", "当前最高阴影层有安全候选?", "target_search_candidate_tiers() + plan_safe_camera_route()", "target-search 依次检查当前最高阴影层的全部候选；只有整层因 IK、碰撞、取景或重复而不可用，才降级。", "hard tiers + shared safe routes", "是：选本层首个安全候选；否：审计后降级", "first safe candidate in highest feasible tier"),
           n("s6_none", 0, 12, "end", "没有达到门限的候选", "active_view_search", "代码设置 exhausted=True 和 stop_reason=no_safe_or_informative_view；路径安全尚未在排名中验证。", "no candidate above threshold", "active-view exhausted"),
           n("s6_select", 2, 12, "io", "选择排名第一的候选", "heuristic_top1", "记录选中视角、expected_gain、LOS、预期表面比例和生成原因，然后交给 capture_view 做路径检查。", "ranked candidates", "selected ActiveViewCandidate")
         ],
@@ -1274,7 +1274,7 @@
         source: "workflow.py + core/blocker_action_policy.py + core/push_planning.py + core/push_execution.py + core/blocker_relocation*.py",
         nodes: [
           n("s8_start", 2, 0, "start", "进入清障编排", "execute_size_aware_clear()", "根据当前目标可见性、揭露搜索状态和可选 preferred blocker 选择候选障碍集合。", "latest scan + args + preferred names", "acted + clear_info"),
-          n("s8_rank", 2, 1, "process", "按观测证据排序障碍", "rank_blocker_actions()", "优先 likely_occluders，再偏好确定、高信心和大占地障碍；没有 occupancy 的物体被跳过。", "observed blockers + occupancies", "ranked blocker assessments"),
+          n("s8_rank", 2, 1, "process", "按观测证据排序障碍", "workspace_shadow_occluder_order() + prioritize_search_occluders() + rank_blocker_actions()", "目标未可靠出现时，先按每个障碍解释的未知目标假设网格数降序排列；回合探索记忆再优先尚未处理的障碍，最后才比较 occupancy 确定性、置信度和占地。没有 occupancy 的物体被跳过。", "workspace NBV shadow counts + observed blockers + occupancies", "ranked blocker assessments"),
           n("s8_available", 2, 2, "decision", "存在可评估障碍?", "execute_size_aware_clear()", "若没有具备观测 occupancy 的候选，清障安全失败。", "ranked blockers", "是：检查首选障碍；否：不可用", "len(ranked) > 0"),
           n("s8_none", 0, 3, "end", "清障不可用", "execute_size_aware_clear()", "返回 clear_action_unavailable，不伪造障碍尺寸或动作。", "empty ranking", "acted=False"),
           n("s8_uncertain", 2, 3, "decision", "首选 occupancy 不确定?", "hidden_target_conservative_push_readiness()", "普通不确定占用不能直接清障；仅隐藏目标且广域普查充分时可用 raw RGB-D 边界做严格保守推动回退。", "blocker occupancy + survey audit", "可靠、保守可推或拒绝", "occupancy.uncertain"),
@@ -1285,7 +1285,7 @@
           n("s8_contact", 4, 7, "decision", "是紧凑单障碍?", "scale_aware_push_contact_mode()", "仅使用 RGB-D 占用尺度：单障碍高度不超过 80 mm 且最大 XY 尺寸不超过 65 mm 时选爪尖垫片。", "member count + observed dimensions", "是：fixed_pad；否：fixed_root", "single && height <= 0.080 && planar <= 0.065"),
           n("s8_pad", 4, 8, "process", "选择爪尖垫片推动", "scale_aware_push_contact_mode()", "使用 fixed_pad TCP、垫片接触间隙及对应碰撞白名单；夹爪根部仍是禁用接触。", "compact single blocker", "contact_mode=fixed_pad"),
           n("s8_root", 0, 8, "process", "选择根部宽面推动", "scale_aware_push_contact_mode()", "成组、高大或宽障碍使用 fixed_root TCP；只允许 fixed_root_col 接触直接受力障碍，爪尖和另一根部仍受保护。", "group/tall/broad blocker", "contact_mode=fixed_root"),
-          n("s8_push", 4, 9, "process", "规划并执行受保护推动", "execute_local_clear()", "单障碍按所选受力面清出目标工作区；组合障碍只沿中心传力线直推，并可按观测所需距离生成不超过 130 mm 的连续长行程。执行使用接触、努力量与 30 N 组合上限守卫。", "scan + selected blocker + contact mode", "push result + telemetry"),
+          n("s8_push", 4, 9, "process", "规划并执行受保护推动", "execute_local_clear()", "单障碍按所选受力面清出目标工作区；组合障碍只沿中心传力线直推，并可按观测所需距离生成不超过 130 mm 的连续长行程。当前仿真执行用真值接触身份、法向力和障碍位移反馈；组合上限为 30 N。", "scan + selected blocker + contact mode", "push result + telemetry"),
           n("s8_relocate", 0, 6, "process", "规划并执行障碍搬移", "execute_blocker_relocation()", "为障碍生成抓取、放置和受保护执行路径；需要时延迟加载 ThinkGrasp。", "blocker cloud + occupancy", "relocation result"),
           n("s8_acted", 2, 10, "decision", "动作成功执行?", "execute_size_aware_clear()", "成功即返回；失败时若存在兼容回退动作则尝试下一项。", "action result", "是：记录清障；否：回退或失败", "acted"),
           n("s8_fallback", 2, 11, "decision", "还有回退动作?", "execute_size_aware_clear()", "动作列表有剩余项时继续，否则汇总失败原因。", "actions + failures", "是：继续；否：清障失败", "remaining actions > 0"),
@@ -1430,16 +1430,16 @@
       s2_need_survey: "Workspace exploration runs only when target evidence is below the minimum and hidden-survey, active-view, and multi-view gates are enabled.",
       s2_global_enabled: "When global coverage NBV is enabled, online unknown-grid planning runs before any fixed environment pose fallback.",
       s2_dynamic_state: "Measured empty plane cells eliminate target locations. The nominal target footprint filters tiny gaps, and per-view camera rays through observed 3D blocker occupancy classify the surviving hypotheses.",
-      s2_target_found: "Direct target evidence stops global exploration immediately, avoiding camera motion performed only to improve a coverage statistic.",
-      s2_coverage_met: "With no direct target evidence, global search completes only when no unattributed or under-observed target-sized region remains. The legacy coverage ratio is used only when the feature is disabled.",
+      s2_target_found: "Preferred completion requires 80% accounted coverage and three views. At 75%, semantic handoff additionally requires three views, a named blocker with positive shadow cells, no unattributed target-sized region, and exhausted safe NBV branches.",
+      s2_coverage_met: "Unresolved target hypotheses drive the first frontiers. If those are temporarily explained before the hard gate, remaining measured workspace unknowns still provide online frontiers.",
       s2_dynamic_budget: "The online view loop cannot exceed GLOBAL_VIEW_MAX_VIEWS and records view_budget_exhausted when the budget ends.",
-      s2_plan_dynamic: "Unresolved target-sized cells form frontiers and generate look-at poses online, followed by camera IK, unknown-workplane height, occupancy path, repeat-view, and hypothesis-gain filtering.",
+      s2_plan_dynamic: "Every decision compares Cartesian, frontier-joint, and 0.04/0.07/0.10-rad local-roadmap candidates. Cartesian IK is capped at 55% of planning time. Direct, HOME, dynamic-high, and safe-prefix routes must pass whole-arm, both-pad, known-free-space, framing, and positive-gain checks; guarded unknown descent is forbidden.",
       s2_dynamic_candidate: "No candidate that is safe, reachable, non-repeated, and informative ends online planning with no_safe_dynamic_candidate.",
       s2_dynamic_capture: "A selected online pose is executed under the normal guards, then real RGB-D evidence rebuilds the hypothesis map and measures resolved target locations.",
       s2_real_gain: "Actual reduction of unresolved target hypotheses, rather than predicted gain, determines whether the low-gain counter is cleared or incremented.",
       s2_low_patience: "Repeated low-gain views stop global exploration; otherwise failed directions are suppressed and planning continues from the updated unknown grid.",
-      s2_dynamic_done: "The dynamic audit preserves each frontier, expected and actual gain, before/after coverage, planning time, scene epoch, and stop reason.",
-      s2_fixed_needed: "Fixed env poses are allowed only when target evidence is insufficient, unresolved target-sized regions remain, and the explicit fallback switch is enabled.",
+      s2_dynamic_done: "The dynamic audit preserves every candidate's IK, path, framing, expected and actual gain, route mode, rejection reason, before/after coverage, timing, and scene epoch.",
+      s2_fixed_needed: "The production interface exposes dynamic_only. Preset env poses are archived compatibility material and are never selected by the live scan policy.",
       s2_fixed_survey: "The bounded fallback ranks preset poses by unresolved target regions first, rebuilds the hypothesis map after every capture, and stops on completion or persistent real low gain.",
       s2_home_safe: "Only the fixed survey attempts HOME recovery, and only when the latest observed occupancy permits that path.",
       s2_ready: "The returned scan includes fused observations, per-view metadata, dynamic or fallback survey audit, and any post-clear matched-view audit.",
@@ -1476,7 +1476,7 @@
       s4_output: "The completed scan keeps visible points separate from planning points and reports unknown faces, blockers, and uncertainty.",
 
       s5_start: "Dynamic next-best-view generation starts from the current scan, visited poses, failed views, and suppressed low-gain faces.",
-      s5_visible: "An enabled target-surface uncertainty record selects known-target mode; otherwise the hidden-target ranker runs.",
+      s5_visible: "Known-target mode requires both a reliable minimum target-point count and an enabled surface-uncertainty record. Sparse fragments keep all observed blocker shadows in the target-search pool.",
       s5_partial: "For a partially visible target, candidate directions are derived from unknown faces, contact-side occlusion, and grasp-corridor uncertainty.",
       s5_hidden: "For a fully hidden target, observed blocker shadows define search hypotheses without reading simulator target pose truth.",
       s5_survey: "The hidden-target ranker requires at least one shadow hypothesis; wide survey has already run before this stage.",
@@ -1630,16 +1630,16 @@
       s2_need_survey: "Need Active Workspace Exploration?",
       s2_global_enabled: "Dynamic Global Coverage NBV Enabled?",
       s2_dynamic_state: "Rebuild Target-Placement Hypothesis Map",
-      s2_target_found: "Enough Direct Target Evidence?",
-      s2_coverage_met: "All Target-Placement Hypotheses Resolved?",
+      s2_target_found: "Coverage >= 80% And Three Distinct Views?",
+      s2_coverage_met: "Any Online Frontier Still Available?",
       s2_dynamic_budget: "Dynamic View Budget Available?",
-      s2_plan_dynamic: "Plan Online View From Unresolved Target Region",
+      s2_plan_dynamic: "Generate Candidate And Check Four Route Modes",
       s2_dynamic_candidate: "Safe Informative Dynamic Candidate?",
       s2_dynamic_capture: "Execute Dynamic View and Rebuild Hypotheses",
       s2_real_gain: "Actual Hypothesis Reduction Sufficient?",
       s2_low_patience: "Low-Gain Patience Exhausted?",
       s2_dynamic_done: "Record Dynamic NBV Audit",
-      s2_fixed_needed: "Bounded Fixed Fallback Required?",
+      s2_fixed_needed: "Does Policy Explicitly Allow Fixed Fallback?",
       s2_fixed_survey: "Run Bounded Fixed-View Fallback",
       s2_home_safe: "Safe Path Back to HOME?",
       s2_ready: "Output Latest Fused Scan",
@@ -1676,7 +1676,7 @@
       s4_output: "Output Target Uncertainty",
 
       s5_start: "Start Dynamic NBV Generation",
-      s5_visible: "Target Uncertainty Enabled?",
+      s5_visible: "Reliable Target Evidence And Uncertainty?",
       s5_partial: "Generate Missing-Face Directions",
       s5_hidden: "Build Hidden-Target Hypotheses",
       s5_survey: "Any Shadow Hypotheses?",
@@ -1910,17 +1910,17 @@
             title: { en: "Decide whether a second autonomous view is needed", zh: "判断是否需要第二个自主视角" },
             brief: { en: "Route by measured evidence, not by scene name", zh: "依据观测证据分流，而不是依据场景名称" },
             summary: {
-              en: "The second view is conditional. If HOME contains too few target points, the workflow enters hidden-target workspace exploration. If the target is visible, it requests target-aware NBV only while target-surface uncertainty, a first grasp-boundary blocker check, or relevant occupancy uncertainty remains.",
-              zh: "第二个视角不是必然执行。若 HOME 中目标点不足，工作流进入隐藏目标工作区探索；若目标已经可见，则只有目标表面仍不确定、需要首次抓取边界检查，或相关障碍占用仍不确定时，才请求目标导向 NBV。",
+              en: "The sole production safe_roadmap policy orders observation as workspace exploration, target discovery/completion, then provisional approach-corridor evidence. Every camera pose and route is derived from current observations.",
+              zh: "唯一主流程 safe_roadmap 按“工作区探索 -> 目标发现/补全 -> 临时接近走廊证据”排列观测目标，每个相机姿态和路线都由当前观测生成。",
             },
-            functions: ["workflow.perceive_easy_scene()", "active_view_planning.target_surface_uncertainty()", "workspace_nbv.global_exploration_required()"],
+            functions: ["workflow.perceive_easy_scene()", "nbv_policy.make_nbv_backend()", "nbv_policy.SafeRoadmapNBVBackend.decide()", "nbv_policy.evaluate_workspace_survey()"],
             inputs: {
               en: ["HOME target-point count and min_target_points", "unknown_surface_ratio, max_unknown_surface_ratio = 0.35, grasp_blockers, occupancy_uncertain, and active-view iteration index"],
               zh: ["HOME 目标点数和 min_target_points", "unknown_surface_ratio、max_unknown_surface_ratio = 0.35、grasp_blockers、occupancy_uncertain 和主动视角轮次"],
             },
             process: {
-              en: ["If target_points < min_target_points, mark target evidence insufficient and route to the hidden-target storyline.", "Otherwise intersect occupancy_uncertain with currently relevant grasp blockers.", "Set keep_scanning when unknown_surface_ratio > 0.35, when a blocker needs its first observation-derived boundary view, or when a relevant occupancy remains uncertain.", "If none applies, stop scanning and proceed without a second view."],
-              zh: ["若 target_points < min_target_points，标记目标证据不足，并转到隐藏目标故事线。", "否则把 occupancy_uncertain 与当前相关 grasp_blockers 取交集。", "当 unknown_surface_ratio > 0.35、障碍需要首次观测边界视角，或相关占用仍不确定时，设置 keep_scanning。", "若条件均不成立，则不执行第二视角，直接结束扫描。"],
+              en: ["Create safe_roadmap; every historical backend name fails before motion.", "Evaluate workspace coverage and explicit blocker-shadow evidence before target-specific views.", "Apply target-point, target-surface, blocker-boundary, and occupancy-uncertainty conditions.", "Inspect provisional path evidence only after workspace and target conditions resolve."],
+              zh: ["创建 safe_roadmap；任何历史后端名都会在运动前失败。", "在目标定向视角前先检查工作区覆盖和明确障碍阴影证据。", "检查目标点、目标表面、障碍边界和占用不确定条件。", "工作区和目标条件解决后才检查临时路径证据。"],
             },
             decisions: {
               en: ["Visible target does not automatically mean 'scan again'.", "A grasp blocker requests one boundary-oriented active view; continuing beyond that requires low actual gain or another unresolved condition.", "The maximum known-target active-view budget is four views."],
@@ -1931,8 +1931,8 @@
               zh: ["三种路线之一：停止扫描、已知目标动态 NBV、隐藏目标工作区 NBV", "写入 active_view_search 的具体原因"],
             },
             formula: {
-              en: "known-target keep_scanning = (unknown_ratio > 0.35) OR (grasp_blocker AND first/low-gain retry) OR relevant occupancy_uncertain",
-              zh: "已知目标 keep_scanning = (未知比例 > 0.35) OR (存在抓取阻挡物且为首次/低收益重试) OR 相关占用不确定",
+              en: "safe_roadmap = workspace survey gate -> target conditions -> provisional path observation",
+              zh: "safe_roadmap = 工作区语义门控 -> 目标条件 -> 临时路径观测",
             },
             next: {
               en: "For the known-target route, the current missing surfaces and target-blocker geometry generate observation intentions online.",
@@ -2015,8 +2015,8 @@
               zh: ["候选 qpose、当前工作区网格、目标表面采样和障碍占用", "已访问名称/qpose、失败面族、min_view_gain 和相机内参"],
             },
             process: {
-              en: ["Reject an identical name or a qpose within 0.10 joint-space distance of a visited view.", "Install only robot joints in scratch MjData; object truth state is not copied into policy inputs.", "Compute new workspace-frustum cells plus target and target-blocker-boundary overlap.", "Sample all six faces of the observation-derived target box and test which samples fall inside the camera frustum.", "Use obstacle AABBs as broad phase and 5 mm dilated occupancy voxels as final ray blockers.", "Apply the 5% surface-frustum and 10% line-of-sight floors, then calculate expected_gain."],
-              zh: ["拒绝同名候选，或与已访问视角关节空间距离小于 0.10 的 qpose。", "只在 scratch MjData 中安装机器人关节；物体真值状态不会复制进策略输入。", "计算新增工作区视锥网格，以及目标区和目标-障碍边界区重叠。", "对观测推导目标包围盒的六个面采样，并判断哪些采样点落入相机视锥。", "先用障碍 AABB 做粗筛，再用 5 mm 膨胀占用体素做最终射线遮挡判断。", "应用 5% 表面视锥和 10% 视线比例下限，再计算 expected_gain。"],
+              en: ["Reject an identical name or a qpose within 0.10 joint-space distance of a visited view.", "Install only robot joints in scratch MjData; object truth state is not copied into policy inputs.", "Compute new workspace-frustum cells plus target and target-blocker-boundary overlap.", "When hybrid path observation is active, also measure overlap with the selected provisional approach corridor.", "Sample all six faces of the observation-derived target box and test which samples fall inside the camera frustum.", "Use obstacle AABBs as broad phase and 5 mm dilated occupancy voxels as final ray blockers.", "Apply the 5% surface-frustum and 10% line-of-sight floors, then calculate expected_gain."],
+              zh: ["拒绝同名候选，或与已访问视角关节空间距离小于 0.10 的 qpose。", "只在 scratch MjData 中安装机器人关节；物体真值状态不会复制进策略输入。", "计算新增工作区视锥网格，以及目标区和目标-障碍边界区重叠。", "Hybrid 路径观测启用时，还要计算候选视锥与选中临时接近走廊的重叠。", "对观测推导目标包围盒的六个面采样，并判断哪些采样点落入相机视锥。", "先用障碍 AABB 做粗筛，再用 5 mm 膨胀占用体素做最终射线遮挡判断。", "应用 5% 表面视锥和 10% 视线比例下限，再计算 expected_gain。"],
             },
             decisions: {
               en: ["Hard removal here: visited name, near-repeat qpose, suppressed face family, failed Cartesian IK, or zero usable visibility.", "workspace_gain and the 0.25 occlusion bonus are soft ordering terms, not motion-safety certificates.", "A candidate may score highly yet still be rejected later by the real observed-path guard."],
@@ -2027,8 +2027,8 @@
               zh: ["每个可评分 qpose 的 ActiveViewCandidate 记录及全部可见性分量", "按分数降序的列表；最多 12 条写入调试 JSON"],
             },
             formula: {
-              en: "visibility_score = visible unblocked target samples / all target samples\nuncertainty_gain = clamp(0.75 × face_weight + occlusion_bonus + 0.10 × workspace_gain)\nexpected_gain = clamp(uncertainty_gain × visibility_score − repeat_penalty)",
-              zh: "visibility_score = 未遮挡可见目标采样 / 全部目标采样\nuncertainty_gain = clamp(0.75 × 面缺失权重 + 遮挡奖励 + 0.10 × 工作区收益)\nexpected_gain = clamp(uncertainty_gain × 可见性分数 − 重复惩罚)",
+              en: "visibility_score = visible unblocked target samples / all target samples\nbase_gain = clamp(uncertainty_gain × visibility_score − repeat_penalty)\nhybrid path phase: expected_gain = clamp(base_gain + 0.30 × path_safety_overlap)",
+              zh: "visibility_score = 未遮挡可见目标采样 / 全部目标采样\nbase_gain = clamp(不确定收益 × 可见性分数 − 重复惩罚)\nHybrid 路径阶段：expected_gain = clamp(base_gain + 0.30 × 走廊可见重叠)",
             },
             next: {
               en: "Only after every survivor has a comparable score does the workflow choose the second view and attempt its real motion.",
@@ -2135,6 +2135,39 @@
             },
           },
           {
+            title: { en: "Observe a provisional grasp-approach corridor", zh: "观测临时抓取接近走廊" },
+            brief: { en: "Explain robot-sized approach space before physical action", zh: "在物理动作前看清机器人尺寸的接近空间" },
+            summary: {
+              en: "This step runs only in the opt-in hybrid backend. Before a final grasp candidate exists, the system derives four horizontal approach corridors from the observed target cloud and asks whether at least one corridor is sufficiently explained by RGB-D evidence. The default legacy backend skips this node unchanged.",
+              zh: "本步骤只在显式启用 hybrid 后端时运行。最终抓取候选尚未生成时，系统先根据已观测目标点云构造四条水平接近走廊，再判断其中是否至少有一条已被 RGB-D 证据充分解释。默认 legacy 后端会原样跳过该节点。",
+            },
+            functions: ["nbv_policy.build_provisional_path_safety()", "nbv_policy._corridor_cells()", "active_view_planning.rank_active_view_candidates()", "nbv_policy.HybridNBVBackend.decide()"],
+            inputs: {
+              en: ["Observation-derived target centre and visible/planning target cloud", "Fine/coarse workspace grids, accounted cells, obstacle cells, gripper-sized corridor dimensions, and current active-view budget"],
+              zh: ["由观测推导的目标中心以及真实可见/规划目标点云", "细/粗工作区网格、已解释网格、障碍网格、按夹爪尺寸设定的走廊参数和当前主动视角预算"],
+            },
+            process: {
+              en: ["Rasterize four 90 mm long, 36 mm wide horizontal corridors approaching the target from +X, -X, +Y, and -Y.", "For each corridor, count observed obstacle cells, unknown cells, and known-free support using the RGB-D workspace grids.", "Choose the corridor with the fewest observed obstacle cells; break ties by lower unknown ratio, greater known-free support, then a stable direction name.", "If its unknown ratio exceeds 10%, pass the selected coarse corridor cells back to candidate scoring.", "For each safe camera qpose, measure how much of that corridor enters its predicted frustum and add 0.30 times that overlap to the normal target-information score.", "Execute only the highest-scoring candidate that still passes the complete robot path guard, capture real RGB-D, rebuild all occupancies, and evaluate the corridor again."],
+              zh: ["从目标的 +X、-X、+Y、-Y 四个方向栅格化长度 90 mm、总宽 36 mm 的水平接近走廊。", "使用 RGB-D 工作区网格，分别统计每条走廊中的已观测障碍、未知网格和已知自由空间支持。", "先选择已观测障碍网格最少的走廊；同分时依次选择未知比例更低、已知自由支持更多、方向名称更稳定者。", "若最佳走廊的未知比例仍高于 10%，就把该走廊的粗网格交回相机候选评分。", "对每个安全相机 qpose，预测其视锥能够覆盖多少走廊，并在正常目标信息分上增加 0.30 × 走廊重叠率。", "只执行仍通过整机械臂路径守卫的最高分候选，采集真实 RGB-D，重建全部占用后再次判断走廊。"],
+            },
+            decisions: {
+              en: ["ready=true when the best corridor has no observed obstacle cells and unknown_ratio <= 0.10.", "Observed obstacle cells do not become free merely because another direction looks attractive; they force selection of a different corridor or later physical clearing.", "Candidate exhaustion while corridor evidence remains unresolved returns hybrid_path_safety_unresolved before clearing or grasping.", "This is an observation objective only. Final grasp IK, candidate-specific swept-volume checking, and live contact guards remain mandatory."],
+              zh: ["当最佳走廊没有已观测障碍网格，且 unknown_ratio <= 0.10 时，ready=true。", "走廊里已经看见的障碍不会因为另一个视角看起来有吸引力就被当成自由空间；系统必须改选走廊，或留给后续物理清障。", "走廊证据尚未解决而候选耗尽时，在清障或抓取前返回 hybrid_path_safety_unresolved。", "本步骤只定义观测目标；最终抓取 IK、候选专属扫掠体检查和实时接触守卫仍然必须通过。"],
+            },
+            outputs: {
+              en: ["JSON-safe evidence for all four corridors and the selected direction", "ready, selected unknown ratio, selected priority cells, and an explicit hybrid continuation or failure reason"],
+              zh: ["四条走廊及所选方向的 JSON 安全证据", "ready、所选未知比例、优先观测网格以及明确的 hybrid 继续扫描或失败原因"],
+            },
+            formula: {
+              en: "corridor choice = argmin(obstacle_cells, unknown_ratio, -known_free_cells, name)\nready = obstacle_cells = 0 and unknown_ratio <= 0.10\nhybrid_gain = base_target_gain + 0.30 × path_safety_overlap",
+              zh: "走廊选择 = argmin(障碍网格数, 未知比例, -已知自由网格数, 名称)\nready = 障碍网格数 = 0 且 unknown_ratio <= 0.10\nhybrid_gain = 基础目标收益 + 0.30 × 走廊可见重叠",
+            },
+            next: {
+              en: "When the corridor is explained, route the latest reconstructed scene to clearing or grasp planning. If another view is needed, return to online candidate generation without using a preset scan pose.",
+              zh: "走廊被解释后，才把最新重建场景交给清障或抓取规划；若仍需观察，则返回在线候选生成，不调用预设扫描姿态。",
+            },
+          },
+          {
             title: { en: "Hand off to clearing or grasp planning", zh: "转入清障或抓取规划" },
             brief: { en: "Route with fresh geometry, then distinguish single and coupled blockers", zh: "依据最新几何分流，再区分单障碍与耦合障碍" },
             summary: {
@@ -2192,8 +2225,8 @@
               zh: ["融合基础观测，禁止读取 MuJoCo 目标 body/qpos 真值。", "按目标已知最小占地尺寸腐蚀未解释台面，排除放不下目标的小缝。", "对每个剩余网格比较逐视角相机射线与障碍 OBB；障碍至少有两个来源视角后，其阴影才算解决。"],
             },
             decisions: {
-              en: ["Enough real target points: leave global exploration and join target-aware NBV.", "With no target, stop normally only when no unattributed or under-observed target-sized region remains; low gain, candidate exhaustion, and budget are explicit fallback exits."],
-              zh: ["真实目标点足够：离开全局探索并进入目标导向 NBV。", "目标仍不可见时，只有未归因和证据不足的目标尺寸区域都消失才正常停止；低收益、候选耗尽和预算属于明确回退出口。"],
+              en: ["Preferred completion requires 80% accounted coverage and three distinct views.", "At 75%, semantic handoff requires three distinct views, a named blocker with positive hypothesis_cells, no unattributed target-sized region, and exhausted safe NBV branches.", "Otherwise candidate exhaustion returns dynamic_coverage_unreachable; no preset view fallback is available."],
+              zh: ["理想完成需要 80% accounted coverage 和三个不同视角。", "75% 语义交接需要三个不同视角、具名障碍有正 hypothesis_cells、没有未归属的目标尺寸区域，且安全 NBV 分支已耗尽。", "否则候选耗尽会返回 dynamic_coverage_unreachable，不存在预设视角回退。"],
             },
             outputs: {
               en: ["WorkspaceCoverageState with target hypotheses, shadow classes, search_priority_cells, and likely_occluders", "A sensor-derived reason to explore; no guessed target pose"],
@@ -2272,17 +2305,17 @@
             title: { en: "Filter and rank workspace candidates", zh: "过滤并排序工作区候选" },
             brief: { en: "Select one best frontier view", zh: "选出一个最佳 frontier 视角" },
             summary: {
-              en: "Every candidate must survive seven hard checks before scoring. The score then balances genuinely new visible cells, coverage of the intended frontier, viewpoint diversity, and joint motion cost.",
-              zh: "每个候选在评分前必须通过七类硬检查。最终分数平衡真正可见的新网格、目标 frontier 覆盖、视角多样性和关节运动代价。",
+              en: "Every final qpose is paired with up to four complete transit routes and must survive hard checks before scoring. The score balances genuinely new visible cells, intended-frontier coverage, viewpoint diversity, joint motion, and route length.",
+              zh: "每个最终 qpose 会配对最多四条完整中转路线，并必须在评分前通过硬检查。最终分数平衡真实新可见网格、frontier 覆盖、视角多样性、关节运动和路线长度。",
             },
-            functions: ["workspace_nbv.plan_next_workspace_view()", "observed_path_safety.check_observed_joint_path()", "observed_path_safety.check_known_free_joint_path()", "workspace_nbv._candidate_visible_cells()", "workspace_nbv._visible_after_los()"],
+            functions: ["workspace_nbv.plan_next_workspace_view()", "workspace_nbv._workspace_route_candidates()", "workspace_nbv._select_safe_workspace_route()", "observed_path_safety.check_observed_qpose_chain()", "workspace_nbv._candidate_visible_cells()", "workspace_nbv._visible_after_los()"],
             inputs: {
               en: ["Candidate specs, observed occupancy voxels, known-free cells, and visited history", "Camera model, planning time budget, and gain/IK/repeat thresholds"],
               zh: ["候选规格、观测占用体素、已知自由网格和访问历史", "相机模型、规划时间预算以及收益/IK/重复门限"],
             },
             process: {
-              en: ["Reject planning-timeout, visited-name, IK-error, and near-repeat candidates.", "Reject paths intersecting observed occupancy.", "Reject paths that cross workspace cells not yet demonstrated free.", "Project unknown cells into the candidate frustum and remove rays blocked by observed occupancy.", "Reject zero-visible-cell and below-minimum-gain candidates.", "Score every survivor, sort by (-score, name), and choose ranked[0]."],
-              zh: ["拒绝规划超时、名称已访问、IK 误差和近重复候选。", "拒绝与观测占用相交的路径。", "拒绝穿过尚未被证明自由的工作区网格的路径。", "把未知网格投影到候选视锥，并移除被观测占用遮挡的射线。", "拒绝没有可见新网格或低于最低收益的候选。", "为所有存活候选评分，按 (-score, name) 排序并选择 ranked[0]。"],
+              en: ["Reject planning-timeout, visited-name, IK-error, and near-repeat candidates.", "For each qpose, first try direct, via HOME, via a dynamic high transit, and via HOME plus dynamic high transit.", "If those joint interpolations collide, try bounded deterministic detours between the high transit and the same qpose; no fixed view is introduced.", "Check every route segment against whole-arm observed occupancy and known workplane; calibrated fingertip pad proxies remain part of the robot collision geometry.", "Project unknown cells into the candidate frustum and remove rays blocked by observed occupancy.", "Reject zero-visible-cell and below-minimum-gain candidates.", "Score every surviving qpose-route pair, sort by (-score, name), and choose ranked[0].", "Store the exact executed qpose sequence as a verified graph edge; a later backtrack replays it in reverse under the runtime guard instead of interpolating a new shortcut."],
+              zh: ["拒绝规划超时、名称已访问、IK 误差和近重复候选。", "对每个 qpose 先尝试直达、经 HOME、经动态高位中转和 HOME+高位中转。", "若这些关节插值发生碰撞，则在高位中转与同一 qpose 之间尝试有界确定性绕行，不引入固定视角。", "对每段路线检查整机械臂观测占用和已知工作台；经过标定的爪尖 pad 碰撞代理也属于受检机器人几何。", "把未知网格投影到候选视锥，并移除被观测占用遮挡的射线。", "拒绝无可见新网格或低于最低收益的候选。", "为每个存活 qpose-路线对评分，按 (-score, name) 排序并选择 ranked[0]。", "将真正执行的 qpose 序列保存为已验证图边；以后回退时在执行守卫下精确倒放，不重新插值出抓近路。"],
             },
             decisions: {
               en: ["Cartesian IK error must remain below configured position and angular limits.", "Joint distance from every visited qpose must exceed GLOBAL_VIEW_REPEAT_JOINT_DISTANCE.", "expected_gain must exceed GLOBAL_VIEW_MIN_EXPECTED_GAIN.", "No survivor returns no_safe_dynamic_candidate instead of forcing a motion."],
@@ -2293,8 +2326,8 @@
               zh: ["选中的 WorkspaceViewCandidate，以及完整 ranked/rejected 审计", "每项淘汰包含明确原因，例如 ik_error、repeat_qpose、不安全路径或 no_visible_unknown_cells"],
             },
             formula: {
-              en: "expected_gain = LOS-visible unresolved target cells / remaining search-priority cells\nfrontier_ratio = visible cells in chosen frontier / frontier cells\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × diversity − 0.15 × motion_cost\nselection = first candidate after sort by (-score, name)",
-              zh: "expected_gain = LOS 可见未解决目标网格 / 剩余搜索优先网格\nfrontier_ratio = 选中 frontier 内可见网格 / frontier 总网格\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × 多样性 − 0.15 × 运动代价\n选择 = 按 (-score, name) 排序后的第一个候选",
+              en: "expected_gain = LOS-visible unresolved cells / remaining priority cells\nfrontier_ratio = visible chosen-frontier cells / frontier cells\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × diversity − 0.15 × motion_cost − route_cost penalty\nselection = first candidate after sort by (-score, name)",
+              zh: "expected_gain = LOS 可见未解决网格 / 剩余优先网格\nfrontier_ratio = 选中 frontier 内可见网格 / frontier 总网格\nscore = expected_gain + 0.25 × frontier_ratio + 0.10 × 多样性 − 0.15 × 运动代价 − 路线代价惩罚\n选择 = 按 (-score, name) 排序后的第一个候选",
             },
             next: {
               en: "The winner is executed through capture_view(). The predicted cells are then compared with newly accounted cells from actual RGB-D.",
@@ -2318,8 +2351,8 @@
               zh: ["采集后重新建立 WorkspaceCoverageState。", "统计 actual_resolved_target_hypotheses，并把 actual_new_accounted_cells 保留为次要审计。", "把低收益候选名称加入 failed_active_view_names。", "只有未解决目标区域真实减少时才重置低收益耐心。"],
             },
             decisions: {
-              en: ["Stop immediately when enough real target evidence appears.", "Without target evidence, normal completion requires an empty search_priority_cells set; persistent low gain, no safe candidate, or view budget remains an audited non-completion exit."],
-              zh: ["真实目标证据足够时立即停止。", "没有目标证据时，正常完成要求 search_priority_cells 为空；持续低收益、无安全候选或预算耗尽仍是带审计的未完成出口。"],
+              en: ["Full survey completion remains 0.80 coverage with three views.", "When candidate exhaustion proves a named blocker owns the unresolved shadow, the separate blocker_shadow_understood result may transfer to clearing at the 0.75 floor.", "Other low-gain, no-candidate, or view-budget exits return dynamic_coverage_unreachable."],
+              zh: ["完整普查完成仍是 0.80 覆盖和三个视角。", "若候选耗尽同时证明具名障碍占有未解释阴影，则可在 0.75 下限以 blocker_shadow_understood 转入清障。", "其它低收益、无候选或视角预算结束都返回 dynamic_coverage_unreachable。"],
             },
             outputs: {
               en: ["Per-view record with hypothesis state before/after, resolved hypotheses, and accounted-cell audit", "target_detected, target_search_complete, likely_occluders, attempts, and stop_reason"],
@@ -2330,8 +2363,8 @@
               zh: "actual_search_gain = |扫描前搜索优先网格 − 扫描后搜索优先网格|",
             },
             next: {
-              en: "If the target remains hidden and dynamic exploration did not meet coverage, the implementation exposes one bounded fixed-view fallback before building search shadows.",
-              zh: "若目标仍隐藏且动态探索未达到覆盖要求，当前实现会明确进入一次有界固定视角回退，然后才建立搜索阴影。",
+              en: "Proceed through full coverage or the narrower shadow-understanding transfer; otherwise fail explicitly without a fixed-view fallback.",
+              zh: "只通过完整覆盖或更严格的阴影理解转移继续；否则明确失败，不使用固定视角回退。",
             },
           },
           {
@@ -2380,8 +2413,8 @@
               zh: ["观测障碍边界、相机位置、工作区覆盖和占用体素", "已访问 qpose/名称及搜索体积表面采样"],
             },
             process: {
-              en: ["Create sensor-derived shadow volumes behind likely occluders.", "Generate one union vantage when several shadows can be inspected together, plus per-blocker alternatives.", "Aim each candidate at its search volume with camera look-at IK.", "Estimate frustum, LOS-visible volume, overlap, and workspace gain; rank descending."],
-              zh: ["在可能遮挡物后方生成基于传感器的阴影体积。", "多个阴影可共同观察时生成一个联合视角，同时保留逐障碍备选。", "使用相机 look-at IK 让每个候选朝向搜索体积。", "估计视锥、LOS 可见体积、重叠和工作区收益，并按降序排列。"],
+              en: ["Create sensor-derived shadow volumes behind likely occluders.", "Sort blockers into hard tiers by descending hypothesis_cells; a union vantage belongs to the highest tier it predicts observing.", "Aim each candidate at its selected blocker shadow with camera look-at IK.", "Within one tier, estimate frustum, LOS-visible volume, overlap, workspace gain, and route cost.", "Try every shared safe-route candidate in the highest tier before considering the next tier.", "If a view reaches its pose but produces zero measured shadow reduction, suppress only that (blocker, face). Record all route failures and suppressions in shadow_tier_audit before selecting a lower tier."],
+              zh: ["在可能遮挡物后方生成基于传感器的阴影体积。", "按 hypothesis_cells 降序把障碍分成硬层；联合视点归属于它预测能看到的最高层。", "使用相机 look-at IK 让每个候选朝向所选障碍阴影。", "只在同层内比较视锥、LOS 可见体积、重叠、工作区收益和路线代价。", "尝试最高层所有共享安全路线候选，然后才能考虑下一层。", "如果视角已到位却没有实测阴影减少，只屏蔽该 (blocker, face)。降级前把所有路线失败和屏蔽写入 shadow_tier_audit。"],
             },
             decisions: {
               en: ["Reject look-at error above 0.28 rad, repeated poses, and candidates already visited.", "Target-search mode uses a zero selection gain floor so low predicted visibility does not incorrectly authorize early stopping."],
@@ -2392,8 +2425,8 @@
               zh: ["带遮挡物名称和可见体积指标的目标搜索候选排序", "新的目标证据，或安全光学搜索已耗尽的明确记录"],
             },
             formula: {
-              en: "score = clamp(0.82 × visible_search_volume + 0.12 × search_overlap + 0.06 × workspace_gain)",
-              zh: "score = clamp(0.82 × 可见搜索体积 + 0.12 × 搜索区重叠 + 0.06 × 工作区收益)",
+              en: "tier = descending blocker hypothesis_cells\nwithin-tier score = clamp(0.82 × visible_search_volume + 0.12 × search_overlap + 0.06 × workspace_gain)",
+              zh: "层级 = 障碍 hypothesis_cells 降序\n层内分数 = clamp(0.82 × 可见搜索体积 + 0.12 × 搜索区重叠 + 0.06 × 工作区收益)",
             },
             next: {
               en: "Only after optical search is exhausted may the reveal-space gate consider moving an observed occluder.",
@@ -2451,8 +2484,8 @@
               zh: ["已观测目标点云或目标搜索阴影", "逐物体 ObservedOccupancy、likely_occluders、置信度和平台边界"],
             },
             process: {
-              en: ["Build a 60 mm target workspace sphere around the robust target-cloud centre when the target is visible.", "Measure each occupancy's closest 3D distance to that centre with its PCA-OBB footprint and support-plane-anchored height.", "Keep blockers whose distance enters the protected radius; for reveal search, keep sensor-derived likely occluders instead.", "Rank implicated occluders first, then certain occupancy, higher confidence, larger footprint, and finally deterministic object name."],
-              zh: ["目标可见时，以目标点云稳健中心建立半径 60 mm 的目标工作区球。", "使用障碍 PCA-OBB 平面轮廓与支撑面锚定高度，计算每个占用到目标中心的最近三维距离。", "保留进入保护半径的障碍；揭露搜索时则保留由传感器推导的 likely_occluders。", "优先排序已确认遮挡者，其次是占用确定、置信度高、占地较大的物体，最后用物体名称确定性打破平局。"],
+              en: ["Enter after either full 80% coverage or the clearing-only semantic gate: at least 75%, three views, a named blocker with positive shadow hypotheses, no unattributed target-sized region, and exhausted safe views.", "Build a 60 mm target workspace sphere around the robust target-cloud centre when the target is visible.", "When the target is hidden, count unresolved target-sized hypothesis_cells for every observed blocker and sort strictly by descending count; deterministic name is used only for an exact tie.", "A planning-only failure immediately advances to the next ranked blocker. A zero-motion execution stop cools that blocker for the current cycle and uses the separate recovery budget."],
+              zh: ["在达到 80% 完整覆盖，或满足只允许清障的语义门控后进入：至少 75% 覆盖、三个视角、具名障碍拥有正阴影假设数、没有未归属的目标尺寸区域，且安全视角已耗尽。", "目标可见时，以目标点云稳健中心建立半径 60 mm 的目标工作区球。", "目标隐藏时，统计每个已观测障碍的未解决目标尺寸 hypothesis_cells，严格按数量降序排列；只在完全同分时用稳定名称消歧。", "纯规划失败会立即检查下一名障碍。零位移执行中止会在本轮冷却该障碍，并使用独立恢复预算。"],
             },
             decisions: {
               en: ["No relevant observed blocker: return clear_action_unavailable.", "occupancy_uncertain normally triggers another boundary scan; only the hidden-target conservative survey gate may authorize a raw-bounds push.", "The ranking chooses which object to try first, not yet how to move it."],
@@ -2463,8 +2496,8 @@
               zh: ["带每个物体相关原因的障碍排序列表", "一个进入下一步动作可行性评估的选中障碍"],
             },
             formula: {
-              en: "workspace blocker ⇔ distance(target centre, observed occupancy) < 0.060 m\nrank key = implicated → certain → high confidence → large footprint → name",
-              zh: "工作区障碍 ⇔ distance(目标中心, 观测占用) < 0.060 m\n排序键 = 已确认相关 → 占用确定 → 高置信度 → 大占地 → 名称",
+              en: "workspace blocker ⇔ distance(target centre, observed occupancy) < 0.060 m\nhidden-target rank = descending hypothesis_cells, then stable name",
+              zh: "工作区障碍 ⇔ distance(目标中心, 观测占用) < 0.060 m\n隐藏目标排序 = hypothesis_cells 降序，再用稳定名称",
             },
             next: {
               en: "The selected blocker's measured width, extent, height, and support ratio decide whether push or pick-and-place is attempted first.",
@@ -2587,8 +2620,8 @@
               zh: ["调用 scale_aware_push_contact_mode(blocker, member_count, estimated_height)。", "仅当成员数为 1、高度 ≤ 0.080 m 且稳健 XY 最大尺寸 ≤ 0.065 m 时返回 fixed_pad；其它情况保留配置的 fixed_root。", "把原始点投影到推动方向，选取迎推侧外表面。", "按所选 TCP 自身的物理接触间隙放到表面外，再结合支撑平面和原始垂直范围计算接触 Z。", "沿侧面生成居中和小幅横向变体，使受力线远离不稳定边缘。", "fixed_pad 使用适度闭合的 0.28 夹爪目标，让爪尖接近小障碍中心线；fixed_root 则直接控制根部宽面 site。"],
             },
             decisions: {
-              en: ["fixed_pad permits only fixed_pad_col as the intended contact; both roots remain forbidden.", "fixed_root permits only fixed_root_col to contact the directly pushed blocker; pads, moving_root_col, target, and passive blockers remain forbidden.", "A coupled group never qualifies for fixed_pad and never enables the deprecated dual-tip experiment.", "Setting CLUTTER_PUSH_SCALE_AWARE_CONTACT=False restores the single configured global contact profile."],
-              zh: ["fixed_pad 只允许 fixed_pad_col 成为计划接触；两个根部仍被禁止。", "fixed_root 只允许 fixed_root_col 接触直接受力障碍；垫片、moving_root_col、目标和被动障碍仍被禁止。", "组合障碍永远不会进入 fixed_pad，也不会启用已废弃的双爪尖实验。", "设置 CLUTTER_PUSH_SCALE_AWARE_CONTACT=False 可恢复单一全局接触模式。"],
+              en: ["fixed_pad permits only fixed_pad_col as the intended contact; both roots remain forbidden.", "fixed_root still uses only fixed_root_col as the planned pushing surface. For a single blocker, moving_root_col may passively brush that selected blocker by at most 1 mm during shove and retreat; approach, pads, target, other blockers, and all group pushes remain strict.", "A coupled group never qualifies for fixed_pad and never enables the deprecated dual-tip experiment.", "Setting CLUTTER_PUSH_MOVING_ROOT_GRAZE_ENABLED=False restores zero moving-root tolerance; setting CLUTTER_PUSH_SCALE_AWARE_CONTACT=False restores the single configured global contact profile."],
+              zh: ["fixed_pad 只允许 fixed_pad_col 成为计划接触；两个根部仍被禁止。", "fixed_root 仍只把 fixed_root_col 作为计划推面。单障碍推动和回撤时，moving_root_col 最多可对当前障碍发生 1 mm 被动浅擦；接近、垫片、目标、其它障碍及所有成组推动仍保持严格。", "组合障碍永远不会进入 fixed_pad，也不会启用已废弃的双爪尖实验。", "设置 CLUTTER_PUSH_MOVING_ROOT_GRAZE_ENABLED=False 可恢复活动根部零容忍；设置 CLUTTER_PUSH_SCALE_AWARE_CONTACT=False 可恢复单一全局接触模式。"],
             },
             outputs: {
               en: ["contact_mode=fixed_pad or fixed_root plus a matching TCP/site and contact whitelist", "A 3D contact pose and lateral variants on the selected face", "An endpoint equal to contact plus direction × commanded travel"],
@@ -2610,18 +2643,18 @@
               en: "The planner expands each geometric push into above, pre-contact, contact, and end waypoints. Every variant must remain on the platform, avoid the target and unrelated occupancy, satisfy IK, and keep protected robot geometry safe before it can be ranked.",
               zh: "规划器把每个几何推动扩展为上方、预接触、接触和终点四类 waypoint。每个变体必须留在平台内、避开目标与无关占用、满足 IK，并保证受保护机械结构安全，之后才有资格进入排序。",
             },
-            functions: ["push_planning.plan_local_clear_push()", "push_planning.planned_push_geometry_samples()", "push_planning._planned_push_segment_count()", "push_planning.push_geometry_path_reason()", "observed_path_safety.check_observed_joint_path()", "push_planning._LocalClearCandidate.full_rank()"],
+            functions: ["push_planning.plan_local_clear_push()", "push_planning.fixed_root_roll_seed_candidates()", "push_planning.planned_push_geometry_samples()", "push_planning._planned_push_segment_count()", "push_planning.push_geometry_path_reason()", "observed_path_safety.check_observed_joint_path()", "push_planning._LocalClearCandidate.full_rank()"],
             inputs: {
               en: ["Direction/contact variants, approach gaps/lifts, wrist tilts, jaw-side signs, and deterministic IK seeds", "Target keepout, other occupancy corridors, robot collision geometry, and 8 mm push IK limit"],
               zh: ["方向/接触变体、接近间隙/抬高、腕部倾角、夹爪侧符号和确定性 IK 初值", "目标保护区、其它占用通道、机器人碰撞几何和 8 mm 推动 IK 上限"],
             },
             process: {
-              en: ["Solve IK for above, pre-contact, contact, and end waypoints from several seeds.", "For a root group stroke longer than 50 mm, insert a Cartesian IK waypoint at least every 25 mm and audit robot geometry at least every 4 mm.", "Reject platform-edge violations and directions that fail the workspace-exit test.", "Sweep the target segment and gripper corridor; reject target intrusion or unrelated clutter intersection.", "Check the interpolated robot path against the contact-mode-specific whitelist, bounded lag, and the 8 mm IK limit.", "Separate full-clear candidates from incremental-progress candidates."],
-              zh: ["用多个初值求解上方、预接触、接触和终点 waypoint 的 IK。", "根部整组推动超过 50 mm 时，至少每 25 mm 插入一个笛卡尔 IK 路点，并至少每 4 mm 复核一次整机几何。", "拒绝越过平台边界或无法退出工作区的方向。", "扫掠目标线段和夹爪通道；拒绝侵入目标或与无关障碍相交。", "按当前接触模式的白名单检查插值机器人路径、有界滞后和 8 mm IK 上限。", "把完整清出候选与仅产生增量进展的候选分开。"],
+              en: ["Solve IK for above, pre-contact, contact, and end waypoints from several seeds.", "The opt-in root-roll experiment preserves one fixed-root contact normal but starts wrist roll at the current value and ±45°; it is disabled by default because the frozen A/B found more reachable IK solutions but no additional safe trajectory.", "For a root group stroke longer than 50 mm, insert a Cartesian IK waypoint at least every 25 mm and audit robot geometry at least every 4 mm.", "Reject platform-edge violations and directions that fail the workspace-exit test.", "Sweep the target segment and gripper corridor; reject target intrusion or unrelated clutter intersection.", "Check every enabled roll solution's interpolated robot path against the same contact-mode whitelist, bounded lag, and 8 mm IK limit.", "Separate full-clear candidates from incremental-progress candidates."],
+              zh: ["用多个初值求解上方、预接触、接触和终点 waypoint 的 IK。", "可选的根部腕滚实验保持同一个 fixed_root 接触法向，但从当前腕滚及 ±45° 三个初值求解；冻结 A/B 只增加了可达 IK、没有增加安全轨迹，因此默认关闭。", "根部整组推动超过 50 mm 时，至少每 25 mm 插入一个笛卡尔 IK 路点，并至少每 4 mm 复核一次整机几何。", "拒绝越过平台边界或无法退出工作区的方向。", "扫掠目标线段和夹爪通道；拒绝侵入目标或与无关障碍相交。", "启用后每个腕滚解仍必须通过相同接触白名单、有界滞后、整条插值路径和 8 mm IK 上限。", "把完整清出候选与仅产生增量进展的候选分开。"],
             },
             decisions: {
-              en: ["Any hard guard failure removes the candidate; a high heuristic score cannot restore it.", "Full-clear candidates are preferred. Incremental candidates are considered only when they make verified meaningful progress.", "If no full or incremental candidate survives, push is unavailable and the action policy may try relocation."],
-              zh: ["任何硬守卫失败都会淘汰候选；再高的启发式分数也不能恢复它。", "优先选择完整清出候选；只有能产生经过验证的有效进展时，才考虑增量候选。", "若完整和增量候选都不存在，则推动不可用，动作策略可以尝试搬移。"],
+              en: ["Any hard guard failure removes the candidate; a high heuristic score cannot restore it.", "When explicitly enabled, wrist-roll search applies only to a single fixed-root blocker. Groups and fixed-pad pushes keep their existing seed policy.", "CLUTTER_PUSH_ROOT_ROLL_SEARCH_ENABLED=False is the tested default one-start root behavior.", "Full-clear candidates are preferred. Incremental candidates are considered only when they make verified meaningful progress.", "If no full or incremental candidate survives, push is unavailable and the action policy may try relocation."],
+              zh: ["任何硬守卫失败都会淘汰候选；再高的启发式分数也不能恢复它。", "只有显式启用时，腕滚搜索才用于单障碍 fixed_root；成组推动与 fixed_pad 保持原有初值策略。", "CLUTTER_PUSH_ROOT_ROLL_SEARCH_ENABLED=False 是经过测试的默认单初值行为。", "优先选择完整清出候选；只有能产生经过验证的有效进展时，才考虑增量候选。", "若完整和增量候选都不存在，则推动不可用，动作策略可以尝试搬移。"],
             },
             outputs: {
               en: ["Safe _LocalClearCandidate records with q_above, q_pre, q_contact, q_end, and audit metrics", "Explicit rejection counts by platform, target, clutter, IK, root, path, and workspace reason"],
@@ -2637,32 +2670,32 @@
             },
           },
           {
-            title: { en: "Execute a tapered, force-aware push", zh: "执行渐减推力的闭环推动" },
+            title: { en: "Execute a smooth push with contact recovery", zh: "执行带接触恢复的平滑推动" },
             brief: { en: "Approach slowly, confirm sliding, then release at the planned point", zh: "慢速接触、确认滑动，并在规划点卸力" },
             summary: {
-              en: "Execution approaches without contact, establishes contact with the selected fingertip-pad or root-face geometry, and advances toward its planned endpoint. Joint effort/current is compared with a no-load baseline to infer loading and sliding. A coupled group uses finer command increments, a 30 N abort ceiling, and a local endpoint unload so it is not dragged back toward the target.",
-              zh: "执行阶段先无接触接近，再由规划选中的爪尖垫片或根部宽面建立接触，并朝对应终点推进。系统把关节努力量/电流与空载基线比较，以推断加载和滑动。组合障碍使用更细的指令步进、30 N 中止上限和终点局部卸力，避免回撤时把障碍重新拖向目标。",
+              en: "Execution approaches without contact, then treats shallow contact between the planned pusher face and selected blocker as the intended approach→precontact/push transition. Every other robot-part contact pauses forward motion, retreats, and requests a fresh RGB-D scan. The selected blocker follows a continuous acceleration-limited profile through loading, sliding, endpoint taper, and controlled release.",
+              zh: "执行阶段先无接触接近；当规划推面与选中障碍进入浅接触包络时，把它视为正常的 approach→precontact/push 阶段转换。其它机械臂部位的接触会暂停前进、安全回撤并请求新的 RGB-D 重扫。选中障碍使用连续加速度受限曲线，经过加载、滑动、终点渐减和受控卸力。",
             },
-            functions: ["push_execution.execute_push_plan()", "push_execution.run_joint_path()", "push_execution.EffortMotionObserver", "push_execution.terminal_push_advance_cap()", "push_execution.terminal_effort_envelope()"],
+            functions: ["push_execution.execute_push_plan()", "push_execution.run_joint_path()", "push_execution.push_feedback_mode()", "push_execution.simulator_planned_contact()", "push_execution.simulator_contact_force_for_audit()"],
             inputs: {
-              en: ["Push waypoints, contact_mode, selected blocker/contact geom ids, force thresholds, and current/effort feedback", "Observed pusher projection and telemetry-only object motion for audit/video"],
-              zh: ["推动 waypoint、contact_mode、选中障碍/接触 geom id、受力门限和电流/努力量反馈", "观测推面投影，以及仅用于审计/视频的物体运动遥测"],
+              en: ["Push waypoints, contact_mode, selected blocker/contact geom ids, and fixed motion limits", "Runtime contact identity plus post-contact object motion for execution confirmation and offline acceptance"],
+              zh: ["推动 waypoint、contact_mode、选中障碍/接触 geom id 和固定运动门限", "用于执行确认和离线验收的运行时接触身份与接触后物体运动"],
             },
             process: {
-              en: ["Move HOME→above→pre-contact under the normal collision guard.", "Advance pre-contact→contact slowly; only the selected blocker may touch the contact geometry named by contact_mode.", "Sample the no-load effort baseline, detect loading, and infer sliding from effort drop after motion or low-resistance progress.", "During the push, slow command advance when effort rises and reject excessive pusher advance without sliding confirmation using the bounded-lag envelope.", "Within the final 12 mm, taper command advance and effort allowance.", "At the planned projection, relax the command until effort is below 95% of estimated sliding effort for stable samples, while position error remains within about 1.5 mm.", "After a long group push, reverse locally by 6 mm, lift locally by 45 mm, then return HOME under strict guards."],
-              zh: ["在普通碰撞守卫下执行 HOME→上方→预接触。", "缓慢执行预接触→接触；只有选中障碍可以接触 contact_mode 指定的机器人几何。", "采集空载努力量基线，检测加载，并根据物体运动后的努力量下降或低阻力进展推断滑动。", "推动中若努力量升高则减慢指令；若推面前进但没有滑动确认，则由有界滞后包络拒绝继续。", "进入最后 12 mm 后，逐渐减小指令前进量和允许努力量。", "到达规划投影后放松指令，直到努力量连续低于估计滑动努力量的 95%，同时位置误差约不超过 1.5 mm。", "长行程整组推动结束后，先在终点局部反向 6 mm，再原地抬高 45 mm，最后严格返回 HOME。"],
+              en: ["Move HOME→above→pre-contact under the normal whole-arm collision guard.", "Advance slowly until the planned contact envelope confirms the selected face and blocker, then switch phase instead of reporting an unauthorized collision.", "Use the S-curve phases precontact, static-friction loading, steady sliding, terminal taper, and controlled unload.", "For an unplanned contact, permit at most 2 mm shallow penetration only to stop safely; pause, retreat, and rescan rather than continuing to push.", "Stop early when that contacted object moves 3 mm and report a hard failure at 5 mm.", "Sample target and blocker motion throughout the episode; a 10 ms moving average must remain below 0.05 m/s and adjacent-window speed change below 0.02 m/s."],
+              zh: ["在普通整机械臂碰撞守卫下执行 HOME→上方→预接触。", "慢速前进，直到计划接触包络确认指定推面和障碍，然后转换阶段，而不是误报未授权碰撞。", "使用预接触、静摩擦加载、稳定滑动、终点渐减和受控卸力五个 S 曲线阶段。", "发生计划外接触时，最多允许 2 mm 浅侵入仅供安全停止；随后暂停、回撤并重扫，不得继续顶推。", "该接触物移动 3 mm 时提前停止，达到 5 mm 时记为硬失败。", "整回合采样目标和所有障碍运动；10 ms 滑动平均速度必须低于 0.05 m/s，相邻窗速度变化必须低于 0.02 m/s。"],
             },
             decisions: {
-              en: ["Abort on excessive force, target/other-object contact, contact by geometry outside the selected mode's whitelist, or unconfirmed object motion.", "The coupled-group force proxy aborts at 30 N; this is a ceiling, not the commanded pushing force.", "Endpoint shortfall, overshoot, failure to unload friction, or terminal position error is a push failure even if the object moved.", "Simulator object pose is telemetry for validation only; it is not the runtime stop signal."],
-              zh: ["受力过大、接触目标/其它物体、非当前接触模式白名单几何发生接触，或物体运动未确认时立即中止。", "组合推动的力代理达到 30 N 时中止；这是安全上限，不是机器人主动施加的固定推力。", "终点不足、过冲、无法卸到滑动摩擦力以下或终点位置误差过大，即使物体移动了也判定推动失败。", "仿真物体位姿只用于验证遥测，不作为运行时停止信号。"],
+              en: ["Abort on excessive true normal force, target/other-object contact, contact by geometry outside the selected mode's whitelist, or unconfirmed true blocker motion.", "The hard ceiling is 160 N for one blocker and 30 N for a coupled group; these are safety ceilings, not commanded pushing forces.", "Endpoint shortfall, overshoot, failure to unload force, or terminal position error is a push failure even if the object moved.", "Simulator object pose is currently an explicit execution signal only for the already selected blocker; it does not select the action."],
+              zh: ["真实法向力过大、接触目标/其它物体、非当前接触模式白名单几何发生接触，或所选障碍真实运动未确认时立即中止。", "单障碍硬上限为 160 N，组合障碍为 30 N；这些是安全上限，不是指令推力。", "终点不足、过冲、无法卸力或终点位置误差过大，即使物体移动了也判定推动失败。", "仿真物体位姿当前只作为已选障碍的明示执行信号，不参与选择动作。"],
             },
             outputs: {
               en: ["PushExecutionResult with contact, loading/sliding state, force trace, terminal error, and failure reason", "A changed scene that must be rescanned before any old grasp or clearing plan is reused"],
               zh: ["包含接触、加载/滑动状态、受力轨迹、终点误差和失败原因的 PushExecutionResult", "一个必须重新扫描的变化场景；旧抓取或清障计划不得直接复用"],
             },
             formula: {
-              en: "group force abort ceiling = 30 N\nterminal effort limit → 0.95 × estimated sliding effort\nsuccess requires planned pusher projection + unloaded effort + terminal position tolerance",
-              zh: "组合推动力中止上限 = 30 N\n终点努力量上限 → 0.95 × 估计滑动努力量\n成功要求 = 到达规划推面投影 + 卸载努力量 + 满足终点位置容差",
+              en: "unplanned shallow envelope ≤ 2 mm; early stop at 3 mm; hard failure at 5 mm\n10 ms mean speed ≤ 0.05 m/s; adjacent-window Δspeed ≤ 0.02 m/s",
+              zh: "计划外浅接触包络 ≤ 2 mm；3 mm 提前停止；5 mm 硬失败\n10 ms 平均速度 ≤ 0.05 m/s；相邻窗 Δ速度 ≤ 0.02 m/s",
             },
             next: {
               en: "If pushing was unavailable and relocation is compatible, the planner tries a guarded pick-and-place. Otherwise it proceeds to post-clear rescanning.",
@@ -2715,8 +2748,8 @@
               zh: ["成功推动/搬移审计、清障前来源视角和新 RGB-D 观测", "新的目标/障碍点云、占用置信度和整回合扰动账本"],
             },
             process: {
-              en: ["Increment scene_epoch and discard stale grasp, push, relocation, and candidate caches tied to old geometry.", "Revisit the key directions that contributed to target/occluder modelling, then run dynamic NBV when uncertainty remains.", "Fuse only successful safe views and rebuild all ObservedOccupancy records.", "Recompute target workspace blockers or hidden-target search coverage.", "If clear, generate a completely fresh grasp plan; otherwise rank the remaining blockers and begin another bounded clearing cycle."],
-              zh: ["递增 scene_epoch，并丢弃绑定旧几何的抓取、推动、搬移和候选缓存。", "重访曾参与目标/遮挡建模的关键方向；仍有不确定性时继续动态 NBV。", "只融合安全成功的视角，并重建全部 ObservedOccupancy。", "重新计算目标工作区障碍或隐藏目标搜索覆盖。", "若已清开，则生成全新抓取计划；否则重新排序剩余障碍并开始下一次有界清障循环。"],
+              en: ["After verified non-zero motion, increment scene_epoch and discard stale geometric clouds, grasp plans, push plans, relocation plans, and candidates.", "Keep only topology-safe exploration memory: inspected blocker shadows, temporary blocker cooldowns, and zero-motion blocker/edge exclusions; never reuse moved occupancy.", "A zero-motion stop does not consume the three-action clearing budget, but consumes one of two recovery attempts, triggers retreat and RGB-D rescan, and cannot repeat the same route in the current scene epoch.", "If a required moved blocker left all revisit frusta, run one online dynamic_only workspace survey before failing verification.", "Fuse only successful safe views and rebuild all ObservedOccupancy records.", "Output grasp_ready only when real target points are at least 700, observed surface ratio is at least 0.70, and the 60 mm workspace has no blocker occupancy."],
+              zh: ["确认发生非零位移后，递增 scene_epoch，并丢弃过期几何点云、抓取计划、推动计划、搬移计划和候选。", "只保留拓扑上安全的探索记忆：已检查阴影、临时障碍冷却和零位移的障碍/边排除；绝不复用已移动物体的旧占用。", "零位移中止不消耗三次清障动作预算，但会消耗两次恢复机会之一，触发回撤和 RGB-D 重扫，且同一 scene epoch 不得重复同一路线。", "若必需验证的已移动障碍离开所有重访视锥，失败前先执行一次在线 dynamic_only 工作区普查。", "只融合安全成功视角，并重建所有 ObservedOccupancy。", "只有真实目标点不少于 700、观测表面比不少于 0.70，且 60 mm 工作区内无障碍占用时，才输出 grasp_ready。"],
             },
             decisions: {
               en: ["Observed target workspace still blocked: do not grasp through the obstacle.", "Relocated centre more than 30 mm from the planned observation: fall back to full scanning.", "Stop after the configured scene-organization budget or explicit safety failure; never push an object off the platform."],

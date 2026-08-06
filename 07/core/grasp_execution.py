@@ -385,6 +385,7 @@ def score_candidate(
     perception: str,
     index: int,
     rank_stability: bool = True,
+    obstacle_occupancies=(),
 ) -> CandidateChoice | None:
     """Implement the module's score candidate operation.
 
@@ -404,7 +405,16 @@ def score_candidate(
         流程：直接调用 ``eval_shapes.score_candidate_for_stability``、``CandidateChoice``、``float``；包含 1 个判断或循环节点。
         副作用：未检测到直接外部状态写入。
     """
-    rank = eval_shapes.score_candidate_for_stability(mujoco, model, data, pose, target_points, perception, index)
+    rank = eval_shapes.score_candidate_for_stability(
+        mujoco,
+        model,
+        data,
+        pose,
+        target_points,
+        perception,
+        index,
+        obstacle_occupancies,
+    )
     if rank is None:
         return None
     score = rank.score if rank_stability else rank.base_score + cfg.CANDIDATE_ORDER_WEIGHT * index
@@ -440,7 +450,15 @@ def score_candidate(
     )
 
 
-def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_points: np.ndarray | None, args) -> list[CandidateChoice]:
+def candidate_choices(
+    mujoco,
+    model,
+    data,
+    poses: list[np.ndarray],
+    target_points: np.ndarray | None,
+    args,
+    obstacle_occupancies=(),
+) -> list[CandidateChoice]:
     """Implement the module's candidate choices operation.
 
     实现本模块的候选`choices`功能。
@@ -462,7 +480,17 @@ def candidate_choices(mujoco, model, data, poses: list[np.ndarray], target_point
     limit = len(poses) if args.search_candidates <= 0 else min(args.search_candidates, len(poses))
     choices = []
     for index, pose in enumerate(poses[:limit]):
-        choice = score_candidate(mujoco, model, data, pose, target_points, args.perception, index, args.rank_candidates)
+        choice = score_candidate(
+            mujoco,
+            model,
+            data,
+            pose,
+            target_points,
+            args.perception,
+            index,
+            args.rank_candidates,
+            obstacle_occupancies,
+        )
         if choice is not None:
             choices.append(choice)
     if not choices:

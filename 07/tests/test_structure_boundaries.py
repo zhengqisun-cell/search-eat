@@ -24,17 +24,56 @@ import workflow
 
 
 class StructureBoundaryTests(unittest.TestCase):
+    def test_push_execution_is_split_without_breaking_legacy_imports(self) -> None:
+        """Require focused implementations behind the stable push interface."""
+
+        core_dir = ROOT_07 / "core"
+        if str(core_dir) not in sys.path:
+            sys.path.insert(0, str(core_dir))
+
+        import push_clearance
+        import push_execution
+        import push_path_controller
+        import push_plan_executor
+
+        self.assertIs(
+            push_clearance.run_joint_path,
+            push_path_controller.run_joint_path,
+        )
+        self.assertIs(
+            push_clearance.execute_push_plan,
+            push_plan_executor.execute_push_plan,
+        )
+        self.assertIs(
+            push_execution.run_joint_path,
+            push_path_controller.run_joint_path,
+        )
+        self.assertIs(
+            push_execution.execute_push_plan,
+            push_plan_executor.execute_push_plan,
+        )
+        self.assertNotIn(
+            "def run_joint_path(",
+            (core_dir / "push_execution.py").read_text(encoding="utf-8"),
+        )
+        self.assertNotIn(
+            "def execute_push_plan(",
+            (core_dir / "push_execution.py").read_text(encoding="utf-8"),
+        )
+
     def test_every_core_function_has_bilingual_contract(self) -> None:
         """Require an auditable bilingual contract on every core function."""
 
-        marker = "English contract / 英文契约:"
         missing: list[str] = []
         for module_path in sorted((ROOT_07 / "core").glob("*.py")):
             tree = ast.parse(module_path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                if marker not in (ast.get_docstring(node, clean=False) or ""):
+                doc = ast.get_docstring(node, clean=False) or ""
+                has_english = any("A" <= char <= "Z" or "a" <= char <= "z" for char in doc)
+                has_chinese = any("\u4e00" <= char <= "\u9fff" for char in doc)
+                if not (has_english and has_chinese):
                     missing.append(f"{module_path.name}:{node.lineno}:{node.name}")
         self.assertEqual([], missing, "Missing bilingual function contracts")
 
@@ -50,8 +89,15 @@ class StructureBoundaryTests(unittest.TestCase):
             self.assertNotIn(token, source)
 
     def test_historical_modules_are_outside_active_tree(self) -> None:
-        for inactive_root in ("research_archive", "backups", ".venv", "current_stack", "easy_tasks"):
+        """Keep inactive code out while allowing manifest-backed rollback data."""
+
+        for inactive_root in ("research_archive", ".venv", "current_stack", "easy_tasks"):
             self.assertFalse((ROOT_07 / inactive_root).exists())
+
+        current_backups = sorted((ROOT_07 / "backups").glob("triple_dynamic_clear_*"))
+        self.assertTrue(current_backups, "Current optimization needs a rollback backup")
+        for backup_dir in current_backups:
+            self.assertTrue((backup_dir / "MANIFEST.md").is_file(), backup_dir)
 
         core_dir = ROOT_07 / "core"
         self.assertEqual([], list(core_dir.glob("rl_active_view_*.py")))

@@ -41,15 +41,116 @@ main.py
 ```
 
 The 60 mm radius is a robot capability parameter in `core/config.py`, not a
-case-specific scene constant. The push distance is computed from observed
-occupancy geometry and includes a bounded perception-uncertainty endpoint
-buffer. Compact-blocker relocation remains a safety fallback when pushing is
+case-specific scene constant. At the default open command, the moving fingertip
+collision box reaches about 61 mm from the grasp TCP, so reducing this spherical
+gate without replacing it with a direction-aware swept-gripper volume would
+remove useful protection. Push distance is computed from observed occupancy
+geometry and includes a bounded perception-uncertainty endpoint buffer. The
+coarse push-line target keepout uses a 10 mm absolute floor plus the observed
+target half-size and a 2 mm margin; full swept-geometry checks remain mandatory.
+Compact-blocker relocation remains a safety fallback when pushing is
 unreachable.
 
+### Three-blocker dynamic scan acceptance / 三障碍动态扫描验收
+
+Use `dynamic_only` when HOME must be followed only by online NBV poses and
+never by a fixed `env_*` fallback:
+
+```bash
+MUJOCO_GL=egl ./run.sh \
+  --case distributed_triple_clutter00_occlusion \
+  --no-gui --hold-seconds 0 \
+  --workspace-scan-policy dynamic_only \
+  --stop-after-target-exposed \
+  --result-json results/diagnostics/triple_dynamic_clear.json
+```
+
+The production scan path is `safe_roadmap + dynamic_only`; both are now the
+defaults. HOME is the only preset startup/transit pose. Every later camera view
+comes from current RGB-D workplane frontiers, target evidence, or provisional
+path evidence, and every route checks the whole arm and both pad proxies.
+
+The preferred survey exit remains 80% accounted coverage with at least three
+distinct online views. The system may transfer control to **shadow clearing**
+at 75% only when all of the following are observed: at least three online
+views, unresolved target-sized cells attributed to a named blocker shadow, an
+open frontier blocked by that obstacle, and exhaustion of safe NBV routes. This
+semantic exit does not authorize grasping.
+
+```bash
+MUJOCO_GL=egl ./run.sh \
+  --case distributed_triple_clutter00_occlusion \
+  --no-gui --hold-seconds 0 \
+  --stop-after-target-exposed \
+  --active-view-debug-dir results/active_view_debug/safe_roadmap \
+  --result-json results/diagnostics/safe_roadmap_clear.json
+```
+
+主流程现在默认使用 `safe_roadmap + dynamic_only`。HOME 是唯一预设的
+启动/中转位姿，之后的视角都根据当前 RGB-D 证据在线计算。理想停止
+条件仍是 80% accounted coverage 和至少三个不同视角。若覆盖率已达
+75%，且系统已将未解释区域归因到具体障碍阴影、开放前沿又被该
+障碍挡住、安全 NBV 候选已耗尽，则只允许转入“阴影清障”。这不等于
+允许抓取；抓取仍需满足 700 真实目标点、70% 观测表面和 60 mm
+工作区无障碍。旧 NBV 后端已移入 `recycle/`。
+
+A target fragment below `--min-target-points` remains a search clue. It does
+not collapse NBV to the nearest blocker; online candidates continue to inspect
+all observation-derived shadows in gain order. During accidental-contact
+recovery, motion-envelope violations remain recorded but cannot strand the arm
+in contact. Any recorded violation still rejects final `grasp_ready`.
+
+低于 `--min-target-points` 的目标碎片仍只是搜索线索，不会把 NBV
+缩减为只看最近障碍；系统仍按收益检查所有观测派生的阴影。
+计划外接触回撤中，运动包络越界仍会被记录，但不会把机械臂留在
+接触中；任何已记录越界仍会否决最终 `grasp_ready`。
+零位移回撤后会保留“障碍名+已失败接近边”，重扫后必须尝试
+其它观测推面。确认非零位移后 scene epoch 变化，该路线记忆随
+过期几何一同清空。清障后若必需验证的障碍离开原重访视锥，系统
+会额外执行一次在线 `dynamic_only` 工作区普查，仍找不到才失败。
+
+Scene-action budget counts effective physical changes, not raw attempts. A
+safely interrupted push with less than 1 mm observed displacement remains in
+the audit log but consumes no scene-action budget; the independent episode
+cycle cap prevents infinite retries.
+
+For a single-blocker fixed-pad push, execution also mirrors the planner's 1 mm
+uncertainty band during precontact, but only for ``moving_root_col`` against the
+currently selected blocker. Deeper root contact and every contact with the
+target, platform, unrelated clutter, or another robot body remain hard stops.
+
 中文：目标点云定位后，系统先清理以目标为中心的 60 mm 三维
-工作区，重扫确认无障碍侵入后才允许抓取。60 mm 是由机器人物理
-尺寸决定的能力参数，推动距离由观测占用几何计算，并加入有上限的
-感知不确定性终点余量。推动不可达时，小障碍搬移仍作为安全回退。
+工作区，重扫确认无障碍侵入后才允许抓取。默认张开命令下，活动夹垫
+碰撞盒距抓取 TCP 最远约 61 mm；在没有改成方向相关夹爪扫掠体之前，
+直接缩小球形门控会失去有效保护。推动距离由观测占用几何计算，并加入
+有上限的感知不确定性终点余量。推动中心线粗筛采用 10 mm 绝对下限，
+再叠加观测目标半尺寸和 2 mm 余量；完整扫掠几何检查仍不可跳过。
+推动不可达时，小障碍搬移仍作为安全回退。
+
+场景动作预算统计有效物理变化，而不是原始尝试次数。安全中止且观测位移
+不足 1 mm 的推动仍保留在审计日志中，但不消耗场景动作预算；独立的回合
+循环上限继续防止无限重试。
+
+对单障碍 fixed-pad 推动，执行期在预接触阶段也使用与规划器一致的
+1 mm 边界，但只适用于 ``moving_root_col`` 与当前直接障碍的接触。
+更深的根部接触，以及与目标、平台、其它障碍或其它机器人部件的接触
+仍会硬中止。
+
+When a blocker is very close to the target, local clearing first enumerates the
+four side faces of its observed OBB. Faces that require entering the target
+keepout, initially move the blocker toward the target, or have no platform
+travel are discarded. Each surviving face normal receives one bounded
+deterministic IK search before the legacy direction fan is considered. This
+ordering is observation-driven and does not weaken any downstream safety guard.
+The option is experimental and disabled by default; set
+`CLUTTER_FACE_FIRST_PUSH_ENABLED = True` only for controlled comparisons.
+
+中文：障碍与目标极近时，局部清障先枚举观测 OBB 的四个侧面。需要进入
+目标保护区、会先把障碍推向目标、或没有平台行程的侧面会被丢弃；剩余面
+法向推动先执行一次有界的确定性 IK 搜索，再考虑旧方向扇。该排序只依赖
+观测结果，不会放宽后续任何安全守卫。
+该选项目前属于实验功能并默认关闭；只在受控对比时将
+`CLUTTER_FACE_FIRST_PUSH_ENABLED` 设为 `True`。
 
 Before the first real gripper close, each candidate is checked with the open
 gripper along its current-to-pregrasp-to-grasp joint path. The same preflight
@@ -66,6 +167,29 @@ the fused target cloud and robot forward kinematics only.
 Runtime decisions use RGB-D, segmentation, observed occupancy, camera pose,
 robot state, kinematics, and platform bounds. MuJoCo object pose truth is not a
 planning input.
+
+Path safety is evaluated for the whole robot, not only the tool centre point.
+The shared guard in `core/observed_path_safety.py` interpolates every planned
+joint segment, applies forward kinematics, and checks every collidable robot
+geometry against the static platform and RGB-D-derived occupancies. It covers
+scan motions, push approach/contact/shove/retreat, target-grasp preflight, and
+blocker pickup/lift/transit planning. Unrelated blockers and the platform remain
+hard planning constraints. For the directly pushed blocker, observed-surface
+overlap is separated into a 1 mm RGB-D uncertainty band, explicitly planned
+contact surfaces, and jaw/wrist mesh overlaps that require exact runtime contact
+validation. The wrist alone keeps its existing 2 mm execution limit; unnamed
+jaw meshes have zero runtime contact tolerance. Relocation placement and retreat
+retain execution-time guards and are not claimed as fully preplanned here.
+
+中文：路径安全检查面向整台机器人，而不只检查末端点。
+`core/observed_path_safety.py` 会对每段关节路径插值、计算正运动学，再把
+所有可碰撞机器人部件与静态平台及 RGB-D 观测占用逐一比较。该守卫已用于
+扫描运动、推动的接近/接触/推动/回撤、目标抓取预检，以及障碍拾取/抬升/
+转运规划。平台和无关障碍始终是规划期硬约束。对于直接推动的障碍，系统
+区分 1 mm RGB-D 观测误差带、明确指定的计划推面，以及必须交给执行期精确
+接触判断的夹爪/手腕网格重叠。只有手腕保留现有 2 mm 执行上限；未命名
+夹爪网格仍是零真实接触容差。障碍放置及其回撤目前保留执行期守卫，本文
+不将其描述为已经完成全路径预规划。
 
 For a completely hidden target, the workflow first runs a broad, collision-
 guarded environment survey. A target-search next-best view may then reveal a
@@ -172,25 +296,48 @@ commands are stored in `recycle/full_occlusion_generalization_20260721_154137/`.
 中文：完全遮挡泛化改动前的快照、源码哈希和逐文件恢复命令保存在
 `recycle/full_occlusion_generalization_20260721_154137/`。
 
-The push planner uses a bounded friction-lag envelope only for an observed
-blocker with confident occupancy and stable support. It checks every sampled
-blocker pose from the maximum lag to ideal pad following. Uncertain or
-tip-prone blockers retain the stationary worst-case guard. During execution,
-motor-effort inference must confirm motion before the pad outruns the bound.
+The push planner uses a startup-to-coupled motion contract. During the first
+`3 mm` of pusher travel, planning covers the possibility that the blocker is
+still stationary. Once blocker motion is confirmed, only synchronous following
+is considered; lag cannot continue accumulating. If motion is not confirmed
+inside the startup window, execution stops and retreats.
+Push-path planning also keeps the calibrated fingertip envelope at least
+`0.5 mm` above the platform and limits adjacent approach checks to at most
+`0.0125 rad` per controlled joint. These are planning margins only: runtime
+platform contact remains a zero-tolerance stop, and IK, force, speed, and pad
+dimensions are unchanged.
 Jaw roots remain forbidden planning surfaces. Single-blocker execution only
 tolerates a configurable `0.2 mm` numerical graze. Adjacent-group pushing has
 a separate observation-voxel-bounded exception: `fixed_root_col` may brush the
 selected taller blocker by at most 4 mm, while target and passive-blocker
 contact remain forbidden.
 
-中文：推动规划器仅对“占用高置信且支撑稳定”的已观测障碍使用有界摩擦
-滞后包络，并检查从最大滞后到理想随动之间的全部采样位姿。不确定或易倾倒
-障碍仍采用静止最坏情况守卫；执行时，夹垫越过滞后上限前必须由关节电机
-努力量确认物体在运动。夹爪根部始终不是合法规划推面；单障碍推动仅允许
+中文：推动规划器现在使用“启动到同步跟随”契约。推动器的前 `3 mm`
+行程内，规划会覆盖障碍仍可能静止的情况；确认障碍开始移动后，只考虑
+障碍与推动器同步跟随，不允许滞后继续累积。启动窗口内未确认移动时，
+执行器停止并回撤。推动路径规划还要求标定指尖包络至少高于平台
+`0.5 mm`，并把接近路径相邻检查间的受控关节变化限制为最多
+`0.0125 rad`。这些都只是规划余量：运行时平台接触仍为零容忍中止，
+IK、推力、速度和夹垫尺寸均未改变。夹爪根部始终不是合法规划推面；单障碍推动仅允许
 可配置的 `0.2 mm` 数值级轻擦。整组推动有独立的观测体素上限例外：
 `fixed_root_col` 最多可轻擦选中的高障碍 4 mm，目标和被动障碍仍禁止接触。
 
-Rollback / 回退：将 `CLUTTER_PUSH_BOUNDED_LAG_ENABLED` 设为 `False`
-恢复静止最坏情况；将 `CLUTTER_PUSH_ROOT_GRAZE_TOLERANCE` 设为 `0.0`
+Rollback / 回退：将 `CLUTTER_PUSH_STARTUP_COUPLING_ENABLED` 设为
+`False` 恢复旧的有界滞后模型；将 `CLUTTER_PUSH_ROOT_GRAZE_TOLERANCE` 设为 `0.0`
 恢复执行期零容忍。完整改动前快照位于
 `recycle/bounded_push_lag_20260721_171920/`。
+
+## Push Feedback Mode / 推动反馈模式
+
+`core/config.py:CLUTTER_PUSH_FEEDBACK_MODE` currently defaults to
+`privileged_simulator`. Geometric planning still uses RGB-D occupancy only,
+but low-level push execution reads MuJoCo contact identity, normal force, and
+selected-blocker displacement. It slows above 4 N, keeps the 160 N
+single-blocker ceiling and 30 N coupled-group ceiling, confirms sliding after
+1 mm true along-axis motion, and unloads below 95% of measured sliding force.
+
+中文：当前默认值为 `privileged_simulator`。视角、障碍排序、推面、
+方向和距离仍只由 RGB-D 占用规划；但底层推动执行直接读取
+MuJoCo 接触身份、法向力和所选障碍位移。设为 `observable_effort`
+可恢复原状态相关电流残差执行器。本次修改前快照位于
+`backups/privileged_push_feedback_20260731-203155/`。

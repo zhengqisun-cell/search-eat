@@ -33,6 +33,7 @@ Program flow / 程序流程:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import sys
@@ -60,7 +61,9 @@ import graspnet_from_mujoco as bridge  # noqa: E402
 import push_clearance  # noqa: E402
 import observed_path_safety  # noqa: E402
 import robot_observation  # noqa: E402
+import scan_motion  # noqa: E402
 import workspace_nbv  # noqa: E402
+import nbv_policy  # noqa: E402
 import grasp_execution as shape_runner  # noqa: E402
 from geometry_cloud import point_cloud  # noqa: E402
 from graspnet_session import get_graspnet_session  # noqa: E402
@@ -137,6 +140,24 @@ def make_parser() -> argparse.ArgumentParser:
         help="Disable dynamic next-best-view scans and use only the bootstrap observation poses.",
     )
     parser.add_argument("--max-active-views", type=int, default=cfg.ACTIVE_VIEW_MAX_VIEWS)
+    parser.add_argument(
+        "--workspace-scan-policy",
+        choices=("dynamic_only",),
+        default=cfg.WORKSPACE_SCAN_POLICY,
+        help=(
+            "Use online-only workspace NBV. HOME remains a startup and transit pose; "
+            "fixed environment scan poses are not part of the production flow."
+        ),
+    )
+    parser.add_argument(
+        "--nbv-backend",
+        choices=("safe_roadmap",),
+        default=cfg.NBV_BACKEND,
+        help=(
+            "Use the production safe_roadmap incremental verified-free "
+            "wrist-camera exploration policy."
+        ),
+    )
     parser.add_argument("--min-view-gain", type=float, default=cfg.ACTIVE_VIEW_MIN_GAIN)
     parser.add_argument("--max-unknown-surface-ratio", type=float, default=cfg.ACTIVE_VIEW_MAX_UNKNOWN_SURFACE_RATIO)
     parser.add_argument(
@@ -191,6 +212,14 @@ def make_parser() -> argparse.ArgumentParser:
         help="Minimum observation-derived target surface ratio for exposure-only success.",
     )
     parser.add_argument("--record-every", type=int, default=24, help="Capture one video frame every N simulation sync steps.")
+    parser.add_argument(
+        "--record-sim-time",
+        action="store_true",
+        help=(
+            "Encode recorded media from MuJoCo timestep x --record-every and "
+            "omit decision-only hold frames, so video time follows simulation time."
+        ),
+    )
     # Keep the public default within MuJoCo's standard 640x480 offscreen buffer.
     # 公共默认值必须不超过标准场景的 640x480 离屏 framebuffer。
     parser.add_argument("--record-width", type=int, default=640, help="Offscreen recording width.")
@@ -214,6 +243,14 @@ def make_parser() -> argparse.ArgumentParser:
         type=int,
         default=3,
         help="Maximum total local pushes plus blocker relocations before stopping.",
+    )
+    parser.add_argument(
+        "--force-search-clear-blocker",
+        help=(
+            "Diagnostic override: try this currently observed likely occluder first "
+            "during hidden-target search clear. All normal planning and safety gates "
+            "remain active; an unseen name is ignored."
+        ),
     )
     parser.add_argument("--max-grasp-attempts", type=int, default=3, help="Maximum distinct real grasp candidates per episode.")
     parser.add_argument("--max-postclose-failures", type=int, default=2, help="Maximum failed attempts that reached gripper close.")
@@ -552,6 +589,38 @@ def load_scene(mujoco, xml_path: Path):
     finally:
         os.chdir(old_cwd)
     return model, data
+
+
+def configure_runtime_platform_bounds(
+    mujoco,
+    model,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Publish the current MJCF platform bounds to all runtime planners.
+
+    Inputs / 输入:
+        A loaded model containing an axis-aligned box geom named ``platform``.
+        包含名为 ``platform`` 的轴对齐 box geom 的已加载模型。
+
+    Outputs / 输出:
+        World-frame X/Y ranges shared by scanning, pushing, relocation, and
+        overlays. / 扫描、推动、搬移和叠加显示共用的世界坐标 XY 范围。
+
+    The platform is known workcell geometry, not object-pose truth.
+    平台属于已知工作单元几何，不是物体位姿真值。
+    """
+
+    geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "platform")
+    if geom_id < 0:
+        raise RuntimeError("platform geom not found in scene")
+    center = np.asarray(model.geom_pos[geom_id], dtype=float)
+    half_size = np.asarray(model.geom_size[geom_id], dtype=float)
+    if np.any(half_size[:2] <= 0.0):
+        raise RuntimeError("platform geom must have positive XY half-size")
+    x_range = (float(center[0] - half_size[0]), float(center[0] + half_size[0]))
+    y_range = (float(center[1] - half_size[1]), float(center[1] + half_size[1]))
+    cfg.PLATFORM_X_RANGE = x_range
+    cfg.PLATFORM_Y_RANGE = y_range
+    return x_range, y_range
 
 
 def clutter_geom_ids(model) -> set[int]:
@@ -899,6 +968,57 @@ def prepare_target_revisit_verification(
     return revisit_plan, observed_target_summary(scan)
 
 
+def workspace_shadow_occluder_order(scan: dict[str, object]) -> list[str]:
+    """Rank observed blockers by unresolved target-sized shadow evidence.
+
+    English:
+        The workspace NBV stage already counts how many still-unexplained
+        target-sized workplane cells are shadowed by each observed blocker.
+        Reuse that observation-derived evidence for physical search order.
+        Scene names and simulator object poses are never consulted.
+
+    中文：
+        工作空间 NBV 已统计每个已观测障碍后方仍有多少个可容纳目标的未知
+        网格。这里直接复用该观测结果安排物理搜索顺序，不读取场景名称规则
+        或 MuJoCo 物体位姿真值。
+    """
+
+    survey = scan.get("environment_survey", {})
+    if not isinstance(survey, dict):
+        return []
+
+    # A fixed-view fallback may wrap the earlier dynamic-NBV audit. Prefer the
+    # newest direct report, then use the dynamic report only to fill omissions.
+    # 固定视角回退可能包裹动态 NBV 结果：优先采用最新报告，动态报告只补缺项。
+    reports = [survey]
+    dynamic = survey.get("dynamic")
+    if isinstance(dynamic, dict):
+        reports.append(dynamic)
+
+    counts: dict[str, int] = {}
+    view_blockers: list[str] = []
+    for report in reports:
+        records = report.get("likely_occluders", [])
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            name = str(record.get("name", "")).strip()
+            if not name:
+                continue
+            count = max(0, int(record.get("hypothesis_cells", 0)))
+            counts.setdefault(name, count)
+        for name in report.get("view_blockers", []):
+            normalized = str(name).strip()
+            if normalized and normalized not in view_blockers:
+                view_blockers.append(normalized)
+
+    ordered = sorted(counts, key=lambda name: (-counts[name], name))
+    ordered.extend(name for name in view_blockers if name not in counts)
+    return ordered
+
+
 def occluded_space_search_state(
     scan: dict[str, object],
     args: argparse.Namespace,
@@ -933,6 +1053,13 @@ def occluded_space_search_state(
     active_exhausted = bool(active_audit.get("exhausted", False))
 
     occluder_names: list[str] = []
+    target_missing = point_count < minimum_points
+    # Sub-threshold target pixels are too weak to identify the direct blocker.
+    # In that state, search larger unresolved shadows first using the global
+    # workspace survey. / 目标点未达门限时，不用稀疏像素猜直接遮挡物；先按
+    # 全局普查得到的未知阴影收益排序。
+    if target_missing:
+        occluder_names.extend(workspace_shadow_occluder_order(scan))
     raw_occluded_by = str(uncertainty.get("occluded_by") or "")
     occluder_names.extend(name.strip() for name in raw_occluded_by.split(",") if name.strip())
     occluder_names.extend(str(name) for name in scan.get("likely_occluders", []) if str(name))
@@ -940,7 +1067,6 @@ def occluded_space_search_state(
         occluder_names.extend(str(item.name) for item in scan.get("clutter", []))
     occluder_names = list(dict.fromkeys(occluder_names))
 
-    target_missing = point_count < minimum_points
     target_evidence_sparse = point_count < reliable_points
     unresolved_surface = unknown_ratio > unknown_limit
     enabled = bool(getattr(cfg, "OCCLUDED_SPACE_REVEAL_ENABLED", False))
@@ -974,6 +1100,100 @@ def occluded_space_search_state(
         "active_views_exhausted": active_exhausted,
         "occluders": occluder_names,
     }
+
+
+def prioritize_search_occluders(
+    observed_order: Sequence[str],
+    completed_counts: dict[str, int],
+    forced_name: str | None = None,
+) -> list[str]:
+    """Blend fresh occlusion evidence with bounded episode exploration memory.
+
+    中文：保留本轮 RGB-D 给出的疑似遮挡物顺序，但优先选择本回合中完成
+    搜索清障次数更少的障碍。所有当前候选次数相同时，自动恢复观测顺序，
+    因而不会永久屏蔽已经处理过的障碍。
+
+    Inputs / 输入:
+        observed_order: current scan's observation-derived occluder ranking.
+        completed_counts: completed search-clear action count by blocker name.
+        forced_name: optional diagnostic preference. It can only move an object
+            already present in ``observed_order`` to the front; it never inserts
+            an unseen object or bypasses motion-safety checks.
+        本轮纯观测遮挡物顺序，以及本回合已完成搜索清障次数。
+
+    Outputs / 输出:
+        Stable least-visited-first ordering containing only current candidates.
+        仅包含当前候选的稳定顺序：处理次数少者优先，同次数保持观测顺序。
+    """
+
+    unique_names = list(dict.fromkeys(str(name) for name in observed_order if str(name)))
+    observed_index = {name: index for index, name in enumerate(unique_names)}
+    prioritized = sorted(
+        unique_names,
+        key=lambda name: (max(0, int(completed_counts.get(name, 0))), observed_index[name]),
+    )
+    requested = str(forced_name or "").strip()
+    if requested in prioritized:
+        prioritized.remove(requested)
+        prioritized.insert(0, requested)
+    return prioritized
+
+
+def search_clear_occluder_order(
+    scan: dict[str, object],
+    args: argparse.Namespace,
+) -> list[str]:
+    """Return the observation-derived blocker order for search clearing.
+
+    English contract:
+        Inputs are the latest fused scan and the public target-point threshold.
+        When the target is already locatable, current grasp/workspace blockers
+        take precedence over stale hidden-target hypotheses. Remaining
+        occluders keep their NBV shadow order. Output contains unique observed
+        names only and consumes no simulator object truth.
+
+    中文契约：
+        输入最新融合扫描和公开的目标点数门限。目标已可定位时，
+        当前抓取/工作区阻挡物优先于已过时的“目标完全隐藏”假设；
+        其余候选保持 NBV 阴影收益顺序。输出只包含已观测且去重的
+        障碍名称，不读取仿真物体真值。
+    """
+
+    likely = [str(name) for name in scan.get("likely_occluders", []) if str(name)]
+    shadow_ranked = workspace_shadow_occluder_order(scan)
+    if target_clear_geometry_ready(scan, args):
+        direct = [
+            str(item.name)
+            for item in scan.get("grasp_blockers", [])
+            if str(getattr(item, "name", ""))
+        ]
+        return list(dict.fromkeys([*direct, *likely, *shadow_ranked]))
+    return list(dict.fromkeys([*likely, *shadow_ranked]))
+
+
+def available_clear_blockers(
+    ordered_names: list[str],
+    cooled_names: set[str],
+    zero_motion_recoveries: int,
+    recovery_budget: int = 2,
+) -> list[str]:
+    """Return blocker order without permitting a third zero-motion retry.
+
+    Before the recovery budget is exhausted, cooled blockers remain at the end
+    so another obstacle is attempted first. Once two stationary recoveries have
+    occurred, only uncooled blockers remain eligible. The three real-clear
+    action budget therefore remains independent from the recovery budget.
+
+    恢复预算用完前，刚刚空推过的障碍排到最后，优先换其它障碍。
+    已发生两次零位移恢复后，冷却障碍不再进入执行器，从而保证
+    “最多两次恢复”是执行前约束，而不是第三次空推后才报错。
+    """
+
+    ordered = list(dict.fromkeys(str(name) for name in ordered_names if str(name)))
+    available = [name for name in ordered if name not in cooled_names]
+    if int(zero_motion_recoveries) >= int(recovery_budget):
+        return available
+    return available + [name for name in ordered if name in cooled_names]
 
 
 def target_clear_geometry_ready(
@@ -1019,7 +1239,11 @@ def target_exposure_state(
 
     points = np.asarray(scan.get("target_points", np.empty((0, 3))), dtype=np.float64)
     visible_points = int(len(points))
-    required_points = max(3, int(getattr(args, "min_target_points", 3)))
+    required_points = max(
+        3,
+        int(getattr(args, "min_target_points", 3)),
+        int(getattr(cfg, "CLUTTER_GRASP_READY_TARGET_POINTS", 700)),
+    )
     uncertainty = dict(scan.get("target_uncertainty", {}) or {})
     unknown_ratio = float(np.clip(uncertainty.get("unknown_surface_ratio", 1.0), 0.0, 1.0))
     observed_surface_ratio = float(1.0 - unknown_ratio)
@@ -1050,7 +1274,48 @@ def target_exposure_state(
         "workspace_clear": workspace_clear,
         "workspace_radius": float(getattr(cfg, "TARGET_WORKSPACE_RADIUS", 0.060)),
         "workspace_blockers": blocker_names,
+        "point_ready": point_ready,
+        "surface_ready": surface_ready,
     }
+
+
+def target_observation_ready(
+    scan: dict[str, object],
+    args: argparse.Namespace,
+) -> dict[str, object]:
+    """Return the point/surface evidence gate before target-workspace clearing.
+
+    English: this deliberately ignores workspace blockers; it answers only
+    whether the target has at least 700 real points and 70% observed surface.
+    中文：这里只判断目标是否达到至少 700 个真实点和 70% 观测表面，不把
+    工作区障碍混入该证据门槛。
+    """
+
+    state = target_exposure_state(scan, args, [])
+    return {
+        "ready": bool(state["point_ready"] and state["surface_ready"]),
+        **state,
+    }
+
+
+def target_workspace_clear_ready(
+    scan: dict[str, object],
+    args: argparse.Namespace,
+) -> bool:
+    """Return whether clearing may switch from shadows to target workspace.
+
+    A few target pixels may anchor a keep-out region, but workspace clearing
+    starts only after the target meets the shared point/surface evidence gate
+    and no explicit occluded-space reveal remains pending.
+
+    中文：少量目标点只能定位保护区。只有目标达到统一的点数/表面证据门槛，
+    且当前没有待处理的遮挡空间揭露请求时，才切换到目标工作区清障。
+    """
+
+    reveal_required = bool(
+        dict(scan.get("space_search", {}) or {}).get("reveal_required", False)
+    )
+    return bool(target_observation_ready(scan, args)["ready"]) and not reveal_required
 
 
 def observed_target_change(before: dict[str, object], after: dict[str, object], args: argparse.Namespace) -> dict[str, object]:
@@ -1178,6 +1443,237 @@ def can_reactive_clear(info: dict[str, object], args: argparse.Namespace, push_c
     return bool(info.get("non_target_robot_contacts") or info.get("non_target_motion_failures"))
 
 
+def push_consumes_scene_action(result: dict[str, object]) -> bool:
+    """Return whether one push produced enough motion to consume budget.
+
+    English contract / 英文契约:
+        Input: one push-execution result containing observation-derived motion.
+        Output: ``True`` for an effective scene-changing push; ``False`` for a
+        safely logged zero/near-zero displacement attempt.
+        Side effects: none.
+
+    中文契约：
+        输入：含观测位移的单次推动执行结果。
+        输出：有效改变场景时返回 ``True``；安全记录但零/近零位移时返回
+        ``False``。副作用：无。
+
+    Missing displacement telemetry is charged conservatively. When telemetry is
+    present, along-path, lateral, or vertical motion above the same 1 mm floor
+    counts because any of them can stale the observed scene geometry.
+    缺少位移遥测时保守扣除预算；遥测存在时，沿推动方向、横向或竖直方向
+    任一超过同一个 1 mm 门限都算场景发生了变化。
+    """
+
+    motion_keys = ("actual_push_distance", "lateral_drift", "vertical_drift")
+    if not any(key in result for key in motion_keys):
+        return True
+    displacement = max(
+        abs(float(result.get(key, 0.0) or 0.0))
+        for key in motion_keys
+    )
+    threshold = max(
+        float(getattr(cfg, "SCENE_ACTION_MIN_EFFECTIVE_PUSH_DISTANCE", 0.001)),
+        0.0,
+    )
+    return bool(displacement >= threshold)
+
+
+def clear_attempt_blockers(clear_info: dict[str, object]) -> list[str]:
+    """Return the unique blockers named by one attempted clear action.
+
+    English contract:
+        Inputs: one structured clear-action result.
+        Output: stable, duplicate-free blocker names involved in the attempt.
+        Side effects: none. This function does not decide whether the attempt
+        changed the scene or completed exploration.
+
+    中文契约：
+        输入：一次结构化清障结果。
+        输出：本次尝试涉及的去重障碍名称，顺序稳定。
+        副作用：无。本函数不判断场景是否变化，也不把
+        “尝试过”冒充为“已完成探索”。
+    """
+
+    names = [
+        *(
+            str(name)
+            for name in clear_info.get("group_members", [])
+            if str(name)
+        ),
+        str(clear_info.get("blocker", "")),
+    ]
+    return [name for name in dict.fromkeys(names) if name]
+
+
+def clear_completion_blockers(
+    clear_info: dict[str, object],
+    *,
+    scene_changed: bool,
+) -> list[str]:
+    """Return blockers eligible for completion after RGB-D verification.
+
+    A zero-motion recovery remains an attempt and cooldown event, never a
+    completed shadow exploration. The caller still defers counter updates
+    until the post-clear observation is accepted.
+
+    零位移回复只是一次尝试和冷却事件，绝不代表阴影探索完成。
+    调用方仍需等待清障后 RGB-D 验证通过才能更新计数。
+    """
+
+    return clear_attempt_blockers(clear_info) if scene_changed else []
+
+
+def scene_action_count(
+    pushes: Sequence[dict[str, object]],
+    relocations: Sequence[dict[str, object]],
+) -> int:
+    """Count effective pushes plus recorded relocation actions.
+
+    English contract / 英文契约:
+        Inputs: complete push-attempt and relocation audit lists.
+        Output: scene-action budget consumed so far.
+        Side effects: none.
+
+    中文契约：
+        输入：完整推动尝试列表和搬移审计列表。
+        输出：目前已经消耗的场景动作预算。副作用：无。
+    """
+
+    return sum(push_consumes_scene_action(item) for item in pushes) + len(relocations)
+
+
+def remember_zero_motion_push_edges(
+    exclusions: dict[str, set[str]],
+    clear_info: dict[str, object],
+) -> list[dict[str, str]]:
+    """Remember executed zero-motion routes until the scene epoch changes.
+
+    A guarded interruption invalidates the attempted approach edge even when
+    the obstacle stayed still. Keeping this small execution memory prevents a
+    fresh RGB-D scan from selecting the identical bad route again; the planner
+    remains free to try another observed face. Only blocker name and planner
+    edge are retained, never stale object geometry.
+
+    受守护中断的接近边即使没有推动障碍，也已被真实执行证明不可用。
+    在 scene epoch 变化前仅保留“障碍名+规划边”，避免重扫后再走
+    同一条坏路线；不保留过期点云或位姿。
+    """
+
+    remembered: list[dict[str, str]] = []
+    for push in clear_info.get("pushes", []) or []:
+        if not isinstance(push, dict) or push_consumes_scene_action(push):
+            continue
+        blocker = str(
+            push.get("direct_contact_blocker")
+            or push.get("blocker")
+            or clear_info.get("blocker")
+            or ""
+        ).strip()
+        edge = str(push.get("edge") or "").strip()
+        if not blocker or not edge:
+            continue
+        exclusions.setdefault(blocker, set()).add(edge)
+        remembered.append({"blocker": blocker, "edge": edge})
+    return remembered
+
+
+def preserve_stationary_blockers_after_zero_motion(
+    current_clutter: Sequence[object],
+    previous_clutter: Sequence[object],
+    blocker_names: Sequence[str],
+) -> list[object]:
+    """Keep pre-action occupancy when execution proved the scene did not move.
+
+    A post-recovery RGB-D view may miss a still-stationary blocker. For names
+    involved in a zero-motion attempt, the previous observation remains valid
+    and replaces the potentially partial new record. Other current clutter is
+    retained unchanged. No simulator object pose is consumed.
+
+    执行已证明场景没有移动时，保留动作前障碍占用。回撤后 RGB-D 可能漏看
+    仍静止的障碍；对零位移尝试涉及的名称，之前的观测仍然有效，
+    并替换可能不完整的新记录。其它当前障碍保持不变，不读取物体真值位姿。
+    """
+
+    names = {str(name) for name in blocker_names if str(name)}
+    previous_by_name = {
+        str(getattr(item, "name", "")): item
+        for item in previous_clutter
+        if str(getattr(item, "name", "")) in names
+    }
+    merged = [
+        item
+        for item in current_clutter
+        if str(getattr(item, "name", "")) not in names
+    ]
+    merged.extend(previous_by_name[name] for name in sorted(previous_by_name))
+    return merged
+
+
+def episode_object_motion_summary(
+    pushes: Sequence[dict[str, object]],
+) -> dict[str, object]:
+    """Aggregate per-push motion envelopes into one episode-level audit.
+
+    English contract:
+        Input: every push result produced during the episode.
+        Output: per-entity maximum filtered speed/speed change, all violations,
+        and all unplanned-contact recovery records.
+        Side effects: none.
+
+    中文契约：
+        输入：本回合产生的所有推动结果。
+        输出：每个实体的最大滤波速度/速度变化、全部越界事件，
+        以及计划外接触和回撤记录。无副作用。
+    """
+
+    entities: dict[str, dict[str, float | int]] = {}
+    violations: list[dict[str, object]] = []
+    contacts: list[dict[str, object]] = []
+    hard_contact_failure = False
+    for push_index, push in enumerate(pushes):
+        records = push.get("object_motion_entities", {})
+        if isinstance(records, dict):
+            for name, record in records.items():
+                if not isinstance(record, dict):
+                    continue
+                current = entities.setdefault(
+                    str(name),
+                    {
+                        "max_filtered_speed_m_s": 0.0,
+                        "max_speed_change_m_s": 0.0,
+                        "window_samples": 0,
+                    },
+                )
+                current["max_filtered_speed_m_s"] = max(
+                    float(current["max_filtered_speed_m_s"]),
+                    float(record.get("max_filtered_speed_m_s", 0.0) or 0.0),
+                )
+                current["max_speed_change_m_s"] = max(
+                    float(current["max_speed_change_m_s"]),
+                    float(record.get("max_speed_change_m_s", 0.0) or 0.0),
+                )
+                current["window_samples"] = int(current["window_samples"]) + int(
+                    record.get("window_samples", 0) or 0
+                )
+        for violation in push.get("object_motion_violations", []) or []:
+            if isinstance(violation, dict):
+                violations.append({"push_index": push_index, **violation})
+        for event in push.get("unplanned_contact_events", []) or []:
+            if not isinstance(event, dict):
+                continue
+            contacts.append({"push_index": push_index, **event})
+            hard_contact_failure = hard_contact_failure or bool(
+                event.get("hard_failure", False)
+            )
+    return {
+        "entities": entities,
+        "violations": violations,
+        "unplanned_contacts": contacts,
+        "motion_envelope_passed": not bool(violations),
+        "unplanned_contact_hard_failure": hard_contact_failure,
+    }
+
+
 def candidate_signature(choice) -> tuple[np.ndarray, np.ndarray]:
     """Return the observation-space signature used to avoid repeated failures.
 
@@ -1256,6 +1752,8 @@ def perceive_easy_scene(
     *,
     scene_epoch: int = 0,
     revisit_views: Sequence[dict[str, object]] | None = None,
+    blocker_refinement_request: dict[str, object] | None = None,
+    stationary_prior_scan: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Scan an easy-task scene and fuse target plus clutter point clouds.
 
@@ -1268,8 +1766,20 @@ def perceive_easy_scene(
         viewer: optional MuJoCo viewer for visible scan motion.
         revisit_views: optional pre-clear camera directions to revisit before
             post-clear target-change verification.
+        blocker_refinement_request: optional one-shot request containing the
+            previous static scan and the selected blocker name. It is accepted
+            only after a planning-only clear failure.
+        stationary_prior_scan: optional pre-action scan retained only after an
+            execution attempt whose measured object motion stayed below the
+            scene-change threshold. Its raw RGB-D views remain valid evidence
+            and are fused with the recovery scan.
         当前场景、观测参数，以及可选的可视化/录制对象。
         ``revisit_views`` 为清障前保存的关键相机方向。
+        ``blocker_refinement_request`` 是纯规划失败后的一次性障碍几何
+        补扫请求，包含未发生物理变化的上一次扫描和障碍名称。
+        ``stationary_prior_scan`` 仅在实测物体位移低于场景变化
+        门限时传入；它的原始 RGB-D 视角仍然有效，并与回撤后
+        的新观测合并。
 
     Outputs / 输出:
         Merged scan dict containing target cloud, target points, target pose,
@@ -1307,12 +1817,39 @@ def perceive_easy_scene(
         )
     ):
         qposes = qposes[:1]
-    view_outputs: list[dict[str, object]] = []
+    refinement_only = blocker_refinement_request is not None
+    refinement_source_scan = dict(
+        (blocker_refinement_request or {}).get("source_scan", {})
+        or stationary_prior_scan
+        or {}
+    )
+    view_outputs: list[dict[str, object]] = list(
+        refinement_source_scan.get("_raw_view_outputs", ())
+        if (refinement_only or stationary_prior_scan is not None)
+        else ()
+    )
+    # Every successful scan segment is reversible in joint space.  Retaining
+    # its measured start pose lets clearing retrace geometry that was actually
+    # executed, instead of guessing a new shortcut through the latest cloud.
+    # 记录每段成功扫描运动的实测起点，清障前可按相反顺序返回，
+    # 避免在新点云中猜测一条未经执行验证的捷径。
+    verified_scan_segment_starts: list[np.ndarray] = []
     current_fused: np.ndarray | None = None
-    visited_qposes: list[np.ndarray] = []
+    if view_outputs:
+        current_fused = np.asarray(
+            clutter_perception.merge_views(view_outputs)["target_points"],
+            dtype=np.float64,
+        )
+    visited_qposes: list[np.ndarray] = [
+        np.asarray(view["qpos"], dtype=np.float64).copy()
+        for view in view_outputs
+        if np.asarray(view.get("qpos", np.empty(0))).shape == (6,)
+    ]
     active_debug_records: list[dict[str, object]] = []
     failed_active_view_names: set[str] = set()
+    failed_active_view_qposes: list[np.ndarray] = []
     failed_active_view_faces: set[str] = set()
+    failed_active_view_search_keys: set[tuple[str, str]] = set()
     last_active_view_low_gain = False
     active_view_search: dict[str, object] = {
         "enabled": bool(args.active_view_planning and args.observation_mode != "single"),
@@ -1322,7 +1859,69 @@ def perceive_easy_scene(
         "selected_views": 0,
         "low_gain_views": 0,
     }
+    nbv_backend = nbv_policy.make_nbv_backend(
+        str(getattr(args, "nbv_backend", cfg.NBV_BACKEND))
+    )
     scan_guard_geom_ids = set(eval_shapes.target_geom_ids(model)) | set(clutter_geom_ids(model))
+    scan_proxy_names = tuple(getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ()))
+
+    def mark_active_view_failed(
+        name: str,
+        qpose: np.ndarray | None = None,
+    ) -> None:
+        """Suppress both an executable view name and its planner family.
+
+        中文：同时记录执行视角名和去掉 ``safe_prefix`` 后缀的规划候选名，
+        并可选保存失败关节终点，防止不同 frontier 名称立即重试同一条
+        物理路线。
+        """
+
+        failed_active_view_names.add(str(name))
+        failed_active_view_names.add(scan_motion.candidate_family_name(str(name)))
+        if qpose is None:
+            return
+        failed_qpose = np.asarray(qpose, dtype=np.float64).copy()
+        if not any(
+            float(np.linalg.norm(failed_qpose[:5] - previous[:5])) < 1e-4
+            for previous in failed_active_view_qposes
+        ):
+            failed_active_view_qposes.append(failed_qpose)
+
+    @contextmanager
+    def scan_proxy_collisions_disabled():
+        """Apply the explicit emergency scan-proxy collision rollback.
+
+        The default ignore list is empty, so calibrated fingertip pad proxies
+        remain collision-active in both NBV planning and scan execution. Names
+        are accepted here only to preserve a narrow rollback path.
+
+        默认忽略列表为空，因此经过标定的爪尖夹垫代理在 NBV 规划和扫描执行
+        中始终参与碰撞。这里只保留一个显式、窄范围的紧急回退入口。
+        """
+
+        records: list[tuple[int, int, int]] = []
+        for name in scan_proxy_names:
+            try:
+                geom_id = int(model.geom(name).id)
+            except KeyError:
+                continue
+            records.append(
+                (
+                    geom_id,
+                    int(model.geom_contype[geom_id]),
+                    int(model.geom_conaffinity[geom_id]),
+                )
+            )
+            model.geom_contype[geom_id] = 0
+            model.geom_conaffinity[geom_id] = 0
+        mujoco.mj_forward(model, data)
+        try:
+            yield
+        finally:
+            for geom_id, contype, conaffinity in records:
+                model.geom_contype[geom_id] = contype
+                model.geom_conaffinity[geom_id] = conaffinity
+            mujoco.mj_forward(model, data)
 
     def scan_motion_guard():
         """Stop scan motion when the robot first contacts an observed object.
@@ -1335,12 +1934,49 @@ def perceive_easy_scene(
         state parameter.  A truth object pose is never read here; MuJoCo
         contact is used only as an execution-time safety interlock.
         """
-        return eval_shapes.robot_contacts_with_geoms(
+        contacts = eval_shapes.robot_contacts_with_geoms(
             model,
             data,
             scan_guard_geom_ids,
             max_distance=0.0,
         )
+        if not scan_proxy_names:
+            return contacts
+        return [
+            contact
+            for contact in contacts
+            if not any(proxy_name in str(contact) for proxy_name in scan_proxy_names)
+        ]
+
+    def move_verified_scan_segment(
+        goal_qpose: np.ndarray,
+        **move_kwargs,
+    ):
+        """Execute one scan segment and remember only a completed edge.
+
+        English: the input is one joint-space goal plus the normal measured
+        motion options. The output is ``ScanMotionResult``. A completed edge
+        appends its measured start pose; failed or contact-aborted edges never
+        enter the return route.
+
+        中文：输入一个关节目标和常规扫描运动参数，输出
+        ``ScanMotionResult``。只有完整执行成功的边才记录实测起点；
+        碰撞或跟踪中止的边不会进入返程。
+        """
+
+        start_qpose = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+        result = scan_motion.move_to_measured(
+            mujoco,
+            model,
+            data,
+            np.asarray(goal_qpose, dtype=np.float64),
+            **move_kwargs,
+        )
+        if result.completed and float(
+            np.max(np.abs(np.asarray(data.qpos[:6]) - start_qpose))
+        ) > 1e-6:
+            verified_scan_segment_starts.append(start_qpose)
+        return result
 
     def fused_points():
         """Return the latest fused target cloud for live overlays.
@@ -1379,6 +2015,11 @@ def perceive_easy_scene(
         scan["grasp_blockers"] = clutter_perception.blockers_for_grasp(planning_target_points, list(scan["clutter"]))
         uncertainty = active_view_planning.target_surface_uncertainty(scan)
         scan["target_uncertainty"] = uncertainty
+        # Private in-process evidence for a one-shot pre-push refinement. It is
+        # reused only while the scene epoch is unchanged and is removed by the
+        # normal JSON-safe result boundary.
+        # 仅在场景 epoch 未变且纯规划失败时，于进程内复用原始视角。
+        scan["_raw_view_outputs"] = tuple(view_outputs)
         return scan
 
     def write_active_debug(index: int, record: dict[str, object]) -> None:
@@ -1435,7 +2076,6 @@ def perceive_easy_scene(
             ``(0, 0)``。
         """
         nonlocal current_fused
-        safe_start_q = np.asarray(data.ctrl[:6], dtype=np.float64).copy()
         shape_runner.print_stage(
             "observe",
             {"mode": mode, "view": name, "index": f"{index + 1}/{total}", "view_reason": reason},
@@ -1449,9 +2089,12 @@ def perceive_easy_scene(
                 data,
                 q,
                 observed.get("occupancies", {}).values(),
+                ignored_robot_geoms=tuple(
+                    getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
+                ),
             )
             if not path_check.safe:
-                failed_active_view_names.add(name)
+                mark_active_view_failed(name, q)
                 shape_runner.print_stage(
                     "observe rejected",
                     {
@@ -1462,49 +2105,48 @@ def perceive_easy_scene(
                     },
                 )
                 return 0, 0
-        contacts = eval_shapes.move_to(
-            mujoco,
-            model,
-            data,
-            q,
-            viewer=viewer,
-            overlay=overlay,
-            guard=scan_motion_guard,
-        )
-        if not contacts:
-            contacts = eval_shapes.settle(
-                mujoco,
-                model,
-                data,
-                steps=max(args.observe_steps // (2 if not visited_qposes else 3), 1),
+        with scan_proxy_collisions_disabled():
+            motion_result = move_verified_scan_segment(
+                q,
                 viewer=viewer,
                 overlay=overlay,
                 guard=scan_motion_guard,
+                settle_steps=max(
+                    args.observe_steps // (2 if not visited_qposes else 3),
+                    1,
+                ),
             )
-        if contacts:
-            failed_active_view_names.add(name)
+        if not motion_result.completed:
+            mark_active_view_failed(name, q)
             shape_runner.print_stage(
                 "observe rejected",
                 {
                     "mode": mode,
                     "view": name,
-                    "reason": "active_view_path_collision",
-                    "contacts": ";".join(contacts),
-                    "action": "retreat_to_scan_start",
+                    "reason": (
+                        "active_view_path_collision"
+                        if motion_result.contacts
+                        else motion_result.reason
+                    ),
+                    "contacts": ";".join(motion_result.contacts) or "-",
+                    **motion_result.to_log(),
+                    "action": (
+                        "measured_path_retrace"
+                        if motion_result.recovery_attempted
+                        else "stop_scan_route"
+                    ),
                 },
             )
-            # Safety recovery / 安全恢复：接触联锁在首个产生碰撞的仿真步后
-            # 立即触发。在考虑下一视角前退回扫描起点，避免机械臂持续压住
-            # 障碍，意外地把感知动作变成推动动作。
-            eval_shapes.move_to(
-                mujoco,
-                model,
-                data,
-                safe_start_q,
-                viewer=viewer,
-                overlay=overlay,
-            )
             return 0, 0
+
+        shape_runner.print_stage(
+            "observe motion",
+            {
+                "mode": mode,
+                "view": name,
+                **motion_result.to_log(),
+            },
+        )
 
         camera_id = int(model.camera(clutter_perception.WRIST_CAMERA_NAME).id)
         original_fovy = float(model.cam_fovy[camera_id])
@@ -1518,7 +2160,10 @@ def perceive_easy_scene(
         out["source_view_name"] = source_view_name or name
         out["view_reason"] = reason
         out["mode"] = mode
-        out["qpos"] = np.asarray(q, dtype=np.float64).copy()
+        measured_view_qpose = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+        out["qpos"] = measured_view_qpose
+        out["command_qpos"] = np.asarray(q, dtype=np.float64).copy()
+        out["motion_tracking"] = motion_result.to_log()
         out["camera_fovy"] = float(camera_fovy) if camera_fovy is not None else original_fovy
         # The wrist-camera pose comes from robot kinematics after the guarded
         # motion. It is runtime-observable evidence, not object ground truth.
@@ -1529,7 +2174,7 @@ def perceive_easy_scene(
             dtype=np.float64,
         ).copy()
         view_outputs.append(out)
-        visited_qposes.append(np.asarray(q, dtype=np.float64).copy())
+        visited_qposes.append(measured_view_qpose.copy())
         merged = clutter_perception.merge_views(view_outputs)
         current_fused = np.asarray(merged["target_points"], dtype=np.float64)
         if hasattr(viewer, "update_point_cloud"):
@@ -1556,8 +2201,213 @@ def perceive_easy_scene(
         )
         return int(len(np.asarray(out["target_points"]))), int(len(out["clutter"]))
 
-    for index, (name, q) in enumerate(qposes):
-        capture_view(name, q, index, len(qposes), "bootstrap", "initial")
+    def run_blocker_geometry_refinement() -> dict[str, object]:
+        """Capture up to two safe views around the requested blocker.
+
+        Inputs / 输入:
+            The closure consumes ``blocker_refinement_request`` and the retained
+            raw RGB-D views from an unchanged scene epoch.
+            从闭包中读取一次性补扫请求，以及场景未变时保留的原始 RGB-D
+            视角。
+
+        Outputs / 输出:
+            A planning/execution audit with geometry evidence before and after
+            the rescan. Every route uses the same whole-arm, pad, occupancy, and
+            measured-motion guards as normal NBV.
+            返回补扫前后几何证据及路线审计；所有路线复用普通 NBV 的
+            整臂、pad、占用和实测运动守卫。
+        """
+
+        if not refinement_only:
+            return {"requested": False, "performed": False, "reason": "not_requested"}
+        blocker_name = str(
+            (blocker_refinement_request or {}).get("blocker", "")
+        ).strip()
+        working_scan = complete_scan(clutter_perception.merge_views(view_outputs))
+        evidence_before = active_view_planning.blocker_geometry_evidence(
+            working_scan,
+            blocker_name,
+        )
+        report: dict[str, object] = {
+            "requested": True,
+            "performed": False,
+            "blocker": blocker_name,
+            "trigger": str(
+                (blocker_refinement_request or {}).get(
+                    "trigger",
+                    "planning_only_clear_failure",
+                )
+            ),
+            "before": evidence_before,
+            "candidate_routes": [],
+            "captured_views": [],
+        }
+        if not blocker_name or not evidence_before.get("available", False):
+            report["reason"] = "blocker_geometry_missing"
+            report["after"] = evidence_before
+            return report
+        if evidence_before.get("sufficient", False):
+            report["reason"] = "geometry_already_sufficient"
+            report["after"] = evidence_before
+            return report
+
+        candidates = active_view_planning.blocker_geometry_refinement_candidates(
+            mujoco,
+            model,
+            data,
+            working_scan,
+            blocker_name,
+            visited_qposes,
+        )
+        report["candidates"] = [candidate.to_json() for candidate in candidates]
+        max_views = max(
+            0,
+            int(getattr(cfg, "PREPUSH_BLOCKER_REFINEMENT_MAX_VIEWS", 2)),
+        )
+        captured = 0
+        for candidate in candidates:
+            if captured >= max_views:
+                break
+            route_state = workspace_nbv.build_workspace_coverage(
+                working_scan,
+                scene_epoch=scene_epoch,
+                min_target_points=int(args.min_target_points),
+            )
+            route = workspace_nbv.plan_safe_camera_route(
+                mujoco,
+                model,
+                data,
+                np.asarray(candidate.qpos, dtype=np.float64),
+                working_scan,
+                route_state,
+                route_policy="safe_roadmap",
+                endpoint_validator=lambda endpoint, name=blocker_name: (
+                    active_view_planning.blocker_geometry_endpoint_reason(
+                        mujoco,
+                        model,
+                        data,
+                        working_scan,
+                        name,
+                        endpoint,
+                    )
+                ),
+            )
+            route_record = {"candidate": candidate.to_json(), **route.to_json()}
+            report["candidate_routes"].append(route_record)
+            if not route.available:
+                continue
+
+            route_failed = False
+            for route_index, transit_qpose in enumerate(route.qposes[:-1]):
+                transit_check = observed_path_safety.check_observed_joint_path(
+                    mujoco,
+                    model,
+                    data,
+                    transit_qpose,
+                    working_scan.get("occupancies", {}).values(),
+                    ignored_robot_geoms=tuple(
+                        getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
+                    ),
+                )
+                if not transit_check.safe:
+                    route_record["runtime_failure"] = {
+                        "waypoint": route_index,
+                        **transit_check.to_log(),
+                    }
+                    route_failed = True
+                    break
+                with scan_proxy_collisions_disabled():
+                    motion_result = move_verified_scan_segment(
+                        transit_qpose,
+                        viewer=viewer,
+                        overlay=live_scene_overlay(
+                            mujoco,
+                            model,
+                            data,
+                            fused_points,
+                            "blocker_geometry_refinement_transit",
+                        ),
+                        guard=scan_motion_guard,
+                    )
+                if not motion_result.completed:
+                    route_record["runtime_failure"] = {
+                        "waypoint": route_index,
+                        "reason": motion_result.reason,
+                        "contacts": list(motion_result.contacts),
+                        **motion_result.to_log(),
+                    }
+                    route_failed = True
+                    break
+            if route_failed:
+                continue
+
+            endpoint = np.asarray(route.qposes[-1], dtype=np.float64)
+            before_sources = int(
+                active_view_planning.blocker_geometry_evidence(
+                    working_scan,
+                    blocker_name,
+                ).get("source_views", 0)
+            )
+            capture_view(
+                candidate.name,
+                endpoint,
+                captured,
+                max_views,
+                "blocker_geometry_refinement",
+                "prepush_observed_geometry_incomplete",
+            )
+            working_scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            evidence_after_view = active_view_planning.blocker_geometry_evidence(
+                working_scan,
+                blocker_name,
+            )
+            if int(evidence_after_view.get("source_views", 0)) <= before_sources:
+                route_record["capture_outcome"] = "selected_blocker_not_observed"
+                continue
+            captured += 1
+            report["captured_views"].append(candidate.name)
+            route_record["capture_outcome"] = "geometry_evidence_added"
+            if evidence_after_view.get("sufficient", False):
+                break
+
+        evidence_after = active_view_planning.blocker_geometry_evidence(
+            working_scan,
+            blocker_name,
+        )
+        report["performed"] = bool(captured)
+        report["reason"] = (
+            "geometry_refined"
+            if captured
+            else "no_safe_informative_refinement_view"
+        )
+        report["after"] = evidence_after
+        shape_runner.print_stage(
+            "prepush blocker refinement",
+            {
+                "blocker": blocker_name,
+                "captured": captured,
+                "source_views": (
+                    f"{evidence_before.get('source_views', 0)}->"
+                    f"{evidence_after.get('source_views', 0)}"
+                ),
+                "angular_span_deg": (
+                    f"{float(evidence_before.get('angular_span_deg', 0.0)):.1f}->"
+                    f"{float(evidence_after.get('angular_span_deg', 0.0)):.1f}"
+                ),
+                "extent_ratio": (
+                    f"{float(evidence_before.get('raw_robust_extent_ratio', 0.0)):.3f}->"
+                    f"{float(evidence_after.get('raw_robust_extent_ratio', 0.0)):.3f}"
+                ),
+                "sufficient": evidence_after.get("sufficient", False),
+                "reason": report["reason"],
+            },
+        )
+        return report
+
+    blocker_refinement = run_blocker_geometry_refinement()
+    if not refinement_only:
+        for index, (name, q) in enumerate(qposes):
+            capture_view(name, q, index, len(qposes), "bootstrap", "initial")
 
     revisit_plan = list(revisit_views or [])
     revisit_attempted: list[str] = []
@@ -1588,7 +2438,9 @@ def perceive_easy_scene(
                 source_view_name=source_name,
             )
 
-    environment_survey: dict[str, object] = {
+    environment_survey: dict[str, object] = dict(
+        refinement_source_scan.get("environment_survey", {}) or {}
+    ) or {
         "enabled": False,
         "completed": False,
         "coverage_met": False,
@@ -1730,7 +2582,10 @@ def perceive_easy_scene(
                 (name, q)
                 for name, q in candidates
                 if name not in failed_active_view_names
-                and not any(float(np.linalg.norm(q[:5] - old[:5])) < 0.10 for old in visited_qposes)
+                and not any(
+                    float(np.linalg.norm(q[:5] - old[:5])) < 0.10
+                    for old in (*visited_qposes, *failed_active_view_qposes)
+                )
             ]
 
         def execute_pool(candidates: list[tuple[str, np.ndarray]], max_attempts: int | None = None) -> None:
@@ -1824,24 +2679,27 @@ def perceive_easy_scene(
             observed.get("occupancies", {}).values(),
         )
         returned_home = False
+        home_motion = None
         if home_path.safe:
-            contacts = eval_shapes.move_to(
-                mujoco,
-                model,
-                data,
+            home_motion = move_verified_scan_segment(
                 home_q,
                 viewer=viewer,
                 overlay=live_scene_overlay(mujoco, model, data, fused_points, "observe"),
                 guard=scan_motion_guard,
             )
-            returned_home = not contacts
+            returned_home = bool(home_motion.completed)
         shape_runner.print_stage(
             "environment recovery",
             {
                 "target": "HOME",
                 "path_safe": home_path.safe,
                 "returned": returned_home,
-                "reason": home_path.reason if not home_path.safe else ("ok" if returned_home else "contact_guard"),
+                "reason": (
+                    home_path.reason
+                    if not home_path.safe
+                    else ("ok" if returned_home else home_motion.reason)
+                ),
+                **({} if home_motion is None else home_motion.to_log()),
             },
         )
         final_search_state = current_search_state()
@@ -1906,13 +2764,81 @@ def perceive_easy_scene(
             返回覆盖审计；本函数选择的姿态全部来自当前未知网格。
         """
 
+        survey_started_at = time.perf_counter()
         successful_names: list[str] = []
         decisions: list[dict[str, object]] = []
+        blocked_view_occluders: dict[str, int] = {}
         low_gain_count = 0
         stop_reason = "view_budget_exhausted"
         coverage_goal = float(cfg.GLOBAL_ACCOUNTED_COVERAGE_GOAL)
         minimum_views = max(1, int(cfg.GLOBAL_MIN_DISTINCT_VIEWS))
-        for dynamic_index in range(max(0, int(cfg.GLOBAL_VIEW_MAX_VIEWS))):
+        dynamic_index = 0
+        planning_attempt_limit = max(1, int(cfg.GLOBAL_VIEW_MAX_VIEWS)) * 4
+        roadmap = workspace_nbv.WorkspaceRoadmapMemory()
+        roadmap.record(np.asarray(data.qpos[:6], dtype=np.float64))
+
+        def backtrack_one_roadmap_node(
+            audit: dict[str, object],
+            *,
+            next_action: str,
+        ) -> bool:
+            """Return along one previously verified edge, with current guards.
+
+            沿一条先前成功执行的路线边回退一层。新观测占用和实时
+            接触守卫仍必须通过；成功后才提交路线图状态。
+            """
+
+            parent_qpose = roadmap.parent
+            if parent_qpose is None:
+                return False
+            reverse_qposes = roadmap.reverse_edge_qposes
+            audit.update(
+                {
+                    "attempted": True,
+                    "path_safe": True,
+                    "safety_source": "verified_successful_edge",
+                    "reverse_waypoints": len(reverse_qposes),
+                }
+            )
+            for waypoint_index, waypoint in enumerate(reverse_qposes):
+                motion_result = move_verified_scan_segment(
+                    waypoint,
+                    viewer=viewer,
+                    overlay=live_scene_overlay(
+                        mujoco,
+                        model,
+                        data,
+                        fused_points,
+                        "workspace_nbv_backtrack",
+                    ),
+                    guard=scan_motion_guard,
+                )
+                audit.update(motion_result.to_log())
+                if not motion_result.completed:
+                    audit.update(
+                        {
+                            "succeeded": False,
+                            "failed_waypoint": int(waypoint_index),
+                            "contacts": list(motion_result.contacts),
+                        }
+                    )
+                    return False
+            roadmap.commit_backtrack()
+            audit.update({"succeeded": True, "contacts": []})
+            shape_runner.print_stage(
+                "workspace nbv backtrack",
+                {
+                    "result": "returned_to_parent",
+                    "remaining_depth": len(roadmap.nodes),
+                    "next": next_action,
+                },
+            )
+            return True
+
+        while (
+            len(successful_names) < max(0, int(cfg.GLOBAL_VIEW_MAX_VIEWS))
+            and dynamic_index < planning_attempt_limit
+        ):
             merged_before = clutter_perception.merge_views(view_outputs)
             merged_before["scene_epoch"] = int(scene_epoch)
             state_before = workspace_nbv.build_workspace_coverage(
@@ -1920,16 +2846,8 @@ def perceive_easy_scene(
                 scene_epoch=scene_epoch,
                 min_target_points=int(args.min_target_points),
             )
-            if not workspace_nbv.global_exploration_required(
-                merged_before,
-                int(args.min_target_points),
-                state_before,
-            ):
-                stop_reason = state_before.target_search_reason
-                break
             if (
-                not bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False))
-                and state_before.accounted_coverage_ratio >= coverage_goal
+                state_before.accounted_coverage_ratio >= coverage_goal
                 and state_before.successful_distinct_views >= minimum_views
             ):
                 stop_reason = "accounted_coverage_reached"
@@ -1940,9 +2858,10 @@ def perceive_easy_scene(
                 data,
                 merged_before,
                 state_before,
-                visited_qposes,
+                [*visited_qposes, *failed_active_view_qposes],
                 {str(view.get("name", "")) for view in view_outputs}
                 | failed_active_view_names,
+                route_policy="safe_roadmap",
             )
             decision_record = {
                 "index": dynamic_index,
@@ -1950,10 +2869,121 @@ def perceive_easy_scene(
                 **decision.to_json(),
             }
             decisions.append(decision_record)
+            roadmap.mark_attempted(
+                [
+                    *(
+                        [decision.selected.name]
+                        if decision.selected is not None
+                        else []
+                    ),
+                    *[
+                        str(item.get("name", ""))
+                        for item in decision.rejected
+                        if str(item.get("name", ""))
+                    ],
+                ]
+            )
             candidate = decision.selected
             if candidate is None:
-                stop_reason = decision.stop_reason
+                rejection_counts: dict[str, int] = {}
+                for rejected in decision.rejected:
+                    reason = str(rejected.get("reason", "unknown"))
+                    rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
+                    blocker = str(rejected.get("blocker", "")).strip()
+                    if reason == "observed_occupancy_collision" and blocker not in {"", "-"}:
+                        blocked_view_occluders[blocker] = (
+                            blocked_view_occluders.get(blocker, 0) + 1
+                        )
+                edge_supported = any(
+                    frontier.rgbd_edge_support_cells > 0
+                    for frontier in state_before.frontiers
+                )
+                blocked_open_frontier = bool(edge_supported and blocked_view_occluders)
+                decision_record["rejection_counts"] = rejection_counts
+                decision_record["blocked_open_frontier"] = blocked_open_frontier
+                decision_record["view_blockers"] = sorted(
+                    blocked_view_occluders,
+                    key=lambda name: (-blocked_view_occluders[name], name),
+                )
+                shape_runner.print_stage(
+                    "workspace nbv unavailable",
+                    {
+                        "reason": (
+                            "open_frontier_blocked_by_observed_occupancy"
+                            if blocked_open_frontier
+                            else decision.stop_reason
+                        ),
+                        "tested": len(decision.rejected),
+                        "rejections": ",".join(
+                            f"{reason}:{count}"
+                            for reason, count in sorted(rejection_counts.items())
+                        )
+                        or "-",
+                        "view_blockers": ",".join(decision_record["view_blockers"])
+                        or "-",
+                    },
+                )
+                backtrack_audit: dict[str, object] = {}
+                decision_record["backtrack"] = backtrack_audit
+                if backtrack_one_roadmap_node(
+                    backtrack_audit,
+                    next_action="try_next_branch",
+                ):
+                    dynamic_index += 1
+                    continue
+                stop_reason = (
+                    "open_frontier_blocked_by_observed_occupancy"
+                    if blocked_open_frontier
+                    else decision.stop_reason
+                )
                 break
+            route_failed = False
+            route_qposes = tuple(candidate.route_qposes) or (candidate.qpos,)
+            for route_index, transit_qpose in enumerate(route_qposes[:-1]):
+                observed = clutter_perception.merge_views(view_outputs)
+                transit_check = observed_path_safety.check_observed_joint_path(
+                    mujoco,
+                    model,
+                    data,
+                    transit_qpose,
+                    observed.get("occupancies", {}).values(),
+                    ignored_robot_geoms=tuple(
+                        getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
+                    ),
+                )
+                if not transit_check.safe:
+                    route_failed = True
+                    decision_record["runtime_route_failure"] = {
+                        "waypoint": route_index,
+                        **transit_check.to_log(),
+                    }
+                    break
+                with scan_proxy_collisions_disabled():
+                    motion_result = move_verified_scan_segment(
+                        transit_qpose,
+                        viewer=viewer,
+                        overlay=live_scene_overlay(
+                            mujoco,
+                            model,
+                            data,
+                            fused_points,
+                            "workspace_nbv_transit",
+                        ),
+                        guard=scan_motion_guard,
+                    )
+                if not motion_result.completed:
+                    route_failed = True
+                    decision_record["runtime_route_failure"] = {
+                        "waypoint": route_index,
+                        "reason": motion_result.reason,
+                        "contacts": list(motion_result.contacts),
+                        **motion_result.to_log(),
+                    }
+                    break
+            if route_failed:
+                mark_active_view_failed(candidate.name, candidate.qpos)
+                dynamic_index += 1
+                continue
             before_view_count = len(view_outputs)
             capture_view(
                 candidate.name,
@@ -1978,8 +3008,21 @@ def perceive_easy_scene(
             decision_record["actual_new_accounted_cells"] = int(actual_gain)
             decision_record["actual_resolved_target_hypotheses"] = int(actual_search_gain)
             decision_record["coverage_after"] = state_after.to_json()
-            if len(view_outputs) > before_view_count:
+            view_captured = len(view_outputs) > before_view_count
+            if view_captured:
                 successful_names.append(candidate.name)
+                measured_endpoint = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+                successful_edge = tuple(
+                    [
+                        np.asarray(item, dtype=np.float64).copy()
+                        for item in route_qposes[:-1]
+                    ]
+                    + [measured_endpoint]
+                )
+                roadmap.record(
+                    measured_endpoint,
+                    edge_qposes=successful_edge,
+                )
             shape_runner.print_stage(
                 "workspace nbv",
                 {
@@ -1992,8 +3035,15 @@ def perceive_easy_scene(
                     "accounted": f"{state_after.accounted_coverage_ratio:.3f}",
                     "unknown": len(state_after.unknown_cells),
                     "planning_s": f"{decision.planning_time_s:.3f}",
+                    "route": candidate.route_mode,
+                    "route_cost": f"{candidate.route_cost:.3f}",
+                    "captured": view_captured,
                 },
             )
+            if not view_captured:
+                decision_record["execution_failed_before_capture"] = True
+                dynamic_index += 1
+                continue
             measured_gain = (
                 actual_search_gain
                 if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False))
@@ -2001,12 +3051,45 @@ def perceive_easy_scene(
             )
             if measured_gain < int(cfg.GLOBAL_VIEW_MIN_REAL_CELL_GAIN):
                 low_gain_count += 1
-                failed_active_view_names.add(candidate.name)
+                mark_active_view_failed(candidate.name)
             else:
                 low_gain_count = 0
             if low_gain_count >= int(cfg.GLOBAL_VIEW_LOW_GAIN_PATIENCE):
-                stop_reason = "global_view_low_gain"
+                # A low-gain endpoint invalidates this branch, not the whole
+                # safe roadmap. Return to the nearest verified parent and let
+                # the next planning iteration expand a different branch.
+                # 低收益只说明当前分支不值得继续，不代表整张安全路线图
+                # 已经耗尽。回到最近的已验证父节点，下一轮再展开其他分支。
+                low_gain_recovery: dict[str, object] = {
+                    "reason": "low_observed_gain_branch",
+                    "low_gain_count": int(low_gain_count),
+                }
+                decision_record["low_gain_recovery"] = low_gain_recovery
+                recovered = backtrack_one_roadmap_node(
+                    low_gain_recovery,
+                    next_action="try_alternate_low_gain_branch",
+                )
+                low_gain_count = 0
+                if recovered:
+                    dynamic_index += 1
+                    continue
+            dynamic_index += 1
+
+        # Hand the next stage the same safe root posture used to start the
+        # survey. Returning edge-by-edge avoids replacing a verified roadmap
+        # with one newly interpolated long motion to HOME.
+        # 扫描结束后逐边回到起始节点，避免用一条新生成的长直线路径
+        # 取代已经验证过的路线图。
+        recovery_records: list[dict[str, object]] = []
+        while roadmap.parent is not None:
+            recovery_audit: dict[str, object] = {}
+            recovery_records.append(recovery_audit)
+            if not backtrack_one_roadmap_node(
+                recovery_audit,
+                next_action="handoff_to_next_stage",
+            ):
                 break
+
         final_scan = clutter_perception.merge_views(view_outputs)
         final_scan["scene_epoch"] = int(scene_epoch)
         final_state = workspace_nbv.build_workspace_coverage(
@@ -2015,31 +3098,53 @@ def perceive_easy_scene(
             min_target_points=int(args.min_target_points),
         )
         target_found = final_state.target_detected
-        hypothesis_enabled = bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False))
-        coverage_met = (
-            final_state.target_search_complete
-            if hypothesis_enabled
-            else bool(
-                final_state.accounted_coverage_ratio >= coverage_goal
-                and final_state.successful_distinct_views >= minimum_views
-            )
+        safe_candidates_exhausted = bool(
+            not final_state.frontiers
+            or stop_reason
+            in {
+                "open_frontier_blocked_by_observed_occupancy",
+                "no_target_hypothesis_frontier",
+                "no_safe_dynamic_candidate",
+                "dynamic_coverage_unreachable",
+            }
         )
-        if final_state.target_detected:
-            stop_reason = "target_evidence_sufficient"
-        elif coverage_met:
-            stop_reason = (
-                final_state.target_search_reason
-                if hypothesis_enabled
-                else "accounted_coverage_reached"
-            )
+        survey_gate = nbv_policy.evaluate_workspace_survey(
+            coverage_ratio=final_state.accounted_coverage_ratio,
+            successful_views=final_state.successful_distinct_views,
+            coverage_goal=coverage_goal,
+            minimum_views=minimum_views,
+            semantic_coverage_floor=float(cfg.NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR),
+            semantic_minimum_views=int(cfg.NBV_SEMANTIC_SHADOW_MIN_VIEWS),
+            unresolved_target_regions=len(final_state.search_priority_cells),
+            unattributed_target_regions=int(
+                final_state.unattributed_target_regions
+            ),
+            likely_occluders=final_state.likely_occluders,
+            blocked_open_frontier=bool(blocked_view_occluders),
+            safe_candidates_exhausted=safe_candidates_exhausted,
+        )
+        if survey_gate.ready_for_physical_action:
+            stop_reason = survey_gate.reason
+        elif args.workspace_scan_policy == "dynamic_only":
+            stop_reason = "dynamic_coverage_unreachable"
         result = {
             "enabled": True,
             "mode": "dynamic_workspace_nbv",
             "completed": True,
-            "coverage_met": coverage_met,
+            # Compatibility field: callers historically used ``coverage_met``
+            # as the only scan-to-action gate. It now means the survey is safe
+            # to hand to the next stage; the two precise meanings remain below.
+            # 兼容字段：现表示“允许转入下一阶段”，精确语义见下面两项。
+            "coverage_met": survey_gate.ready_for_physical_action,
+            "survey_ready": survey_gate.ready_for_physical_action,
+            "full_coverage_met": survey_gate.full_coverage_met,
+            "semantic_shadow_ready": survey_gate.semantic_shadow_ready,
+            "survey_gate_reason": survey_gate.reason,
             "coverage_ratio": final_state.accounted_coverage_ratio,
             "plane_coverage_ratio": final_state.plane_coverage_ratio,
-            "successful_views": len(successful_names),
+            "successful_views": final_state.successful_distinct_views,
+            "successful_dynamic_views": len(successful_names),
+            "minimum_dynamic_views": minimum_views,
             "attempted_views": len(decisions),
             "view_names": successful_names,
             "target_found": target_found,
@@ -2047,13 +3152,41 @@ def perceive_easy_scene(
             "target_search_complete": final_state.target_search_complete,
             "target_search_reason": final_state.target_search_reason,
             "unresolved_target_regions": len(final_state.search_priority_cells),
+            "unattributed_target_regions": int(
+                final_state.unattributed_target_regions
+            ),
             "likely_occluders": [
                 {"name": name, "hypothesis_cells": count}
                 for name, count in final_state.likely_occluders
             ],
+            "blocked_open_frontier": bool(blocked_view_occluders),
+            "safe_candidates_exhausted": safe_candidates_exhausted,
+            "view_blockers": sorted(
+                blocked_view_occluders,
+                key=lambda name: (-blocked_view_occluders[name], name),
+            ),
             "stop_reason": stop_reason,
             "scene_epoch": int(scene_epoch),
             "decisions": decisions,
+            "scan_policy": args.workspace_scan_policy,
+            "nbv_backend": nbv_backend.name,
+            "route_policy": "safe_roadmap",
+            "roadmap": roadmap.to_json(),
+            "roadmap_recovery": recovery_records,
+            "coverage_threshold": coverage_goal,
+            "semantic_coverage_floor": float(
+                cfg.NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR
+            ),
+            "coverage_reached_after_s": (
+                float(time.perf_counter() - survey_started_at)
+                if survey_gate.full_coverage_met
+                else None
+            ),
+            "survey_ready_after_s": (
+                float(time.perf_counter() - survey_started_at)
+                if survey_gate.ready_for_physical_action
+                else None
+            ),
         }
         shape_runner.print_stage(
             "workspace nbv summary",
@@ -2065,6 +3198,8 @@ def perceive_easy_scene(
                 "search_reason": final_state.target_search_reason,
                 "views": len(successful_names),
                 "stop": stop_reason,
+                "full_coverage": survey_gate.full_coverage_met,
+                "shadow_ready": survey_gate.semantic_shadow_ready,
             },
         )
         return result
@@ -2072,57 +3207,87 @@ def perceive_easy_scene(
     scan = complete_scan(clutter_perception.merge_views(view_outputs))
     scan["scene_epoch"] = int(scene_epoch)
     if (
+        not refinement_only
+        and
         bool(getattr(cfg, "HIDDEN_TARGET_ENVIRONMENT_SURVEY_ENABLED", False))
         and args.active_view_planning
         and args.observation_mode != "single"
-        and len(np.asarray(scan["target_points"], dtype=np.float64)) < int(args.min_target_points)
+        and (
+            args.workspace_scan_policy == "dynamic_only"
+            or nbv_backend.name == "safe_roadmap"
+            or len(np.asarray(scan["target_points"], dtype=np.float64)) < int(args.min_target_points)
+        )
     ):
         if bool(getattr(cfg, "GLOBAL_COVERAGE_NBV_ENABLED", False)):
             environment_survey = run_global_coverage_nbv()
             scan = complete_scan(clutter_perception.merge_views(view_outputs))
             scan["scene_epoch"] = int(scene_epoch)
-        needs_fixed_fallback = bool(
-            len(np.asarray(scan["target_points"], dtype=np.float64)) < int(args.min_target_points)
-            and not bool(environment_survey.get("coverage_met", False))
-            and bool(getattr(cfg, "GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED", True))
-        )
-        if needs_fixed_fallback:
-            dynamic_audit = environment_survey
-            environment_survey = run_hidden_target_environment_survey()
-            environment_survey["mode"] = "dynamic_then_fixed_fallback"
-            environment_survey["dynamic"] = dynamic_audit
         scan = complete_scan(clutter_perception.merge_views(view_outputs))
         scan["scene_epoch"] = int(scene_epoch)
+        if (
+            args.workspace_scan_policy == "dynamic_only"
+            and not bool(environment_survey.get("coverage_met", False))
+        ):
+            scan["environment_survey"] = environment_survey
+            scan["scan_failure_reason"] = "dynamic_coverage_unreachable"
+            return scan
     scan["environment_survey"] = environment_survey
-    if args.active_view_planning and args.observation_mode != "single":
+    if (
+        not refinement_only
+        and args.active_view_planning
+        and args.observation_mode != "single"
+    ):
         for active_idx in range(max(0, int(args.max_active_views))):
             target_points = np.asarray(scan["target_points"], dtype=np.float64)
+            target_evidence = target_observation_ready(scan, args)
             uncertain_names = set(str(name) for name in scan.get("occupancy_uncertain", []))
             if len(target_points) < args.min_target_points:
                 relevant_blocker_names = {item.name for item in scan.get("clutter", [])}
             else:
                 relevant_blocker_names = {item.name for item in scan.get("grasp_blockers", [])}
             uncertain_blockers = sorted(uncertain_names & relevant_blocker_names)
-            if len(target_points) < args.min_target_points:
-                keep_scanning = True
-            else:
-                uncertainty = scan.get("target_uncertainty", {})
-                unknown_ratio = float(uncertainty.get("unknown_surface_ratio", 1.0))
-                keep_scanning = bool(
-                    unknown_ratio > float(args.max_unknown_surface_ratio)
-                    # A blocker requests one observation-derived boundary view.
-                    # Continue beyond that only when the previous active view
-                    # failed to add enough target evidence.
-                    or (
-                        len(scan.get("grasp_blockers", [])) > 0
-                        and (active_idx == 0 or last_active_view_low_gain)
-                    )
-                    or bool(uncertain_blockers)
+            uncertainty = scan.get("target_uncertainty", {})
+            unknown_ratio = float(uncertainty.get("unknown_surface_ratio", 1.0))
+            path_safety = nbv_policy.build_provisional_path_safety(
+                scan,
+                corridor_length=float(cfg.HYBRID_NBV_PATH_CORRIDOR_LENGTH),
+                corridor_half_width=float(cfg.HYBRID_NBV_PATH_CORRIDOR_HALF_WIDTH),
+                max_unknown_ratio=float(cfg.HYBRID_NBV_PATH_MAX_UNKNOWN_RATIO),
+            )
+            survey_coverage_met = bool(
+                environment_survey.get("survey_ready", False)
+            )
+            phase_decision = nbv_backend.decide(
+                nbv_policy.NBVEvidence(
+                    coverage_met=survey_coverage_met,
+                    target_ready=bool(target_evidence["ready"]),
+                    target_point_count=int(len(target_points)),
+                    unknown_surface_ratio=unknown_ratio,
+                    has_grasp_blockers=bool(scan.get("grasp_blockers", [])),
+                    uncertain_blockers=tuple(uncertain_blockers),
+                    active_view_index=int(active_idx),
+                    last_active_view_low_gain=bool(last_active_view_low_gain),
+                    max_unknown_surface_ratio=float(args.max_unknown_surface_ratio),
+                    path_safety=path_safety,
                 )
-            if not keep_scanning:
-                active_view_search["stop_reason"] = "uncertainty_resolved"
+            )
+            active_view_search["backend"] = nbv_backend.name
+            active_view_search["phase"] = phase_decision.phase.value
+            active_view_search["phase_reason"] = phase_decision.reason
+            active_view_search["path_safety"] = path_safety.to_json()
+            if phase_decision.phase == nbv_policy.NBVPhase.WORKSPACE:
+                active_view_search["exhausted"] = True
+                active_view_search["stop_reason"] = "workspace_coverage_incomplete"
+                break
+            if not phase_decision.continue_scanning:
+                active_view_search["stop_reason"] = phase_decision.reason
                 break
             active_view_search["requested"] = True
+            shadow_priority_state = workspace_nbv.build_workspace_coverage(
+                scan,
+                scene_epoch=scene_epoch,
+                min_target_points=int(args.min_target_points),
+            )
             candidates, uncertainty = active_view_planning.rank_active_view_candidates(
                 mujoco,
                 model,
@@ -2131,6 +3296,14 @@ def perceive_easy_scene(
                 visited_qposes,
                 {str(view.get("name", "")) for view in view_outputs} | failed_active_view_names,
                 failed_active_view_faces,
+                minimum_target_points=int(args.min_target_points),
+                path_safety_cells=(
+                    set(phase_decision.priority_cells)
+                    if phase_decision.phase == nbv_policy.NBVPhase.PATH_SAFETY
+                    else None
+                ),
+                shadow_priorities=shadow_priority_state.likely_occluders,
+                failed_search_keys=failed_active_view_search_keys,
             )
             selection_min_gain = float(args.min_view_gain)
             target_search_mode = str(uncertainty.get("reason", "")).startswith("target_search_")
@@ -2139,21 +3312,124 @@ def perceive_easy_scene(
                 # target is found. Search must explore rather than interpreting
                 # the normal gain floor as permission to stop.
                 selection_min_gain = 0.0
-            candidate = next(
-                (item for item in candidates if float(item.score) >= selection_min_gain),
-                None,
-            )
+            eligible_candidates = [
+                item for item in candidates if float(item.score) >= selection_min_gain
+            ]
+            candidate = None
+            camera_route = None
+            shadow_tier_audit: list[dict[str, object]] = []
+            if target_search_mode and nbv_backend.name == "safe_roadmap":
+                # Shadow benefit is a hard blocker tier. Route cost and expected
+                # visibility rank candidates only inside that tier. We move to
+                # the next blocker only after every candidate in the current
+                # tier has failed the shared whole-arm/pad route checker.
+                # 阴影收益是障碍层级硬排序；路径代价只在层内排序。
+                candidate_tiers = active_view_planning.target_search_candidate_tiers(
+                    eligible_candidates
+                )
+                tiers_by_rank = {
+                    int(items[0].shadow_priority_rank): items
+                    for items in candidate_tiers
+                    if items
+                }
+                for priority_rank, (blocker_name, hypothesis_cells) in enumerate(
+                    shadow_priority_state.likely_occluders
+                ):
+                    tier_candidates = tiers_by_rank.get(priority_rank, ())
+                    if not tier_candidates:
+                        suppressed_faces = sorted(
+                            face
+                            for blocker, face in failed_active_view_search_keys
+                            if blocker == blocker_name
+                        )
+                        shadow_tier_audit.append(
+                            {
+                                "priority_rank": int(priority_rank),
+                                "blocker": str(blocker_name),
+                                "hypothesis_cells": int(hypothesis_cells),
+                                "candidate_routes": [],
+                                "suppressed_faces": suppressed_faces,
+                                "outcome": (
+                                    "all_candidates_suppressed"
+                                    if suppressed_faces
+                                    else "no_ranked_candidate"
+                                ),
+                            }
+                        )
+                        continue
+                    tier_record: dict[str, object] = {
+                        "priority_rank": int(priority_rank),
+                        "blocker": str(blocker_name),
+                        "hypothesis_cells": int(hypothesis_cells),
+                        "candidate_routes": [],
+                        "outcome": "all_routes_unavailable",
+                    }
+                    shadow_tier_audit.append(tier_record)
+                    for item in tier_candidates:
+                        route = workspace_nbv.plan_safe_camera_route(
+                            mujoco,
+                            model,
+                            data,
+                            np.asarray(item.qpos, dtype=np.float64),
+                            scan,
+                            shadow_priority_state,
+                            route_policy="safe_roadmap",
+                            endpoint_validator=lambda endpoint, selected=item: (
+                                active_view_planning.target_search_endpoint_reason(
+                                    mujoco,
+                                    model,
+                                    data,
+                                    scan,
+                                    selected.blocker_name,
+                                    endpoint,
+                                )
+                            ),
+                        )
+                        tier_record["candidate_routes"].append(
+                            {"candidate": item.name, **route.to_json()}
+                        )
+                        if route.available:
+                            candidate = item
+                            camera_route = route
+                            tier_record["outcome"] = "selected_safe_route"
+                            break
+                        mark_active_view_failed(item.name, item.qpos)
+                    if candidate is not None:
+                        break
+            else:
+                candidate = eligible_candidates[0] if eligible_candidates else None
             debug = {
                 **uncertainty,
                 "candidates": [item.to_json() for item in candidates[:12]],
-                "ranking_policy": "heuristic",
+                "ranking_policy": (
+                    "shadow_tier"
+                    if target_search_mode and nbv_backend.name == "safe_roadmap"
+                    else "heuristic"
+                ),
                 "min_gain": float(selection_min_gain),
                 "failed_active_view_faces": sorted(failed_active_view_faces),
+                "failed_target_search_keys": [
+                    {"blocker": blocker, "face": face}
+                    for blocker, face in sorted(failed_active_view_search_keys)
+                ],
+                "shadow_tier_audit": shadow_tier_audit,
+                "nbv_backend": nbv_backend.name,
+                "nbv_phase": phase_decision.phase.value,
+                "nbv_phase_reason": phase_decision.reason,
+                "path_safety": path_safety.to_json(),
             }
             debug_record = {
                 "scan_index": active_idx,
                 "selected": None if candidate is None else candidate.to_json(),
-                "selection": "heuristic_top1" if candidate is not None else "no_candidate_above_min_gain",
+                "selection": (
+                    "shadow_tier_first_safe"
+                    if candidate is not None and target_search_mode
+                    else (
+                        "heuristic_top1"
+                        if candidate is not None
+                        else "no_candidate_above_min_gain"
+                    )
+                ),
                 "debug": debug,
             }
             active_debug_records.append(debug_record)
@@ -2170,9 +3446,32 @@ def perceive_easy_scene(
                         f"{candidate.expected_visible_surface_ratio:.3f}" if candidate is not None else "0.000"
                     ),
                     "geometry": candidate.occlusion_geometry if candidate is not None else "-",
-                    "rank": 0 if candidate is not None else "-",
-                    "policy": "heuristic",
-                    "reason": "heuristic_top1" if candidate is not None else "no_gain",
+                    "rank": (
+                        candidate.shadow_priority_rank
+                        if candidate is not None and target_search_mode
+                        else (0 if candidate is not None else "-")
+                    ),
+                    "shadow_blocker": (
+                        candidate.blocker_name if candidate is not None else "-"
+                    ),
+                    "hypothesis_cells": (
+                        candidate.hypothesis_cells if candidate is not None else 0
+                    ),
+                    "policy": (
+                        "shadow_tier" if target_search_mode else "heuristic"
+                    ),
+                    "backend": nbv_backend.name,
+                    "phase": phase_decision.phase.value,
+                    "reason": (
+                        "shadow_tier_first_safe"
+                        if candidate is not None and target_search_mode
+                        else ("heuristic_top1" if candidate is not None else "no_gain")
+                    ),
+                    "path_overlap": (
+                        f"{candidate.path_safety_overlap:.3f}"
+                        if candidate is not None
+                        else "0.000"
+                    ),
                     "uncertain_blockers": ",".join(uncertain_blockers) or "-",
                 },
             )
@@ -2180,29 +3479,167 @@ def perceive_easy_scene(
                 active_view_search["exhausted"] = True
                 active_view_search["stop_reason"] = "no_safe_or_informative_view"
                 break
+            execution_name = candidate.name
+            execution_qpose = np.asarray(candidate.qpos, dtype=np.float64)
+            if nbv_backend.name == "safe_roadmap":
+                route_state = workspace_nbv.build_workspace_coverage(
+                    scan,
+                    scene_epoch=scene_epoch,
+                    min_target_points=int(args.min_target_points),
+                )
+                if camera_route is None:
+                    camera_route = workspace_nbv.plan_safe_camera_route(
+                        mujoco,
+                        model,
+                        data,
+                        execution_qpose,
+                        scan,
+                        route_state,
+                        route_policy="safe_roadmap",
+                    )
+                debug_record["safe_camera_route"] = camera_route.to_json()
+                write_active_debug(active_idx, debug_record)
+                if not camera_route.available:
+                    mark_active_view_failed(candidate.name, candidate.qpos)
+                    if not target_search_mode:
+                        failed_active_view_faces.add(candidate.face)
+                    shape_runner.print_stage(
+                        "active view route unavailable",
+                        {
+                            "view": candidate.name,
+                            "rejections": len(camera_route.rejections),
+                            "pad_rejections": sum(
+                                1
+                                for item in camera_route.rejections
+                                if str(item.get("robot_geom", ""))
+                                in {"fixed_pad_col", "moving_pad_col"}
+                            ),
+                            "action": "try_next_candidate",
+                        },
+                    )
+                    continue
+                route_failed = False
+                for route_index, transit_qpose in enumerate(camera_route.qposes[:-1]):
+                    transit_check = observed_path_safety.check_observed_joint_path(
+                        mujoco,
+                        model,
+                        data,
+                        transit_qpose,
+                        scan.get("occupancies", {}).values(),
+                        ignored_robot_geoms=tuple(
+                            getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
+                        ),
+                    )
+                    if not transit_check.safe:
+                        route_failed = True
+                        debug_record["runtime_route_failure"] = {
+                            "waypoint": route_index,
+                            **transit_check.to_log(),
+                        }
+                        break
+                    with scan_proxy_collisions_disabled():
+                        motion_result = move_verified_scan_segment(
+                            transit_qpose,
+                            viewer=viewer,
+                            overlay=live_scene_overlay(
+                                mujoco,
+                                model,
+                                data,
+                                fused_points,
+                                "active_view_transit",
+                            ),
+                            guard=scan_motion_guard,
+                        )
+                    if not motion_result.completed:
+                        route_failed = True
+                        debug_record["runtime_route_failure"] = {
+                            "waypoint": route_index,
+                            "reason": motion_result.reason,
+                            "contacts": list(motion_result.contacts),
+                            **motion_result.to_log(),
+                        }
+                        break
+                if route_failed:
+                    write_active_debug(active_idx, debug_record)
+                    mark_active_view_failed(candidate.name)
+                    if target_search_mode:
+                        failed_active_view_search_keys.add(
+                            (candidate.blocker_name, candidate.face)
+                        )
+                    else:
+                        failed_active_view_faces.add(candidate.face)
+                    continue
+                execution_qpose = np.asarray(camera_route.qposes[-1], dtype=np.float64)
+                if str(camera_route.mode).startswith("safe_prefix["):
+                    progress = float(
+                        (camera_route.warnings or ({},))[0].get(
+                            "route_progress",
+                            0.0,
+                        )
+                    )
+                    execution_name = (
+                        f"{candidate.name}__safe_prefix_"
+                        f"{int(round(100.0 * progress)):02d}"
+                    )
             active_view_search["selected_views"] = int(active_view_search["selected_views"]) + 1
             view_points, view_clutter = capture_view(
-                candidate.name,
-                candidate.qpos,
+                execution_name,
+                execution_qpose,
                 len(qposes) + active_idx,
                 len(qposes) + int(args.max_active_views),
                 "active",
                 candidate.reason,
             )
-            last_active_view_low_gain = view_points < int(cfg.ACTIVE_VIEW_MIN_FACE_POINTS)
+            shadow_before = int(
+                dict(shadow_priority_state.likely_occluders).get(
+                    candidate.blocker_name,
+                    0,
+                )
+            )
             scan = complete_scan(clutter_perception.merge_views(view_outputs))
             scan["scene_epoch"] = int(scene_epoch)
             scan["environment_survey"] = environment_survey
+            shadow_after_state = workspace_nbv.build_workspace_coverage(
+                scan,
+                scene_epoch=scene_epoch,
+                min_target_points=int(args.min_target_points),
+            )
+            shadow_after = int(
+                dict(shadow_after_state.likely_occluders).get(
+                    candidate.blocker_name,
+                    0,
+                )
+            )
+            shadow_reduction = max(0, shadow_before - shadow_after)
+            debug_record["shadow_observation"] = {
+                "blocker": candidate.blocker_name or "-",
+                "before_cells": shadow_before,
+                "after_cells": shadow_after,
+                "reduced_cells": shadow_reduction,
+            }
+            write_active_debug(active_idx, debug_record)
+            last_active_view_low_gain = bool(
+                shadow_reduction <= 0
+                if target_search_mode
+                else view_points < int(cfg.ACTIVE_VIEW_MIN_FACE_POINTS)
+            )
             if last_active_view_low_gain:
                 active_view_search["low_gain_views"] = int(active_view_search["low_gain_views"]) + 1
-                failed_active_view_names.add(candidate.name)
-                failed_active_view_faces.add(candidate.face)
+                mark_active_view_failed(execution_name, execution_qpose)
+                if target_search_mode:
+                    failed_active_view_search_keys.add(
+                        (candidate.blocker_name, candidate.face)
+                    )
+                else:
+                    failed_active_view_faces.add(candidate.face)
                 shape_runner.print_stage(
                     "active view retry",
                     {
                         "reason": "low_observed_gain",
                         "view": candidate.name,
                         "suppressed_face": candidate.face,
+                        "shadow_blocker": candidate.blocker_name or "-",
+                        "shadow_reduction": shadow_reduction,
                         "points": view_points,
                         "clutter": view_clutter,
                     },
@@ -2213,8 +3650,27 @@ def perceive_easy_scene(
                 active_view_search["exhausted"] = True
                 active_view_search["stop_reason"] = "view_budget_exhausted"
     scan["active_view_debug"] = active_debug_records
-    scan["active_view_search"] = active_view_search
+    scan["active_view_search"] = (
+        dict(refinement_source_scan.get("active_view_search", {}) or {})
+        if refinement_only
+        else active_view_search
+    )
     scan["environment_survey"] = environment_survey
+    scan["blocker_geometry_refinement"] = blocker_refinement
+    scan["verified_scan_terminal_qpose"] = np.asarray(
+        data.qpos[:6], dtype=np.float64
+    ).copy()
+    scan["verified_scan_return_qposes"] = tuple(
+        start.copy() for start in reversed(verified_scan_segment_starts)
+    )
+    final_path_safety = nbv_policy.build_provisional_path_safety(
+        scan,
+        corridor_length=float(cfg.HYBRID_NBV_PATH_CORRIDOR_LENGTH),
+        corridor_half_width=float(cfg.HYBRID_NBV_PATH_CORRIDOR_HALF_WIDTH),
+        max_unknown_ratio=float(cfg.HYBRID_NBV_PATH_MAX_UNKNOWN_RATIO),
+    )
+    scan["nbv_backend"] = nbv_backend.name
+    scan["path_safety_observation"] = final_path_safety.to_json()
     matched_revisit_names = {
         str(view.get("source_view_name", ""))
         for view in view_outputs
@@ -2235,9 +3691,11 @@ def perceive_easy_scene(
         camera_id = int(model.camera(clutter_perception.WRIST_CAMERA_NAME).id)
         hypotheses = active_view_planning.target_search_hypotheses(scan, data.cam_xpos[camera_id])
         scan["target_search_hypotheses"] = hypotheses
-        # Keep the uncertainty module's direct occluder first, then append
-        # other blockers whose observed shadows still contain unexplored space.
-        # 先尝试不确定性模块识别的直接遮挡物，再补充其他遮挡阴影。
+        # ``space_search`` puts workspace-NBV shadow evidence first while the
+        # target is still below the reliable point threshold, then appends any
+        # sparse-target and geometric-shadow candidates.
+        # 目标仍低于可靠点数门限时，先采用工作空间 NBV 的阴影网格排序，再
+        # 补充稀疏目标证据和几何阴影候选。
         scan["likely_occluders"] = list(
             dict.fromkeys(
                 [*space_search["occluders"], *(str(item["blocker"]) for item in hypotheses)]
@@ -2260,6 +3718,14 @@ def perceive_easy_scene(
                 "required": int(args.min_target_points),
                 "clutter_seen": len(scan.get("clutter", [])),
                 "likely_occluders": ",".join(scan["likely_occluders"]) or "-",
+                "shadow_evidence": ",".join(
+                    f"{item.get('name', '?')}:{int(item.get('hypothesis_cells', 0))}"
+                    for item in scan.get("environment_survey", {}).get(
+                        "likely_occluders", []
+                    )
+                    if isinstance(item, dict)
+                )
+                or "-",
                 "action": "return_for_search_clear",
             },
         )
@@ -2602,6 +4068,7 @@ def geometric_axis_fallback_choices(
     data,
     target_points: np.ndarray,
     args: argparse.Namespace,
+    obstacle_occupancies=(),
 ) -> list[shape_runner.CandidateChoice]:
     """Build explicit x/y side-grasp candidates from the observed target cloud.
 
@@ -2688,6 +4155,7 @@ def geometric_axis_fallback_choices(
                 q_grasp,
                 pts,
                 jaw,
+                obstacle_occupancies,
             )
             path_metrics = preflight["path"]
             if cfg.ONE_SHOT_GRASP_PREFLIGHT:
@@ -2926,13 +4394,33 @@ def select_candidate_with_easy_constraints(
     # GraspNet 在 CPU-only PointNet2 环境下可能不可用。此时 ``poses``
     # 为空，下面基于目标点云主轴的候选就是主候选源，因此不能先调用会对
     # 空输入报错的常规排序器。
+    obstacle_occupancies = tuple(
+        item.occupancy
+        for item in scan.get("clutter", [])
+        if getattr(item, "occupancy", None) is not None
+    )
     ranked = (
-        shape_runner.candidate_choices(mujoco, model, data, poses, target_points, args)
+        shape_runner.candidate_choices(
+            mujoco,
+            model,
+            data,
+            poses,
+            target_points,
+            args,
+            obstacle_occupancies,
+        )
         if poses
         else []
     )
     if args.selection_mode == "geometric" and getattr(args, "geometric_axis_fallback", True):
-        fallback = geometric_axis_fallback_choices(mujoco, model, data, target_points, args)
+        fallback = geometric_axis_fallback_choices(
+            mujoco,
+            model,
+            data,
+            target_points,
+            args,
+            obstacle_occupancies,
+        )
         if fallback:
             shape_runner.print_stage(
                 "geometric fallback",
@@ -3245,6 +4733,436 @@ def sparse_target_workspace_anchor(target_points: np.ndarray) -> np.ndarray | No
     return np.median(points, axis=0)
 
 
+@contextmanager
+def collision_geoms_disabled(mujoco, model, data, geom_names: Sequence[str]):
+    """Temporarily disable named nonphysical collision proxies.
+
+    Inputs are explicit geom names. Original masks are restored in ``finally``
+    even after a guarded stop. This helper is used only for proxies documented
+    as absent from the physical SO-101.
+
+    输入为明确的 geom 名称。即使运动守卫中止，``finally`` 也会恢复
+    原始碰撞掩码。本工具只用于文档已声明在真实 SO-101 上不存在的代理体。
+    """
+
+    requested = {str(name) for name in geom_names}
+    saved: list[tuple[int, int, int]] = []
+    for geom_id in range(model.ngeom):
+        if str(model.geom(geom_id).name) not in requested:
+            continue
+        saved.append(
+            (
+                int(geom_id),
+                int(model.geom_contype[geom_id]),
+                int(model.geom_conaffinity[geom_id]),
+            )
+        )
+        model.geom_contype[geom_id] = 0
+        model.geom_conaffinity[geom_id] = 0
+    mujoco.mj_forward(model, data)
+    try:
+        yield
+    finally:
+        for geom_id, contype, conaffinity in saved:
+            model.geom_contype[geom_id] = contype
+            model.geom_conaffinity[geom_id] = conaffinity
+        mujoco.mj_forward(model, data)
+
+
+def verified_scan_return_route(
+    scan: dict[str, object],
+    current_qpose: np.ndarray,
+    home_qpose: np.ndarray,
+    *,
+    terminal_tolerance: float = 0.01,
+    home_tolerance: float = 0.02,
+) -> tuple[np.ndarray, ...]:
+    """Return a previously executed scan route in reverse order.
+
+    English contract:
+        Inputs are the latest scan audit, current measured joints, and HOME.
+        The route is accepted only when the robot is still at the recorded
+        terminal pose and the reversed edge sequence ends at HOME. Invalid,
+        stale, non-finite, or discontinuous records return an empty tuple.
+        No simulator object pose or newly inferred shortcut is used.
+
+    中文契约：
+        输入最新扫描审计、当前实测关节与 HOME。只有当机器人
+        仍在记录终点，且倒序路线最后回到 HOME 时才返回路线。
+        过期、非有限数、不连续或不完整的记录返回空元组；
+        不使用仿真物体位姿，也不现场猜捷径。
+    """
+
+    terminal = scan.get("verified_scan_terminal_qpose")
+    raw_route = scan.get("verified_scan_return_qposes", ())
+    if terminal is None or raw_route is None:
+        return ()
+    try:
+        route_count = len(raw_route)
+    except TypeError:
+        return ()
+    if route_count == 0:
+        return ()
+    current = np.asarray(current_qpose, dtype=np.float64).reshape(-1)
+    terminal_array = np.asarray(terminal, dtype=np.float64).reshape(-1)
+    home = np.asarray(home_qpose, dtype=np.float64).reshape(-1)
+    if min(len(current), len(terminal_array), len(home)) < 6:
+        return ()
+    if not all(np.all(np.isfinite(item[:6])) for item in (current, terminal_array, home)):
+        return ()
+    if float(np.max(np.abs(current[:6] - terminal_array[:6]))) > terminal_tolerance:
+        return ()
+
+    route: list[np.ndarray] = []
+    previous = current[:6]
+    for raw_qpose in raw_route:
+        qpose = np.asarray(raw_qpose, dtype=np.float64).reshape(-1)
+        if len(qpose) < 6 or not np.all(np.isfinite(qpose[:6])):
+            return ()
+        candidate = qpose[:6].copy()
+        if float(np.max(np.abs(candidate - previous))) <= 1e-6:
+            continue
+        route.append(candidate)
+        previous = candidate
+    if not route or float(np.max(np.abs(route[-1] - home[:6]))) > home_tolerance:
+        return ()
+    return tuple(route)
+
+
+def recover_to_home_from_observation(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    viewer=None,
+) -> dict[str, object]:
+    """Reach HOME by verified scan retrace, then generic safe fallback.
+
+    Planning consumes only robot kinematics and the latest RGB-D occupancies.
+    Runtime MuJoCo contact and object motion are used only as the permitted
+    safety/verification layer. A contact stops the current segment immediately;
+    the function never continues through an object.
+
+    规划只使用机器人运动学和最新 RGB-D 占用。MuJoCo 接触与物体位移
+    只用作允许的执行安全/验证层；一旦接触就停止当前路段，不会继续顶着物体运动。
+    """
+
+    home = np.clip(
+        np.asarray(eval_shapes.HOME, dtype=np.float64),
+        model.jnt_range[:6, 0],
+        model.jnt_range[:6, 1],
+    )
+    occupancies = tuple(scan.get("occupancies", {}).values())
+    ignored_proxies = tuple(
+        getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
+    )
+    route_rejections: list[dict[str, object]] = []
+    motion_audit: list[dict[str, object]] = []
+    motion_failure_reason = ""
+    selected_mode = None
+    selected_route = None
+    current = np.asarray(data.qpos[:6], dtype=np.float64).copy()
+    verified_route = verified_scan_return_route(scan, current, home)
+    if verified_route:
+        # This exact route was executed successfully after the latest scene
+        # change. Runtime target, clutter, platform, and pad contact guards stay
+        # active while reversing it. / 这条路线是最新场景变化后
+        # 真实成功执行过的路线；倒序返回时仍启用目标、障碍、
+        # 平台和 pad 的实时接触守卫。
+        selected_mode = "verified_scan_retrace"
+        selected_route = verified_route
+    else:
+        for route_mode, route_qposes in workspace_nbv._workspace_route_candidates(
+            model,
+            current,
+            home,
+        ):
+            check = observed_path_safety.check_observed_qpose_chain(
+                mujoco,
+                model,
+                (current, *route_qposes),
+                occupancies,
+                ignored_robot_geoms=ignored_proxies,
+            )
+            if check.safe:
+                selected_mode = str(route_mode)
+                selected_route = tuple(route_qposes)
+                break
+            route_rejections.append({"route_mode": route_mode, **check.to_log()})
+    if selected_route is None:
+        return {
+            "success": False,
+            "reason": "observed_home_route_unavailable",
+            "route_mode": None,
+            "route_rejections": route_rejections,
+            "contacts": [],
+            "object_displacements": {},
+        }
+
+    watched_geom_ids = {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if str(model.geom(geom_id).name) in {"target", "platform"}
+        or str(model.geom(geom_id).name).startswith("clutter_")
+    }
+    watched_bodies = {
+        str(model.body(model.geom_bodyid[geom_id]).name): int(model.geom_bodyid[geom_id])
+        for geom_id in watched_geom_ids
+        if str(model.body(model.geom_bodyid[geom_id]).name) not in {"world", "platform"}
+    }
+    starts = {
+        name: np.asarray(data.xpos[body_id], dtype=np.float64).copy()
+        for name, body_id in watched_bodies.items()
+    }
+
+    def contact_guard():
+        return eval_shapes.robot_contacts_with_geoms(
+            model,
+            data,
+            watched_geom_ids,
+            max_distance=0.0,
+        )
+
+    contacts: list[str] = []
+    with collision_geoms_disabled(
+        mujoco,
+        model,
+        data,
+        ignored_proxies,
+    ):
+        for waypoint_index, waypoint in enumerate(selected_route):
+            motion_result = scan_motion.move_to_measured(
+                mujoco,
+                model,
+                data,
+                waypoint,
+                viewer=viewer,
+                guard=contact_guard,
+                settle_steps=(30 if waypoint_index == len(selected_route) - 1 else 0),
+            )
+            motion_audit.append(
+                {
+                    "waypoint": int(waypoint_index),
+                    **motion_result.to_log(),
+                }
+            )
+            contacts = list(motion_result.contacts)
+            if not motion_result.completed:
+                motion_failure_reason = motion_result.reason
+                break
+
+    displacements = {
+        name: float(
+            np.linalg.norm(
+                np.asarray(data.xpos[body_id], dtype=np.float64) - starts[name]
+            )
+        )
+        for name, body_id in watched_bodies.items()
+    }
+    max_displacement = max(displacements.values(), default=0.0)
+    return {
+        "success": not motion_failure_reason and not contacts and max_displacement < 0.003,
+        "reason": (
+            motion_failure_reason
+            if motion_failure_reason
+            else "unplanned_object_motion"
+            if max_displacement >= 0.003
+            else "ok"
+        ),
+        "route_mode": selected_mode,
+        "route_waypoints": len(selected_route),
+        "route_rejections": route_rejections,
+        "motion_audit": motion_audit,
+        "contacts": contacts,
+        "object_displacements": displacements,
+        "max_object_displacement": max_displacement,
+        "hard_motion_failure": max_displacement >= 0.005,
+    }
+
+
+def make_blocker_geometry_refinement_request(
+    scan: dict[str, object],
+    clear_info: dict[str, object],
+    attempts: dict[str, int],
+) -> dict[str, object] | None:
+    """Create one bounded pre-push rescan request after a planning-only failure.
+
+    Inputs / 输入:
+        Latest observation, clear-planner failure details, and per-blocker
+        refinement counts. Any physical push/relocation record disables reuse of
+        the old cloud.
+        最新观测、清障规划失败信息和逐障碍补扫次数；一旦已有任何
+        物理推动或搬移记录，就禁止复用旧点云。
+
+    Outputs / 输出:
+        A request carrying the unchanged scan and selected blocker, or ``None``
+        when geometry is already sufficient, the failure followed execution, or
+        the one-shot budget was consumed.
+        返回包含静态扫描和待推障碍的请求；若几何已充分、已执行
+        物理动作或一次性预算已用完，则返回 ``None``。
+    """
+
+    if not bool(getattr(cfg, "PREPUSH_BLOCKER_REFINEMENT_ENABLED", False)):
+        return None
+    if clear_info.get("pushes") or clear_info.get("relocations"):
+        return None
+    if str(clear_info.get("reason", "")) not in {
+        "clear_action_unavailable",
+        "local_clear_unavailable",
+        "blocker_occupancy_uncertain",
+        "blocker_geometry_refinement_required",
+    }:
+        return None
+    blocker_name = str(clear_info.get("blocker", "")).split(",", 1)[0].strip()
+    if not blocker_name:
+        return None
+    if attempts.get(blocker_name, 0) >= int(
+        getattr(cfg, "PREPUSH_BLOCKER_REFINEMENT_MAX_ATTEMPTS", 1)
+    ):
+        return None
+    if not scan.get("_raw_view_outputs"):
+        return None
+    evidence = active_view_planning.blocker_geometry_evidence(scan, blocker_name)
+    force_refinement = bool(clear_info.get("force_geometry_refinement", False))
+    if evidence.get("sufficient", False) and not force_refinement:
+        return None
+    return {
+        "blocker": blocker_name,
+        "source_scan": scan,
+        "trigger": str(
+            clear_info.get(
+                "geometry_refinement_trigger",
+                "planning_only_clear_failure_with_incomplete_geometry",
+            )
+        ),
+        "evidence_before": evidence,
+    }
+
+
+def offline_observed_obb_audit(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+) -> dict[str, object]:
+    """Compare observed blocker OBBs with simulator geometry for offline audit.
+
+    Inputs / 输入:
+        The final observation and MuJoCo state. Simulator geom pose/size is read
+        only here, after online perception has produced its OBB.
+        输入最终观测与 MuJoCo 状态；仅在此离线审计边界读取 geom 的
+        真实位姿和尺寸。
+
+    Outputs / 输出:
+        Per-blocker observed/truth center, full XYZ size, yaw, center error,
+        size error, and yaw error. Square XY footprints are flagged because yaw
+        is geometrically ambiguous even when MuJoCo stores a numeric angle.
+        逐障碍返回观测/真值中心、XYZ 全尺寸、航向角及其误差。正方形
+        XY 投影的旋转在几何上不可辨，因此会单独标记。
+    """
+
+    def wrapped_axis_error(first: float, second: float) -> float:
+        difference = abs(first - second) % np.pi
+        return float(min(difference, np.pi - difference))
+
+    records: dict[str, object] = {}
+    for blocker in scan.get("clutter", []) or []:
+        occupancy = getattr(blocker, "occupancy", None)
+        geom_id = int(getattr(blocker, "geom_id", -1))
+        if occupancy is None or geom_id < 0:
+            continue
+        observed_center = np.asarray(occupancy.center, dtype=np.float64)
+        observed_xy_sizes = 2.0 * np.asarray(occupancy.obb_half_xy, dtype=np.float64)
+        observed_z_size = float(np.ptp(np.asarray(occupancy.z_range, dtype=np.float64)))
+        truth_center = np.asarray(data.geom_xpos[geom_id], dtype=np.float64).copy()
+        record: dict[str, object] = {
+            "geom_id": geom_id,
+            "observed_center": observed_center.tolist(),
+            "truth_center": truth_center.tolist(),
+            "center_error_xyz": (observed_center - truth_center).tolist(),
+            "center_error_norm": float(np.linalg.norm(observed_center - truth_center)),
+            "center_error_xyz_mm": (
+                1000.0 * (observed_center - truth_center)
+            ).tolist(),
+            "center_error_norm_mm": float(
+                1000.0 * np.linalg.norm(observed_center - truth_center)
+            ),
+            "truth_usage": "offline_audit_only",
+        }
+        if int(model.geom_type[geom_id]) != int(mujoco.mjtGeom.mjGEOM_BOX):
+            record["geometry"] = "non_box_center_only"
+            records[str(blocker.name)] = record
+            continue
+
+        truth_sizes = 2.0 * np.asarray(model.geom_size[geom_id], dtype=np.float64)
+        truth_rotation = np.asarray(data.geom_xmat[geom_id], dtype=np.float64).reshape(3, 3)
+        truth_yaw = float(np.arctan2(truth_rotation[1, 0], truth_rotation[0, 0]))
+        observed_axes = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+        assignments = []
+        for observed_axis_index in (0, 1):
+            observed_yaw = float(
+                np.arctan2(
+                    observed_axes[1, observed_axis_index],
+                    observed_axes[0, observed_axis_index],
+                )
+            )
+            xy_sizes = (
+                observed_xy_sizes
+                if observed_axis_index == 0
+                else observed_xy_sizes[::-1]
+            )
+            size_error_xy = xy_sizes - truth_sizes[:2]
+            yaw_error = wrapped_axis_error(observed_yaw, truth_yaw)
+            assignments.append(
+                (
+                    float(np.linalg.norm(size_error_xy)) + 0.01 * yaw_error,
+                    xy_sizes,
+                    observed_yaw,
+                    yaw_error,
+                )
+            )
+        _, aligned_xy_sizes, observed_yaw, yaw_error = min(
+            assignments,
+            key=lambda item: item[0],
+        )
+        observed_sizes = np.array(
+            [aligned_xy_sizes[0], aligned_xy_sizes[1], observed_z_size],
+            dtype=np.float64,
+        )
+        square_ambiguous = bool(
+            max(truth_sizes[0], truth_sizes[1])
+            / max(min(truth_sizes[0], truth_sizes[1]), 1e-9)
+            < 1.10
+        )
+        record.update(
+            {
+                "geometry": "box_obb",
+                "observed_size_xyz": observed_sizes.tolist(),
+                "truth_size_xyz": truth_sizes.tolist(),
+                "size_error_xyz": (observed_sizes - truth_sizes).tolist(),
+                "size_error_norm": float(np.linalg.norm(observed_sizes - truth_sizes)),
+                "size_error_xyz_mm": (
+                    1000.0 * (observed_sizes - truth_sizes)
+                ).tolist(),
+                "size_error_norm_mm": float(
+                    1000.0 * np.linalg.norm(observed_sizes - truth_sizes)
+                ),
+                "observed_yaw_rad": observed_yaw,
+                "truth_yaw_rad": truth_yaw,
+                "observed_yaw_deg": float(np.rad2deg(observed_yaw)),
+                "truth_yaw_deg": float(np.rad2deg(truth_yaw)),
+                "yaw_error_rad": yaw_error,
+                "yaw_error_deg": float(np.rad2deg(yaw_error)),
+                "yaw_observable": not square_ambiguous,
+            }
+        )
+        records[str(blocker.name)] = record
+    return {
+        "truth_usage": "offline_audit_only",
+        "objects": records,
+    }
+
+
 def execute_local_clear(
     mujoco,
     model,
@@ -3252,6 +5170,7 @@ def execute_local_clear(
     scan: dict[str, object],
     args: argparse.Namespace,
     preferred_blocker_names: list[str] | None = None,
+    excluded_push_edges: dict[str, set[str]] | None = None,
     viewer=None,
 ) -> tuple[bool, dict[str, object]]:
     """Push the nearest grasp blocker by the smallest observed local-clear plan.
@@ -3278,7 +5197,11 @@ def execute_local_clear(
         scan.get("planning_target_points", scan.get("target_points", np.empty((0, 3)))),
         dtype=np.float64,
     )
-    target_visible = target_clear_geometry_ready(scan, args)
+    # Sparse target points can anchor a keep-out region, but they are not
+    # sufficient evidence to switch from shadow reveal to workspace clearing.
+    # 稀疏目标点可用于保护目标，但不足以把动作语义从“揭露阴影”切换为
+    # “清空目标工作区”；这里复用统一的 700 点/70% 表面证据门槛。
+    target_visible = target_workspace_clear_ready(scan, args)
     blockers = list(scan.get("grasp_blockers", [])) if target_visible else []
     if target_visible and preferred_blocker_names:
         preferred_set = {str(name) for name in preferred_blocker_names}
@@ -3320,9 +5243,31 @@ def execute_local_clear(
             "blocker": ",".join(uncertain_blockers),
             "pushes": [],
         }
-    shape_runner.print_stage("local clear recovery", {"target": "HOME"})
-    eval_shapes.move_to(mujoco, model, data, eval_shapes.HOME, viewer=viewer)
-    eval_shapes.settle(mujoco, model, data, steps=30, viewer=viewer)
+    recovery = recover_to_home_from_observation(
+        mujoco,
+        model,
+        data,
+        scan,
+        viewer=viewer,
+    )
+    shape_runner.print_stage(
+        "local clear recovery",
+        {
+            "target": "HOME",
+            "success": recovery.get("success", False),
+            "route": recovery.get("route_mode") or "-",
+            "contacts": ";".join(recovery.get("contacts", [])) or "-",
+            "max_object_motion": f"{float(recovery.get('max_object_displacement', 0.0)):.4f}",
+            "reason": recovery.get("reason", "unknown"),
+        },
+    )
+    if not recovery.get("success", False):
+        return False, {
+            "reason": "local_clear_recovery_unavailable",
+            "detail": recovery,
+            "blocker": blockers[0].name,
+            "pushes": [],
+        }
     target_center = sparse_target_workspace_anchor(target_points)
     clutter = list(scan.get("clutter", []))
     if not target_visible:
@@ -3335,7 +5280,10 @@ def execute_local_clear(
             surveyed_conservative_push_names(scan, clutter)
         )
     push_group = push_clearance.select_adjacent_large_push_group(blockers, clutter)
-    excluded_edges: dict[str, set[str]] = {blocker.name: set() for blocker in blockers}
+    excluded_edges: dict[str, set[str]] = {
+        blocker.name: set((excluded_push_edges or {}).get(blocker.name, set()))
+        for blocker in blockers
+    }
     if push_group is not None:
         excluded_edges.setdefault(push_group.contact.name, set())
         shape_runner.print_stage(
@@ -3367,7 +5315,7 @@ def execute_local_clear(
             # still use the conservative reveal planner.
             # 稀疏但非空的目标点云已经足以锚定 60 mm 工作区。整体推动应让
             # 两个占用共同退出该工作区；只有目标完全不可见时才使用阴影揭露规则。
-            group_target_located = target_center is not None
+            group_target_located = bool(target_visible)
             group_conservative, group_readiness = group_push_readiness_audit(
                 scan,
                 push_group.members,
@@ -3478,6 +5426,16 @@ def execute_local_clear(
                     "blocker": blocker.name,
                     "attempt": f"{attempt_index + 1}/{max_attempts}",
                     "reason": diagnostics.get("reason", "candidate_filters_exhausted"),
+                    "contact_fallback": (
+                        "fixed_root->fixed_pad"
+                        if diagnostics.get("root_to_pad_fallback", False)
+                        else "-"
+                    ),
+                    "root_fallback_trigger": diagnostics.get(
+                        "root_fallback_trigger",
+                        "-",
+                    ),
+                    "fallback_outcome": diagnostics.get("fallback_outcome", "-"),
                     "ik_tested": diagnostics.get("tested_ik_configurations", 0),
                     "blocked_edges": ",".join(
                         f"{edge}:{reason}" for edge, reason in diagnostics.get("blocked_edges", {}).items()
@@ -3489,12 +5447,23 @@ def execute_local_clear(
                     )
                     or "-",
                     "ik_feasible": len(diagnostics.get("feasible_ik_attempts", [])),
+                    "best_ik": diagnostics.get("best_ik_by_edge", {}),
+                    "feasible_ik_details": diagnostics.get(
+                        "feasible_ik_attempts", []
+                    ),
+                    "workspace_directions": diagnostics.get("direction_details", {}),
                 },
             )
         if selected is None:
             break
 
         blocker, plan, strategy = selected
+        selected_diagnostics = diagnostics_by_blocker.get(blocker.name, {})
+        if not selected_diagnostics and plan.group_members:
+            selected_diagnostics = diagnostics_by_blocker.get(
+                "group:" + "+".join(plan.group_members),
+                {},
+            )
         shape_runner.print_stage(
             "local clear push",
             {
@@ -3504,6 +5473,17 @@ def execute_local_clear(
                 "attempt": f"{attempt_index + 1}/{max_attempts}",
                 "strategy": plan.strategy,
                 "contact_mode": plan.contact_mode,
+                "contact_fallback": (
+                    "fixed_root->fixed_pad"
+                    if selected_diagnostics.get("root_to_pad_fallback", False)
+                    else "-"
+                ),
+                "root_fallback_trigger": selected_diagnostics.get(
+                    "root_fallback_trigger",
+                    "-",
+                ),
+                "contact_height": f"{plan.height - cfg.PLAT_TOP:.3f}",
+                "blocker_height": f"{plan.blocker_height_estimate:.3f}",
                 "edge": plan.edge,
                 "shove_distance": f"{plan.shove_distance:.3f}" if plan.shove_distance is not None else "-",
                 "incremental": plan.incremental,
@@ -3543,11 +5523,13 @@ def execute_local_clear(
                 "direction": np.round(plan.direction, 3).tolist(),
                 "approach_gap": f"{plan.approach_gap:.3f}" if plan.approach_gap is not None else "-",
                 "approach_lift": f"{plan.approach_lift:.3f}" if plan.approach_lift is not None else "-",
+                "high_approach_mode": plan.high_approach_mode,
                 "waypoint_errors": [round(float(err), 4) for err in (plan.waypoint_errors or ())],
                 "blocked_edges": ",".join(f"{edge}:{reason}" for edge, reason in plan.blocked_edges.items()) or "-",
             },
         )
         result = push_clearance.execute_push_plan(mujoco, model, data, plan, blocker.geom_id, viewer=viewer)
+        result["pre_push_recovery"] = recovery
         attempted_results.append(result)
         shape_runner.print_stage(
             "local clear result",
@@ -3561,6 +5543,35 @@ def execute_local_clear(
                 "contacts": ";".join(str(item) for item in result.get("contacts", [])) or "-",
                 "approach_force": result.get("approach_force", 0.0),
                 "push_force": result.get("push_force", 0.0),
+                "motion_risk": (
+                    f"{result.get('push_motion_risk'):.3f}"
+                    if result.get("push_motion_risk") is not None
+                    else "-"
+                ),
+                "leverage_ratio": (
+                    f"{result.get('push_leverage_ratio'):.3f}"
+                    if result.get("push_leverage_ratio") is not None
+                    else "-"
+                ),
+                "advance_profile": (
+                    f"{result.get('push_start_advance'):.3f}/"
+                    f"{result.get('push_contact_advance'):.3f}/"
+                    f"{result.get('push_minimum_advance'):.3f}"
+                    if result.get("push_start_advance") is not None
+                    else "-"
+                ),
+                "contact_ramp": (
+                    f"{result.get('push_contact_ramp_distance'):.3f}"
+                    if result.get("push_contact_ramp_distance") is not None
+                    else "-"
+                ),
+                "effort_profile": (
+                    f"{result.get('push_loading_ratio'):.3f}/"
+                    f"{result.get('push_loading_delta'):.3f}/"
+                    f"{result.get('push_loading_relax_blend'):.3f}"
+                    if result.get("push_loading_ratio") is not None
+                    else "-"
+                ),
                 "motion_state": result.get("motion_state", "unobserved"),
                 "lag_bound": (
                     f"{result.get('lag_bound'):.3f}"
@@ -3794,6 +5805,11 @@ def execute_blocker_relocation(
         pose = np.eye(4, dtype=np.float64)
         pose[:3, 3] = np.median(occupancy.robust_points, axis=0)
         blocker_cloud = point_cloud(occupancy.robust_points)
+        other_occupancies = [
+            item.occupancy
+            for item in all_clutter
+            if item.name != blocker.name and item.occupancy is not None
+        ]
         candidate_jaws: list[np.ndarray] = []
         try:
             grasp_poses = shape_runner.graspnet_candidates(session, blocker_cloud, pose, args.thinkgrasp_root)
@@ -3804,15 +5820,11 @@ def execute_blocker_relocation(
                 grasp_poses,
                 occupancy.robust_points,
                 args,
+                (planning_keepout, *other_occupancies),
             )
             candidate_jaws = [choice.jaw for choice in ranked[:12] if choice.feasible]
         except (RuntimeError, ValueError) as exc:
             diagnostics[blocker.name] = {"graspnet": str(exc), "fallback": "obb_axes"}
-        other_occupancies = [
-            item.occupancy
-            for item in all_clutter
-            if item.name != blocker.name and item.occupancy is not None
-        ]
         reachability = blocker_relocation_execution.make_reachability_checker(
             mujoco,
             model,
@@ -3993,6 +6005,132 @@ def select_clearable_blocker(
     return None, rejections
 
 
+def clearable_blocker_candidates(
+    scan: dict[str, object],
+    ranked: list[tuple[object, object]],
+) -> tuple[list[tuple[object, object, bool, str]], list[dict[str, object]]]:
+    """Return every gate-approved blocker in policy rank order.
+
+    Inputs / 输入:
+        ``scan`` is the latest observation-only scene state. ``ranked`` contains
+        blocker/action pairs ordered by unresolved-shadow relevance.
+        ``scan`` 为最新纯观测场景状态；``ranked`` 按未解析阴影关联度排序。
+
+    Outputs / 输出:
+        Eligible candidates and occupancy-gate rejections. This function only
+        evaluates observed geometry; it neither executes motion nor persists a
+        blacklist across rescans.
+        返回可执行候选及占用门控拒绝记录；不执行运动，也不会跨重扫永久拉黑。
+    """
+
+    candidates: list[tuple[object, object, bool, str]] = []
+    rejections: list[dict[str, object]] = []
+    for blocker, assessment in ranked:
+        conservative_ready, conservative_reason = hidden_target_conservative_push_readiness(
+            scan,
+            blocker,
+        )
+        occupancy = getattr(blocker, "occupancy", None)
+        if occupancy is None or not bool(getattr(occupancy, "uncertain", False)) or conservative_ready:
+            candidates.append(
+                (
+                    blocker,
+                    assessment,
+                    conservative_ready,
+                    conservative_reason,
+                )
+            )
+            continue
+        assessment_log = assessment.to_log()
+        rejections.append(
+            {
+                "blocker": str(blocker.name),
+                "reason": "blocker_occupancy_uncertain",
+                "gate_reason": conservative_reason,
+                "support_ratio": assessment_log.get("support_ratio"),
+                "assessment": assessment_log,
+            }
+        )
+    return candidates, rejections
+
+
+def alternate_blocker_geometry_gate(
+    scan: dict[str, object],
+    blocker_name: str,
+    candidate_index: int,
+) -> dict[str, object]:
+    """Require targeted geometry verification before acting on an alternate blocker.
+
+    Inputs / 输入:
+        The latest observation-only scan, the blocker's segmentation name, and
+        its zero-based position in the current clear-action ranking.
+        输入最新的纯观测扫描、障碍名和它在本轮清障排序中的序号。
+
+    Outputs / 输出:
+        A serializable gate record. The first blocker keeps the existing
+        planning-failure-triggered refinement path. Every later blocker must
+        have a targeted refinement record for the current scan. If that rescan
+        still cannot establish sufficient geometry, physical action is denied.
+        返回可记录的门控结果。首选障碍仍沿用“规划失败后补扫”逻辑；
+        从第二个障碍开始，必须存在针对该障碍的定向补扫记录。若补扫后
+        几何仍不充分，则拒绝任何物理清障动作。
+    """
+
+    if (
+        candidate_index <= 0
+        or not bool(getattr(cfg, "PREPUSH_BLOCKER_REFINEMENT_ENABLED", False))
+        or not scan.get("_raw_view_outputs")
+    ):
+        return {
+            "blocker": str(blocker_name),
+            "candidate_index": int(candidate_index),
+            "geometry_evidence": {"available": False, "sufficient": False},
+            "allowed": True,
+            "request_refinement": False,
+            "reason": "not_required",
+        }
+
+    evidence = active_view_planning.blocker_geometry_evidence(scan, blocker_name)
+    base = {
+        "blocker": str(blocker_name),
+        "candidate_index": int(candidate_index),
+        "geometry_evidence": evidence,
+    }
+    refinement_records = dict(
+        scan.get("blocker_geometry_refinement_records", {}) or {}
+    )
+    refinement = dict(
+        refinement_records.get(str(blocker_name), {})
+        or scan.get("blocker_geometry_refinement", {})
+        or {}
+    )
+    refined_this_blocker = bool(refinement.get("requested", False)) and str(
+        refinement.get("blocker", "")
+    ) == str(blocker_name)
+    if not refined_this_blocker:
+        return {
+            **base,
+            "allowed": False,
+            "request_refinement": True,
+            "reason": "alternate_blocker_requires_targeted_geometry_verification",
+        }
+    if not bool(evidence.get("sufficient", False)):
+        return {
+            **base,
+            "allowed": False,
+            "request_refinement": False,
+            "reason": "alternate_blocker_geometry_incomplete_after_refinement",
+            "refinement": refinement,
+        }
+    return {
+        **base,
+        "allowed": True,
+        "request_refinement": False,
+        "reason": "alternate_blocker_geometry_verified",
+        "refinement": refinement,
+    }
+
+
 def execute_size_aware_clear(
     mujoco,
     model,
@@ -4002,6 +6140,7 @@ def execute_size_aware_clear(
     graspnet_class=None,
     preferred_blocker_names: list[str] | None = None,
     prefer_push: bool = False,
+    excluded_push_edges: dict[str, set[str]] | None = None,
     viewer=None,
 ) -> tuple[bool, dict[str, object]]:
     """Execute push or relocation according to observed blocker geometry.
@@ -4030,7 +6169,7 @@ def execute_size_aware_clear(
     """
 
     reveal_search = bool(scan.get("space_search", {}).get("reveal_required", False))
-    target_visible = len(np.asarray(scan.get("target_points", np.empty((0, 3))))) >= 3 and not reveal_search
+    target_visible = target_workspace_clear_ready(scan, args)
     blockers = list(scan.get("grasp_blockers", [])) if target_visible else []
     if preferred_blocker_names:
         preferred_set = {str(name) for name in preferred_blocker_names}
@@ -4050,7 +6189,7 @@ def execute_size_aware_clear(
             "relocations": [],
         }
 
-    selected, blocker_rejections = select_clearable_blocker(scan, ranked)
+    candidates, blocker_rejections = clearable_blocker_candidates(scan, ranked)
     for rejection in blocker_rejections:
         shape_runner.print_stage(
             "clear action unavailable",
@@ -4062,7 +6201,7 @@ def execute_size_aware_clear(
                 "action": "try_next_ranked_blocker",
             },
         )
-    if selected is None:
+    if not candidates:
         return False, {
             "reason": "blocker_occupancy_uncertain",
             "detail": blocker_rejections,
@@ -4071,114 +6210,260 @@ def execute_size_aware_clear(
             "pushes": [],
             "relocations": [],
         }
-    blocker, assessment, conservative_ready, conservative_reason = selected
-    force_push_first = bool(prefer_push) and not (
-        reveal_search
-        and bool(getattr(cfg, "TARGET_SEARCH_RESPECT_SIZE_AWARE_ACTION", True))
-    )
-    if conservative_ready:
-        _, raw_metrics = blocker_action_policy.conservative_raw_push_stability(blocker.occupancy)
-        shape_runner.print_stage(
-            "conservative search push",
-            {
-                "blocker": blocker.name,
-                "reason": conservative_reason,
-                "source_views": len(blocker.occupancy.source_views),
-                "observed_points": len(blocker.occupancy.raw_points),
-                "geometry": "raw_rgbd_bounds",
-                "raw_support_ratio": f"{float(raw_metrics['support_ratio']):.3f}",
-            },
-        )
-    if conservative_ready:
-        # The survey-gated raw-bounds gate has already established that this is
-        # a large, broad-support blocker. Continue pushing after a partial shove
-        # instead of switching to a grasp relocation based on the uncertain OBB.
-        # raw-bounds 门控已证明这是宽底大障碍；短推后应继续推，
-        # 不得因不可信 OBB 的 relocate 建议改为搬运。
-        actions = ["push"]
-    elif force_push_first:
-        actions = ["push"]
-        fallback = assessment.fallback_action or assessment.preferred_action
-        if fallback == "relocate":
-            actions.append("relocate")
-    elif cfg.SIZE_AWARE_CLEAR_ACTIONS:
-        actions = [assessment.preferred_action]
-        if assessment.fallback_action and assessment.fallback_action not in actions:
-            actions.append(assessment.fallback_action)
-    else:
-        actions = ["push", "relocate"]
-    shape_runner.print_stage("clear action decision", assessment.to_log())
 
     accumulated_pushes: list[dict[str, object]] = []
     accumulated_relocations: list[dict[str, object]] = []
     failures: list[dict[str, object]] = []
-    for action in actions:
-        if action == "push":
-            # Only hand the blocker that passed the observation-confidence
-            # gate to the motion executor. Passing the original preferred list
-            # here reintroduced earlier rejected blockers inside
-            # ``execute_local_clear`` and could veto the valid selection.
-            # 只把已经通过观测置信度门控的障碍交给运动执行器。若继续传入
-            # 原始首选列表，前面已拒绝的不确定障碍会在 execute_local_clear
-            # 中重新出现并错误否决当前合法候选。
-            push_blocker_names = [blocker.name]
-            acted, result = execute_local_clear(
-                mujoco,
-                model,
-                data,
-                scan,
-                args,
-                preferred_blocker_names=push_blocker_names,
-                viewer=viewer,
-            )
-            accumulated_pushes.extend(result.get("pushes", []))
-            kind = "search_push" if not target_visible else "push"
-        elif action == "relocate":
-            if graspnet_class is None:
-                _, graspnet_class = bridge.load_thinkgrasp(args.thinkgrasp_root)
-            acted, result = execute_blocker_relocation(
-                mujoco,
-                model,
-                data,
-                scan,
-                args,
-                graspnet_class,
-                preferred_blocker_names=[blocker.name],
-                viewer=viewer,
-            )
-            accumulated_relocations.extend(result.get("relocations", []))
-            kind = "search_relocation" if not target_visible else "relocation"
-        else:
-            continue
-        if acted:
-            acted_blocker_name = str(result.get("blocker", blocker.name))
-            acted_assessment = next(
-                (item_assessment for item, item_assessment in ranked if item.name == acted_blocker_name),
-                assessment,
-            )
-            return True, {
-                **result,
-                "kind": kind,
-                "blocker": acted_blocker_name,
-                "assessment": acted_assessment.to_log(),
-                "pushes": accumulated_pushes,
-                "relocations": accumulated_relocations,
-            }
-        failures.append({"action": action, "reason": result.get("reason"), "detail": result.get("detail")})
-        shape_runner.print_stage(
-            "clear action fallback",
-            {
+    alternate_enabled = bool(
+        getattr(cfg, "ALTERNATE_BLOCKER_ON_PLANNING_FAILURE", False)
+    )
+    candidate_limit = len(candidates) if alternate_enabled else 1
+    for candidate_index, (
+        blocker,
+        assessment,
+        conservative_ready,
+        conservative_reason,
+    ) in enumerate(candidates[:candidate_limit]):
+        geometry_gate = alternate_blocker_geometry_gate(
+            scan,
+            blocker.name,
+            candidate_index,
+        )
+        if not bool(geometry_gate["allowed"]):
+            failure = {
                 "blocker": blocker.name,
-                "failed_action": action,
-                "reason": result.get("reason", "unavailable"),
-                "next": actions[len(failures)] if len(failures) < len(actions) else "-",
+                "action": "geometry_verification",
+                "reason": geometry_gate["reason"],
+                "detail": geometry_gate,
+                "planning_diagnostics": {},
+            }
+            failures.append(failure)
+            shape_runner.print_stage(
+                "alternate blocker geometry gate",
+                {
+                    "blocker": blocker.name,
+                    "candidate_index": candidate_index,
+                    "reason": geometry_gate["reason"],
+                    "sufficient": geometry_gate["geometry_evidence"].get(
+                        "sufficient", False
+                    ),
+                    "action": (
+                        "targeted_rgbd_rescan"
+                        if geometry_gate["request_refinement"]
+                        else "reject_physical_action"
+                    ),
+                },
+            )
+            if bool(geometry_gate["request_refinement"]):
+                return False, {
+                    "reason": "blocker_geometry_refinement_required",
+                    "detail": failures,
+                    "blocker": blocker.name,
+                    "assessment": assessment.to_log(),
+                    "geometry_evidence": geometry_gate["geometry_evidence"],
+                    "geometry_refinement_trigger": (
+                        "alternate_blocker_selected_without_targeted_geometry_verification"
+                    ),
+                    "force_geometry_refinement": True,
+                    "planning_failures": failures,
+                    "pushes": accumulated_pushes,
+                    "relocations": accumulated_relocations,
+                }
+            next_blocker = (
+                candidates[candidate_index + 1][0].name
+                if candidate_index + 1 < candidate_limit
+                else "-"
+            )
+            shape_runner.print_stage(
+                "alternate blocker",
+                {
+                    "failed_blocker": blocker.name,
+                    "reason": geometry_gate["reason"],
+                    "next_blocker": next_blocker,
+                    "rescan_after_success": True,
+                },
+            )
+            continue
+        force_push_first = bool(prefer_push) and not (
+            reveal_search
+            and bool(getattr(cfg, "TARGET_SEARCH_RESPECT_SIZE_AWARE_ACTION", True))
+        )
+        if conservative_ready:
+            _, raw_metrics = blocker_action_policy.conservative_raw_push_stability(blocker.occupancy)
+            shape_runner.print_stage(
+                "conservative search push",
+                {
+                    "blocker": blocker.name,
+                    "reason": conservative_reason,
+                    "source_views": len(blocker.occupancy.source_views),
+                    "observed_points": len(blocker.occupancy.raw_points),
+                    "geometry": "raw_rgbd_bounds",
+                    "raw_support_ratio": f"{float(raw_metrics['support_ratio']):.3f}",
+                },
+            )
+            # A surveyed broad-support blocker stays on the push path even when
+            # its uncertain OBB suggests relocation.
+            actions = ["push"]
+        elif force_push_first:
+            actions = ["push"]
+            fallback = assessment.fallback_action or assessment.preferred_action
+            if fallback == "relocate":
+                actions.append("relocate")
+        elif cfg.SIZE_AWARE_CLEAR_ACTIONS:
+            actions = [assessment.preferred_action]
+            if assessment.fallback_action and assessment.fallback_action not in actions:
+                actions.append(assessment.fallback_action)
+        else:
+            actions = ["push", "relocate"]
+        shape_runner.print_stage("clear action decision", assessment.to_log())
+
+        candidate_failures: list[dict[str, object]] = []
+        for action_index, action in enumerate(actions):
+            if action == "push":
+                acted, result = execute_local_clear(
+                    mujoco,
+                    model,
+                    data,
+                    scan,
+                    args,
+                    preferred_blocker_names=[blocker.name],
+                    excluded_push_edges=excluded_push_edges,
+                    viewer=viewer,
+                )
+                new_pushes = list(result.get("pushes", []))
+                accumulated_pushes.extend(new_pushes)
+                new_relocations: list[dict[str, object]] = []
+                kind = "search_push" if not target_visible else "push"
+            elif action == "relocate":
+                if graspnet_class is None:
+                    _, graspnet_class = bridge.load_thinkgrasp(args.thinkgrasp_root)
+                acted, result = execute_blocker_relocation(
+                    mujoco,
+                    model,
+                    data,
+                    scan,
+                    args,
+                    graspnet_class,
+                    preferred_blocker_names=[blocker.name],
+                    viewer=viewer,
+                )
+                new_relocations = list(result.get("relocations", []))
+                accumulated_relocations.extend(new_relocations)
+                new_pushes = []
+                kind = "search_relocation" if not target_visible else "relocation"
+            else:
+                continue
+            if acted:
+                acted_blocker_name = str(result.get("blocker", blocker.name))
+                acted_assessment = next(
+                    (item_assessment for item, item_assessment in ranked if item.name == acted_blocker_name),
+                    assessment,
+                )
+                return True, {
+                    **result,
+                    "kind": kind,
+                    "blocker": acted_blocker_name,
+                    "assessment": acted_assessment.to_log(),
+                    "previous_blocker_failures": failures,
+                    "pushes": accumulated_pushes,
+                    "relocations": accumulated_relocations,
+                }
+
+            failure = {
+                "blocker": blocker.name,
+                "action": action,
+                "reason": result.get("reason"),
+                "detail": result.get("detail"),
+                "planning_diagnostics": result.get("planning_diagnostics", {}),
+            }
+            candidate_failures.append(failure)
+            # Any failed execution attempt makes the observation state unsafe to
+            # reuse. Whether the object actually moved is deliberately not
+            # inferred from MuJoCo body pose: that value is offline telemetry.
+            # Planning-only failures return no action record and may safely fall
+            # through to another blocker. Interrupted actions that completed a
+            # guarded retreat are returned as ``acted`` by the executor and are
+            # handled by the caller's mandatory RGB-D rescan.
+            #
+            # 任何失败的物理执行都会使当前观测状态不再适合继续规划。这里刻意
+            # 不读取 MuJoCo 物体位姿；它只属于离线遥测。纯规划失败没有动作记录，
+            # 可以换下一个障碍。若中断动作已安全回撤，执行器会以 ``acted`` 返回，
+            # 由外层强制 RGB-D 重扫。
+            execution_attempted = bool(new_pushes or new_relocations)
+            if execution_attempted:
+                failures.extend(candidate_failures)
+                return False, {
+                    "reason": "clear_action_interrupted_without_safe_rescan",
+                    "detail": failures,
+                    "blocker": blocker.name,
+                    "assessment": assessment.to_log(),
+                    "pushes": accumulated_pushes,
+                    "relocations": accumulated_relocations,
+                }
+            refinement_state = dict(
+                scan.get("blocker_geometry_refinement", {}) or {}
+            )
+            geometry_evidence = active_view_planning.blocker_geometry_evidence(
+                scan,
+                blocker.name,
+            )
+            if (
+                action == "push"
+                and bool(
+                    getattr(cfg, "PREPUSH_BLOCKER_REFINEMENT_ENABLED", False)
+                )
+                and bool(scan.get("_raw_view_outputs"))
+                and not refinement_state.get("requested", False)
+                and not geometry_evidence.get("sufficient", False)
+                and str(result.get("reason", ""))
+                in {
+                    "local_clear_unavailable",
+                    "blocker_occupancy_uncertain",
+                }
+            ):
+                return False, {
+                    "reason": "blocker_geometry_refinement_required",
+                    "detail": candidate_failures,
+                    "blocker": blocker.name,
+                    "assessment": assessment.to_log(),
+                    "geometry_evidence": geometry_evidence,
+                    "planning_failures": candidate_failures,
+                    "pushes": accumulated_pushes,
+                    "relocations": accumulated_relocations,
+                }
+            next_action = actions[action_index + 1] if action_index + 1 < len(actions) else "-"
+            shape_runner.print_stage(
+                "clear action fallback",
+                {
+                    "blocker": blocker.name,
+                    "failed_action": action,
+                    "reason": result.get("reason", "unavailable"),
+                    "next": next_action,
+                },
+            )
+
+        failures.extend(candidate_failures)
+        next_blocker = (
+            candidates[candidate_index + 1][0].name
+            if candidate_index + 1 < candidate_limit
+            else "-"
+        )
+        shape_runner.print_stage(
+            "alternate blocker",
+            {
+                "failed_blocker": blocker.name,
+                "reason": "all_actions_unavailable_before_execution",
+                "next_blocker": next_blocker,
+                "rescan_after_success": True,
             },
         )
     return False, {
         "reason": "clear_action_unavailable",
         "detail": failures,
-        "blocker": blocker.name,
-        "assessment": assessment.to_log(),
+        "blocker": candidates[0][0].name,
+        "assessment": candidates[0][1].to_log(),
+        "attempted_blockers": [item[0].name for item in candidates[:candidate_limit]],
+        "planning_failures": failures,
         "pushes": accumulated_pushes,
         "relocations": accumulated_relocations,
     }
@@ -4256,8 +6541,9 @@ def run(argv: Sequence[str] | None = None) -> int:
            扫描与主动补扫，直到目标可用或需要搜索清障。
         4. Generate, rank, and execute grasp candidates with bounded retries.
            生成、排序并在有限预算内执行抓取候选。
-        5. If needed, push/relocate one blocker, rescan, and replan.
-           必要时推动或搬移一个障碍，然后重扫与重规划。
+        5. If needed, push/relocate one blocker, remember the explored blocker,
+           rescan, and replan from fresh geometry.
+           必要时推动或搬移一个障碍，记录已探索障碍，再用新几何重扫与重规划。
         6. Audit the whole episode, write optional JSON/media, and return status.
            审计整个回合，写出可选 JSON/录像，并返回状态。
     """
@@ -4271,13 +6557,32 @@ def run(argv: Sequence[str] | None = None) -> int:
     args.thinkgrasp_root = args.thinkgrasp_root.expanduser().resolve()
     eval_shapes.apply_runtime_params(args)
 
-    if args.seed is not None:
-        np.random.seed(args.seed)
+    # Keep legacy geometric sampling reproducible even when the caller only
+    # supplies an environment seed. The safe-roadmap PRM uses its own local,
+    # request-derived Generator and is therefore independent of this stream.
+    # 即使调用者只给出环境种子，也使旧几何采样保持可复现。
+    # safe-roadmap PRM 使用独立的、由当前请求派生的 Generator。
+    runtime_seed = (
+        int(args.seed)
+        if args.seed is not None
+        else int(args.scene_seed) if args.scene_seed is not None else 0
+    )
+    np.random.seed(runtime_seed)
+    args.runtime_seed = runtime_seed
 
     case_name, xml_path = resolve_scene_xml(args)
     mujoco = bridge.require_mujoco()
     Graspnet = None
     model, data = load_scene(mujoco, xml_path)
+    platform_x, platform_y = configure_runtime_platform_bounds(mujoco, model)
+    shape_runner.print_stage(
+        "platform bounds",
+        {
+            "x": f"[{platform_x[0]:.3f},{platform_x[1]:.3f}]",
+            "y": f"[{platform_y[0]:.3f},{platform_y[1]:.3f}]",
+            "source": "mjcf_platform_geom",
+        },
+    )
     args.preclose_extra_geom_ids = clutter_geom_ids(model)
     record_timing(
         timings,
@@ -4315,6 +6620,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             every=args.record_every,
             show_collision=args.show_collision,
             show_point_cloud=args.point_cloud_overlay,
+            synchronize_sim_time=args.record_sim_time,
         )
         viewer = recorder
         recorder.update_stage(
@@ -4354,12 +6660,26 @@ def run(argv: Sequence[str] | None = None) -> int:
         views: list[dict[str, object]] = []
         cloud = None
         pending_clear: dict[str, object] | None = None
+        pending_blocker_refinement: dict[str, object] | None = None
+        blocker_refinement_attempts: dict[str, int] = {}
+        blocker_refinement_history: list[dict[str, object]] = []
+        blocker_refinement_records: dict[str, dict[str, object]] = {}
+        offline_obb_audit_history: list[dict[str, object]] = []
         reactive_active_rescans = 0
+        search_clear_completed_counts: dict[str, int] = {}
+        search_clear_history: list[dict[str, object]] = []
+        search_clear_cooldown: set[str] = set()
+        zero_motion_push_edge_exclusions: dict[str, set[str]] = {}
+        scene_epoch = 0
+        coverage_before_first_physical_action: float | None = None
+        zero_motion_recoveries = 0
         max_cycles = max(1, int(args.max_scene_actions) + int(args.max_grasp_attempts) + 4)
         for cycle in range(max_cycles):
             # Stage 4 / 阶段 4：每轮都从最新 RGB-D 观测重建规划状态。
             args.failed_candidate_signatures = failed_candidate_signatures
             perception_started_at = time.perf_counter()
+            active_refinement_request = pending_blocker_refinement
+            pending_blocker_refinement = None
             try:
                 scan = perceive_easy_scene(
                     mujoco,
@@ -4367,10 +6687,17 @@ def run(argv: Sequence[str] | None = None) -> int:
                     data,
                     args,
                     viewer=viewer,
-                    scene_epoch=cycle,
+                    scene_epoch=scene_epoch,
                     revisit_views=(
                         pending_clear.get("target_revisit_views")
                         if pending_clear is not None
+                        else None
+                    ),
+                    blocker_refinement_request=active_refinement_request,
+                    stationary_prior_scan=(
+                        pending_clear.get("stationary_prior_scan")
+                        if pending_clear is not None
+                        and not bool(pending_clear.get("scene_changed", True))
                         else None
                     ),
                 )
@@ -4405,6 +6732,64 @@ def run(argv: Sequence[str] | None = None) -> int:
                 visible_points=int(scan["visible_point_count"]),
                 active_views=len(scan.get("active_view_debug", [])),
             )
+            refinement_record = dict(
+                scan.get("blocker_geometry_refinement", {}) or {}
+            )
+            if refinement_record.get("requested", False):
+                blocker_refinement_history.append(
+                    {"cycle": cycle + 1, **refinement_record}
+                )
+                refinement_blocker = str(refinement_record.get("blocker", ""))
+                if refinement_blocker:
+                    blocker_refinement_records[refinement_blocker] = {
+                        "cycle": cycle + 1,
+                        "scene_epoch": scene_epoch,
+                        **refinement_record,
+                    }
+            # Keep one verification record per blocker for the unchanged scene.
+            # A later blocker's rescan must not erase an earlier rejection.
+            # 当前场景内逐障碍保存补扫结果，后一个障碍的补扫
+            # 不得覆盖前一个障碍的验证结论。
+            scan["blocker_geometry_refinement_records"] = dict(
+                blocker_refinement_records
+            )
+            offline_obb_audit_history.append(
+                {
+                    "cycle": cycle + 1,
+                    "after_blocker_refinement": bool(
+                        refinement_record.get("performed", False)
+                    ),
+                    **offline_observed_obb_audit(
+                        mujoco,
+                        model,
+                        data,
+                        scan,
+                    ),
+                }
+            )
+            if scan.get("scan_failure_reason") == "dynamic_coverage_unreachable":
+                survey = dict(scan.get("environment_survey", {}) or {})
+                info = {
+                    "reason": "dynamic_coverage_unreachable",
+                    "environment_survey": survey,
+                    "coverage_before_first_physical_action": None,
+                    "target_finger_contacts": 0,
+                    "non_target_robot_contacts": [],
+                    "non_target_motion_failures": [],
+                    "pushes": all_pushes,
+                    "relocations": all_relocations,
+                    "zero_motion_recoveries": zero_motion_recoveries,
+                }
+                shape_runner.print_stage(
+                    "failed",
+                    {
+                        "reason": info["reason"],
+                        "accounted": f"{float(survey.get('coverage_ratio', 0.0)):.3f}",
+                        "required": f"{float(cfg.GLOBAL_ACCOUNTED_COVERAGE_GOAL):.3f}",
+                        "fixed_fallback": "forbidden",
+                    },
+                )
+                break
             cloud = scan["cloud"]
             target_pose = scan["target_pose"]
             target_points = np.asarray(scan["target_points"], dtype=np.float64)
@@ -4414,7 +6799,26 @@ def run(argv: Sequence[str] | None = None) -> int:
             )
             visible_points = int(scan["visible_point_count"])
             views = list(scan.get("views", []))
-            target_ready = len(target_points) >= int(args.min_target_points)
+            target_evidence = target_observation_ready(scan, args)
+            target_ready = bool(target_evidence["ready"])
+            scan["grasp_ready_target_evidence"] = target_evidence
+            if args.workspace_scan_policy == "dynamic_only":
+                survey = dict(scan.get("environment_survey", {}) or {})
+                pre_action_coverage = float(survey.get("coverage_ratio", 0.0) or 0.0)
+                if not bool(survey.get("survey_ready", survey.get("coverage_met", False))):
+                    info = {
+                        "reason": "physical_action_before_survey_gate",
+                        "coverage_before_first_physical_action": pre_action_coverage,
+                        "environment_survey": survey,
+                        "target_finger_contacts": 0,
+                        "non_target_robot_contacts": [],
+                        "non_target_motion_failures": [],
+                        "pushes": all_pushes,
+                        "relocations": all_relocations,
+                    }
+                    break
+                if coverage_before_first_physical_action is None:
+                    coverage_before_first_physical_action = pre_action_coverage
             if pending_clear is not None and str(pending_clear.get("kind", "")).startswith("search_"):
                 required_blockers = {
                     str(name)
@@ -4435,6 +6839,71 @@ def run(argv: Sequence[str] | None = None) -> int:
                         "missing_blockers": ",".join(missing_blockers) or "-",
                     },
                 )
+                if missing_blockers:
+                    # A moved blocker may leave every pre-clear revisit view.
+                    # Before declaring its motion unverifiable, run one fresh
+                    # online-only workspace survey. This rebuilds occupancy
+                    # from current RGB-D evidence and never enters fixed env_*
+                    # poses or performs another physical action.
+                    #
+                    # 被推动的障碍可能离开所有清障前重访视锥。在判定
+                    # “运动无法验证”前，执行一次全新的纯在线工作区
+                    # 普查；不使用 env_* 预设视角，也不执行物理动作。
+                    verification_args = argparse.Namespace(**vars(args))
+                    verification_args.workspace_scan_policy = "dynamic_only"
+                    verification_args.max_active_views = 0
+                    verification_scan = perceive_easy_scene(
+                        mujoco,
+                        model,
+                        data,
+                        verification_args,
+                        viewer=viewer,
+                        scene_epoch=scene_epoch,
+                    )
+                    verification_survey = dict(
+                        verification_scan.get("environment_survey", {}) or {}
+                    )
+                    verification_observed = {
+                        str(item.name)
+                        for item in verification_scan.get("clutter", [])
+                    }
+                    verification_missing = sorted(
+                        required_blockers - verification_observed
+                    )
+                    shape_runner.print_stage(
+                        "post-clear dynamic verification",
+                        {
+                            "accounted": (
+                                f"{float(verification_survey.get('coverage_ratio', 0.0)):.3f}"
+                            ),
+                            "views": int(
+                                verification_survey.get("successful_dynamic_views", 0)
+                            ),
+                            "clutter_seen": len(verification_observed),
+                            "missing_blockers": ",".join(verification_missing) or "-",
+                            "fixed_fallback": "forbidden",
+                        },
+                    )
+                    if not verification_missing:
+                        scan = verification_scan
+                        cloud = scan["cloud"]
+                        target_pose = scan["target_pose"]
+                        target_points = np.asarray(
+                            scan["target_points"], dtype=np.float64
+                        )
+                        planning_target_points = np.asarray(
+                            scan.get("planning_target_points", target_points),
+                            dtype=np.float64,
+                        )
+                        visible_points = int(scan["visible_point_count"])
+                        views = list(scan.get("views", []))
+                        target_evidence = target_observation_ready(scan, args)
+                        target_ready = bool(target_evidence["ready"])
+                        scan["grasp_ready_target_evidence"] = target_evidence
+                        observed_blockers = verification_observed
+                        missing_blockers = []
+                    else:
+                        missing_blockers = verification_missing
                 if missing_blockers:
                     info = {
                         "reason": "post_clear_group_member_unobserved",
@@ -4505,7 +6974,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             if not target_ready or reveal_required:
                 # Occluded-space recovery / 遮挡空间恢复：安全补扫耗尽后，
                 # 目标完全不可见或只有不可靠的稀疏点云时，先尝试揭露空间推动。
-                action_count = len(all_pushes) + len(all_relocations)
+                action_count = scene_action_count(all_pushes, all_relocations)
                 if (
                     not cfg.TARGET_SEARCH_CLEAR_ENABLED
                     or args.disable_easy_clear
@@ -4536,16 +7005,58 @@ def run(argv: Sequence[str] | None = None) -> int:
                         "actions": f"{action_count}/{args.max_scene_actions}",
                     },
                 )
+                observed_occluder_order = search_clear_occluder_order(scan, args)
+                memory_enabled = bool(
+                    getattr(cfg, "SEARCH_CLEAR_EXPLORATION_MEMORY_ENABLED", False)
+                )
+                prioritized_occluders = prioritize_search_occluders(
+                    observed_occluder_order,
+                    search_clear_completed_counts if memory_enabled else {},
+                    getattr(args, "force_search_clear_blocker", None),
+                )
+                prioritized_occluders = available_clear_blockers(
+                    prioritized_occluders,
+                    search_clear_cooldown,
+                    zero_motion_recoveries,
+                    int(getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)),
+                )
+                shape_runner.print_stage(
+                    "search exploration memory",
+                    {
+                        "observed": ",".join(observed_occluder_order) or "-",
+                        "prioritized": ",".join(prioritized_occluders) or "-",
+                        "completed": ",".join(
+                            f"{name}:{count}"
+                            for name, count in sorted(search_clear_completed_counts.items())
+                        )
+                        or "-",
+                        "forced": getattr(args, "force_search_clear_blocker", None) or "-",
+                    },
+                )
+                clear_scan = dict(scan)
+                clear_scan["likely_occluders"] = prioritized_occluders
+                if not prioritized_occluders:
+                    info = {
+                        "reason": "zero_motion_recovery_budget_exhausted",
+                        "zero_motion_recoveries": zero_motion_recoveries,
+                        "target_finger_contacts": 0,
+                        "non_target_robot_contacts": [],
+                        "non_target_motion_failures": [],
+                        "pushes": all_pushes,
+                        "relocations": all_relocations,
+                    }
+                    break
                 clear_started_at = time.perf_counter()
                 acted, clear_info = execute_size_aware_clear(
                     mujoco,
                     model,
                     data,
-                    scan,
+                    clear_scan,
                     args,
                     Graspnet,
-                    preferred_blocker_names=list(scan.get("likely_occluders", [])) or None,
+                    preferred_blocker_names=prioritized_occluders or None,
                     prefer_push=True,
+                    excluded_push_edges=zero_motion_push_edge_exclusions,
                     viewer=viewer,
                 )
                 record_timing(
@@ -4560,7 +7071,74 @@ def run(argv: Sequence[str] | None = None) -> int:
                 )
                 all_pushes.extend(clear_info.get("pushes", []))
                 all_relocations.extend(clear_info.get("relocations", []))
+                clear_changed_scene = bool(
+                    any(
+                        push_consumes_scene_action(push)
+                        for push in clear_info.get("pushes", [])
+                    )
+                    or clear_info.get("relocations", [])
+                )
+                if acted and not clear_changed_scene:
+                    zero_motion_recoveries += 1
+                    remembered_edges = remember_zero_motion_push_edges(
+                        zero_motion_push_edge_exclusions,
+                        clear_info,
+                    )
+                    if remembered_edges:
+                        shape_runner.print_stage(
+                            "zero-motion route cooldown",
+                            {
+                                "routes": ",".join(
+                                    f"{item['blocker']}:{item['edge']}"
+                                    for item in remembered_edges
+                                ),
+                                "scene_epoch": scene_epoch,
+                            },
+                        )
+                    cooled_blocker = str(clear_info.get("blocker", ""))
+                    if cooled_blocker:
+                        search_clear_cooldown.add(cooled_blocker)
+                    if zero_motion_recoveries > int(
+                        getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)
+                    ):
+                        info = {
+                            "reason": "zero_motion_recovery_budget_exhausted",
+                            "zero_motion_recoveries": zero_motion_recoveries,
+                            "target_finger_contacts": 0,
+                            "non_target_robot_contacts": [],
+                            "non_target_motion_failures": [],
+                            "pushes": all_pushes,
+                            "relocations": all_relocations,
+                        }
+                        break
+                elif clear_changed_scene:
+                    search_clear_cooldown.clear()
+                    zero_motion_push_edge_exclusions.clear()
+                    blocker_refinement_records.clear()
+                    scene_epoch += 1
                 if not acted:
+                    refinement_request = make_blocker_geometry_refinement_request(
+                        scan,
+                        clear_info,
+                        blocker_refinement_attempts,
+                    )
+                    if refinement_request is not None:
+                        refinement_blocker = str(refinement_request["blocker"])
+                        blocker_refinement_attempts[refinement_blocker] = (
+                            blocker_refinement_attempts.get(refinement_blocker, 0) + 1
+                        )
+                        pending_blocker_refinement = refinement_request
+                        shape_runner.print_stage(
+                            "prepush blocker refinement requested",
+                            {
+                                "blocker": refinement_blocker,
+                                "attempt": blocker_refinement_attempts[refinement_blocker],
+                                "reason": refinement_request["trigger"],
+                                "geometry": refinement_request["evidence_before"],
+                                "action": "targeted_rgbd_rescan_then_replan_once",
+                            },
+                        )
+                        continue
                     info = {
                         "reason": clear_info.get("reason", "clear_action_unavailable"),
                         "detail": clear_info.get("detail"),
@@ -4572,6 +7150,34 @@ def run(argv: Sequence[str] | None = None) -> int:
                     }
                     shape_runner.print_stage("failed", {"reason": info["reason"], "detail": info.get("detail")})
                     break
+                attempted_blockers = clear_attempt_blockers(clear_info)
+                completed_blockers = clear_completion_blockers(
+                    clear_info,
+                    scene_changed=clear_changed_scene,
+                )
+                search_clear_history.append(
+                    {
+                        "cycle": cycle + 1,
+                        "kind": str(clear_info.get("kind", "search_push")),
+                        "blockers": attempted_blockers,
+                        "scene_changed": clear_changed_scene,
+                        "observed_order": observed_occluder_order,
+                        "prioritized_order": prioritized_occluders,
+                        "selected_blocker": str(clear_info.get("blocker", "")),
+                        "selected_hypothesis_cells": next(
+                            (
+                                int(item.get("hypothesis_cells", 0))
+                                for item in scan.get("environment_survey", {}).get(
+                                    "likely_occluders",
+                                    [],
+                                )
+                                if str(item.get("name", ""))
+                                == str(clear_info.get("blocker", ""))
+                            ),
+                            0,
+                        ),
+                    }
+                )
                 required_observed_blockers = [
                     str(name)
                     for name in clear_info.get("group_members", [])
@@ -4599,6 +7205,21 @@ def run(argv: Sequence[str] | None = None) -> int:
                     "target_before": target_before,
                     "target_revisit_views": target_revisit_views,
                     "required_observed_blockers": required_observed_blockers,
+                    "scene_changed": clear_changed_scene,
+                    "completed_blockers": completed_blockers,
+                    "stationary_prior_scan": (
+                        scan if not clear_changed_scene else None
+                    ),
+                    "stationary_blocker_names": (
+                        [item.name for item in scan.get("clutter", [])]
+                        if not clear_changed_scene
+                        else []
+                    ),
+                    "stationary_blockers": (
+                        list(scan.get("clutter", []))
+                        if not clear_changed_scene
+                        else []
+                    ),
                 }
                 continue
             if pending_clear is not None:
@@ -4723,6 +7344,39 @@ def run(argv: Sequence[str] | None = None) -> int:
                             "relocations": all_relocations,
                         }
                         break
+                if not bool(pending_clear.get("scene_changed", True)):
+                    stationary_names = list(
+                        pending_clear.get("stationary_blocker_names", [])
+                    )
+                    scan["clutter"] = preserve_stationary_blockers_after_zero_motion(
+                        list(scan.get("clutter", [])),
+                        list(pending_clear.get("stationary_blockers", [])),
+                        stationary_names,
+                    )
+                    shape_runner.print_stage(
+                        "zero-motion occupancy retained",
+                        {
+                            "blockers": ",".join(stationary_names) or "-",
+                            "scene_epoch": scene_epoch,
+                            "reason": "previous_observation_still_valid",
+                        },
+                    )
+                else:
+                    # A blocker becomes explored only after a scene-changing
+                    # action has completed its guarded recovery and the fresh
+                    # RGB-D verification above has accepted the result. Merely
+                    # entering an actuator is not completion.
+                    # 只有实际改变场景、完成守卫回撤，且上方新 RGB-D
+                    # 验证通过后，才把障碍记为已探索。启动执行器本身
+                    # 不代表清障完成。
+                    for blocker_name in pending_clear.get(
+                        "completed_blockers",
+                        [],
+                    ):
+                        search_clear_completed_counts[blocker_name] = (
+                            search_clear_completed_counts.get(blocker_name, 0)
+                            + 1
+                        )
                 pending_clear = None
                 reactive_active_rescans = 0
             # Target workspace gate / 目标工作区门控：目标已经由点云定位后，
@@ -4738,9 +7392,26 @@ def run(argv: Sequence[str] | None = None) -> int:
                 if bool(getattr(cfg, "TARGET_WORKSPACE_CLEAR_ENABLED", False))
                 else []
             )
+            # Refresh the final evidence with the real 60 mm occupancy gate.
+            # ``target_observation_ready`` intentionally checks only points and
+            # surface coverage, so its temporary workspace fields must not be
+            # published as the final grasp-ready decision.
+            # 使用真实 60 mm 占用门控刷新最终证据。前面的目标观测门只检查点数
+            # 和表面覆盖，不能把其中的临时工作区字段当成最终抓取就绪结论。
+            scan["grasp_ready_target_evidence"] = target_exposure_state(
+                scan,
+                args,
+                workspace_intruders,
+            )
             if workspace_intruders:
-                action_count = len(all_pushes) + len(all_relocations)
+                action_count = scene_action_count(all_pushes, all_relocations)
                 intruder_names = [item.name for item, _ in workspace_intruders]
+                intruder_names = available_clear_blockers(
+                    intruder_names,
+                    search_clear_cooldown,
+                    zero_motion_recoveries,
+                    int(getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)),
+                )
                 workspace_center = push_clearance.target_workspace_center(planning_target_points)
                 shape_runner.print_stage(
                     "target workspace blocked",
@@ -4757,6 +7428,19 @@ def run(argv: Sequence[str] | None = None) -> int:
                         "next": "push_outside_workspace",
                     },
                 )
+                if not intruder_names:
+                    info = {
+                        "reason": "zero_motion_recovery_budget_exhausted",
+                        "zero_motion_recoveries": zero_motion_recoveries,
+                        "workspace_radius": float(getattr(cfg, "TARGET_WORKSPACE_RADIUS", 0.060)),
+                        "workspace_blockers": [item.name for item, _ in workspace_intruders],
+                        "target_finger_contacts": 0,
+                        "non_target_robot_contacts": [],
+                        "non_target_motion_failures": [],
+                        "pushes": all_pushes,
+                        "relocations": all_relocations,
+                    }
+                    break
                 if args.disable_easy_clear or action_count >= int(args.max_scene_actions):
                     info = {
                         "reason": "target_workspace_not_clear",
@@ -4791,6 +7475,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                     Graspnet,
                     preferred_blocker_names=intruder_names,
                     prefer_push=bool(getattr(cfg, "TARGET_WORKSPACE_PUSH_FIRST", True)),
+                    excluded_push_edges=zero_motion_push_edge_exclusions,
                     viewer=viewer,
                 )
                 record_timing(
@@ -4805,7 +7490,73 @@ def run(argv: Sequence[str] | None = None) -> int:
                 )
                 all_pushes.extend(clear_info.get("pushes", []))
                 all_relocations.extend(clear_info.get("relocations", []))
+                clear_changed_scene = bool(
+                    any(
+                        push_consumes_scene_action(push)
+                        for push in clear_info.get("pushes", [])
+                    )
+                    or clear_info.get("relocations", [])
+                )
+                if acted and not clear_changed_scene:
+                    zero_motion_recoveries += 1
+                    remembered_edges = remember_zero_motion_push_edges(
+                        zero_motion_push_edge_exclusions,
+                        clear_info,
+                    )
+                    if remembered_edges:
+                        shape_runner.print_stage(
+                            "zero-motion route cooldown",
+                            {
+                                "routes": ",".join(
+                                    f"{item['blocker']}:{item['edge']}"
+                                    for item in remembered_edges
+                                ),
+                                "scene_epoch": scene_epoch,
+                            },
+                        )
+                    cooled_blocker = str(clear_info.get("blocker", ""))
+                    if cooled_blocker:
+                        search_clear_cooldown.add(cooled_blocker)
+                    if zero_motion_recoveries > int(
+                        getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)
+                    ):
+                        info = {
+                            "reason": "zero_motion_recovery_budget_exhausted",
+                            "zero_motion_recoveries": zero_motion_recoveries,
+                            "target_finger_contacts": 0,
+                            "non_target_robot_contacts": [],
+                            "non_target_motion_failures": [],
+                            "pushes": all_pushes,
+                            "relocations": all_relocations,
+                        }
+                        break
+                elif clear_changed_scene:
+                    zero_motion_push_edge_exclusions.clear()
+                    blocker_refinement_records.clear()
+                    scene_epoch += 1
                 if not acted:
+                    refinement_request = make_blocker_geometry_refinement_request(
+                        scan,
+                        clear_info,
+                        blocker_refinement_attempts,
+                    )
+                    if refinement_request is not None:
+                        refinement_blocker = str(refinement_request["blocker"])
+                        blocker_refinement_attempts[refinement_blocker] = (
+                            blocker_refinement_attempts.get(refinement_blocker, 0) + 1
+                        )
+                        pending_blocker_refinement = refinement_request
+                        shape_runner.print_stage(
+                            "prepush blocker refinement requested",
+                            {
+                                "blocker": refinement_blocker,
+                                "attempt": blocker_refinement_attempts[refinement_blocker],
+                                "reason": refinement_request["trigger"],
+                                "geometry": refinement_request["evidence_before"],
+                                "action": "targeted_rgbd_rescan_then_replan_once",
+                            },
+                        )
+                        continue
                     info = {
                         "reason": clear_info.get("reason", "target_workspace_clear_unavailable"),
                         "detail": clear_info.get("detail"),
@@ -4832,6 +7583,20 @@ def run(argv: Sequence[str] | None = None) -> int:
                     "target_revisit_views": target_revisit_views,
                     "blocker": clear_info.get("blocker", intruder_names[0]),
                     "placement_center": clear_info.get("placement_center"),
+                    "scene_changed": clear_changed_scene,
+                    "stationary_prior_scan": (
+                        scan if not clear_changed_scene else None
+                    ),
+                    "stationary_blocker_names": (
+                        [item.name for item in scan.get("clutter", [])]
+                        if not clear_changed_scene
+                        else []
+                    ),
+                    "stationary_blockers": (
+                        list(scan.get("clutter", []))
+                        if not clear_changed_scene
+                        else []
+                    ),
                 }
                 reactive_active_rescans = 0
                 continue
@@ -4852,7 +7617,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 ok = bool(exposure["exposed"])
                 info = {
                     "reason": (
-                        "target_exposed"
+                        "grasp_ready"
                         if ok
                         else "target_exposure_incomplete"
                     ),
@@ -5091,7 +7856,11 @@ def run(argv: Sequence[str] | None = None) -> int:
                             },
                         )
                         continue
-                if not can_reactive_clear(info, args, len(all_pushes) + len(all_relocations)):
+                if not can_reactive_clear(
+                    info,
+                    args,
+                    scene_action_count(all_pushes, all_relocations),
+                ):
                     break
                 if args.active_view_planning and reactive_active_rescans < 1:
                     reactive_active_rescans += 1
@@ -5112,7 +7881,11 @@ def run(argv: Sequence[str] | None = None) -> int:
                     "non_target_motion_failures": [],
                     "pushes": all_pushes,
                 }
-                if not can_reactive_clear(info, args, len(all_pushes) + len(all_relocations)):
+                if not can_reactive_clear(
+                    info,
+                    args,
+                    scene_action_count(all_pushes, all_relocations),
+                ):
                     shape_runner.print_stage("failed", {"reason": info["reason"], "pushes": len(all_pushes)})
                     break
                 if args.active_view_planning and reactive_active_rescans < 1:
@@ -5134,7 +7907,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 {
                     "reason": info.get("reason"),
                     "blocker": blockers[0].name if blockers else "-",
-                    "actions": f"{len(all_pushes) + len(all_relocations)}/{args.max_scene_actions}",
+                    "actions": f"{scene_action_count(all_pushes, all_relocations)}/{args.max_scene_actions}",
                 },
             )
             target_revisit_views, target_before = prepare_target_revisit_verification(scan)
@@ -5149,10 +7922,27 @@ def run(argv: Sequence[str] | None = None) -> int:
                     "max_views": int(getattr(cfg, "POST_CLEAR_REVISIT_MAX_VIEWS", 3)),
                 },
             )
-            action_count = len(all_pushes) + len(all_relocations)
+            action_count = scene_action_count(all_pushes, all_relocations)
             if action_count >= int(args.max_scene_actions):
                 info = {
                     "reason": "scene_action_budget_exhausted",
+                    "target_finger_contacts": 0,
+                    "non_target_robot_contacts": [],
+                    "non_target_motion_failures": [],
+                    "pushes": all_pushes,
+                    "relocations": all_relocations,
+                }
+                break
+            reactive_names = available_clear_blockers(
+                [item.name for item in blockers],
+                search_clear_cooldown,
+                zero_motion_recoveries,
+                int(getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)),
+            )
+            if blockers and not reactive_names:
+                info = {
+                    "reason": "zero_motion_recovery_budget_exhausted",
+                    "zero_motion_recoveries": zero_motion_recoveries,
                     "target_finger_contacts": 0,
                     "non_target_robot_contacts": [],
                     "non_target_motion_failures": [],
@@ -5168,6 +7958,8 @@ def run(argv: Sequence[str] | None = None) -> int:
                 scan,
                 args,
                 Graspnet,
+                preferred_blocker_names=reactive_names or None,
+                excluded_push_edges=zero_motion_push_edge_exclusions,
                 viewer=viewer,
             )
             record_timing(
@@ -5182,7 +7974,74 @@ def run(argv: Sequence[str] | None = None) -> int:
             )
             all_pushes.extend(clear_info.get("pushes", []))
             all_relocations.extend(clear_info.get("relocations", []))
+            clear_changed_scene = bool(
+                any(
+                    push_consumes_scene_action(push)
+                    for push in clear_info.get("pushes", [])
+                )
+                or clear_info.get("relocations", [])
+            )
+            if acted and not clear_changed_scene:
+                zero_motion_recoveries += 1
+                remembered_edges = remember_zero_motion_push_edges(
+                    zero_motion_push_edge_exclusions,
+                    clear_info,
+                )
+                if remembered_edges:
+                    shape_runner.print_stage(
+                        "zero-motion route cooldown",
+                        {
+                            "routes": ",".join(
+                                f"{item['blocker']}:{item['edge']}"
+                                for item in remembered_edges
+                            ),
+                            "scene_epoch": scene_epoch,
+                        },
+                    )
+                cooled_blocker = str(clear_info.get("blocker", ""))
+                if cooled_blocker:
+                    search_clear_cooldown.add(cooled_blocker)
+                if zero_motion_recoveries > int(
+                    getattr(cfg, "ZERO_MOTION_RECOVERY_BUDGET", 2)
+                ):
+                    info = {
+                        "reason": "zero_motion_recovery_budget_exhausted",
+                        "zero_motion_recoveries": zero_motion_recoveries,
+                        "target_finger_contacts": 0,
+                        "non_target_robot_contacts": [],
+                        "non_target_motion_failures": [],
+                        "pushes": all_pushes,
+                        "relocations": all_relocations,
+                    }
+                    break
+            elif clear_changed_scene:
+                search_clear_cooldown.clear()
+                zero_motion_push_edge_exclusions.clear()
+                blocker_refinement_records.clear()
+                scene_epoch += 1
             if not acted:
+                refinement_request = make_blocker_geometry_refinement_request(
+                    scan,
+                    clear_info,
+                    blocker_refinement_attempts,
+                )
+                if refinement_request is not None:
+                    refinement_blocker = str(refinement_request["blocker"])
+                    blocker_refinement_attempts[refinement_blocker] = (
+                        blocker_refinement_attempts.get(refinement_blocker, 0) + 1
+                    )
+                    pending_blocker_refinement = refinement_request
+                    shape_runner.print_stage(
+                        "prepush blocker refinement requested",
+                        {
+                            "blocker": refinement_blocker,
+                            "attempt": blocker_refinement_attempts[refinement_blocker],
+                            "reason": refinement_request["trigger"],
+                            "geometry": refinement_request["evidence_before"],
+                            "action": "targeted_rgbd_rescan_then_replan_once",
+                        },
+                    )
+                    continue
                 info = {
                     "reason": clear_info.get("reason", "clear_action_unavailable"),
                     "detail": clear_info.get("detail"),
@@ -5204,6 +8063,20 @@ def run(argv: Sequence[str] | None = None) -> int:
                 "target_revisit_views": target_revisit_views,
                 "blocker": clear_info.get("blocker", blockers[0].name if blockers else "-"),
                 "placement_center": clear_info.get("placement_center"),
+                "scene_changed": clear_changed_scene,
+                "stationary_prior_scan": (
+                    scan if not clear_changed_scene else None
+                ),
+                "stationary_blocker_names": (
+                    [item.name for item in scan.get("clutter", [])]
+                    if not clear_changed_scene
+                    else []
+                ),
+                "stationary_blockers": (
+                    list(scan.get("clutter", []))
+                    if not clear_changed_scene
+                    else []
+                ),
             }
             reactive_active_rescans = 0
     except KeyboardInterrupt:
@@ -5215,6 +8088,13 @@ def run(argv: Sequence[str] | None = None) -> int:
         if viewer_cm is not None:
             try:
                 viewer_cm.__exit__(None, None, None)
+                # ``launch_passive`` owns a daemon GLFW thread. Let native
+                # teardown finish before Python begins unloading shared
+                # libraries; otherwise some Linux/GLFW combinations can
+                # segfault after the episode has already completed.
+                # 被动 viewer 的 GLFW 清理发生在后台线程。这里短暂等待原生
+                # 清理结束，避免任务已经完成后在 Python 退出阶段段错误。
+                time.sleep(float(cfg.GUI_CLOSE_SETTLE_SECONDS))
             except KeyboardInterrupt:
                 interrupted = True
             except Exception as exc:
@@ -5243,6 +8123,74 @@ def run(argv: Sequence[str] | None = None) -> int:
     # 然后写出机器可读 JSON 和稳定的终端摘要。
     safety = episode_safety_summary(episode_attempts if "episode_attempts" in locals() else [])
     info["episode_attempts"] = episode_attempts if "episode_attempts" in locals() else []
+    info["search_exploration_memory"] = {
+        "enabled": bool(getattr(cfg, "SEARCH_CLEAR_EXPLORATION_MEMORY_ENABLED", False)),
+        "completed_counts": (
+            dict(search_clear_completed_counts)
+            if "search_clear_completed_counts" in locals()
+            else {}
+        ),
+        "history": search_clear_history if "search_clear_history" in locals() else [],
+    }
+    info["environment_survey"] = (
+        dict(scan.get("environment_survey", {}) or {})
+        if "scan" in locals()
+        else {}
+    )
+    info["nbv_backend"] = (
+        str(scan.get("nbv_backend", getattr(args, "nbv_backend", cfg.NBV_BACKEND)))
+        if "scan" in locals()
+        else str(getattr(args, "nbv_backend", cfg.NBV_BACKEND))
+    )
+    info["active_view_search"] = (
+        dict(scan.get("active_view_search", {}) or {})
+        if "scan" in locals()
+        else {}
+    )
+    info["blocker_geometry_refinement"] = {
+        "attempts": (
+            dict(blocker_refinement_attempts)
+            if "blocker_refinement_attempts" in locals()
+            else {}
+        ),
+        "history": (
+            blocker_refinement_history
+            if "blocker_refinement_history" in locals()
+            else []
+        ),
+    }
+    info["offline_observed_obb_audit"] = (
+        offline_obb_audit_history
+        if "offline_obb_audit_history" in locals()
+        else []
+    )
+    info["path_safety_observation"] = (
+        dict(scan.get("path_safety_observation", {}) or {})
+        if "scan" in locals()
+        else {}
+    )
+    info["coverage_before_first_physical_action"] = (
+        coverage_before_first_physical_action
+        if "coverage_before_first_physical_action" in locals()
+        else None
+    )
+    info["zero_motion_recoveries"] = (
+        int(zero_motion_recoveries)
+        if "zero_motion_recoveries" in locals()
+        else 0
+    )
+    info["clear_action_count"] = scene_action_count(
+        all_pushes if "all_pushes" in locals() else [],
+        all_relocations if "all_relocations" in locals() else [],
+    )
+    info["grasp_ready_evidence"] = (
+        dict(scan.get("grasp_ready_target_evidence", {}) or {})
+        if "scan" in locals()
+        else {}
+    )
+    info["episode_object_motion"] = episode_object_motion_summary(
+        all_pushes if "all_pushes" in locals() else []
+    )
     close_attempts = sum(bool(attempt.get("reached_close")) for attempt in info["episode_attempts"])
     info["episode_close_attempts"] = int(close_attempts)
     info["episode_non_target_robot_contacts"] = safety["non_target_robot_contacts"]
@@ -5253,6 +8201,15 @@ def run(argv: Sequence[str] | None = None) -> int:
     if ok and (safety["non_target_robot_contacts"] or safety["non_target_motion_failures"]):
         info["raw_reason"] = info.get("reason")
         info["reason"] = "episode_non_target_contact_or_motion"
+        ok = False
+    if ok and not bool(info["episode_object_motion"]["motion_envelope_passed"]):
+        # A task can reach geometric grasp readiness after a transient impact,
+        # but it does not satisfy the smooth-clear contract. Preserve the raw
+        # result for diagnosis and make the acceptance failure explicit.
+        # 短暂冲击后任务可能仍达到几何上的可抓取状态，但它不符合
+        # 平滑清障契约。保留原始结果供诊断，并明确标记验收失败。
+        info["raw_reason"] = info.get("reason")
+        info["reason"] = "object_motion_envelope_violation"
         ok = False
     info["one_shot_grasp"] = bool(ok and close_attempts == 1)
     record_timing(

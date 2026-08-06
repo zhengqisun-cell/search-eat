@@ -26,6 +26,7 @@ import numpy as np
 
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
+import observed_path_safety
 from blocker_relocation import RelocationPlan, support_anchored_pickup_height
 from clutter_perception import ClutterAABB, blocker_name_from_geom
 from observed_occupancy import ObservedOccupancy, corridor_intersects
@@ -775,6 +776,8 @@ def make_reachability_checker(
                     "reachable": pickup_reachable,
                     "engage": engage,
                     "lift": lift,
+                    "q_pre": q_pre,
+                    "q_pick": q_pick,
                     "q_lift": q_lift,
                     "errors": pickup_errors,
                     "rotations": pickup_rotations,
@@ -803,8 +806,35 @@ def make_reachability_checker(
                 details["ik_cost"] = float(sum(pickup_errors))
             return False, details
 
+        q_pre = np.asarray(cached["q_pre"], dtype=np.float64)
+        q_pick = np.asarray(cached["q_pick"], dtype=np.float64)
         lift = np.asarray(cached["lift"], dtype=np.float64)
         q_lift = np.asarray(cached["q_lift"], dtype=np.float64)
+        pickup_path = observed_path_safety.check_observed_qpose_chain(
+            mujoco,
+            model,
+            (
+                np.asarray(data.qpos[:6], dtype=np.float64),
+                q_pre,
+                q_pick,
+                q_lift,
+            ),
+            (blocker, target, *other_items),
+            margin=float(cfg.ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN),
+            allowed_robot_geoms_by_occupancy={
+                blocker.name: ("fixed_pad_col", "moving_pad_col"),
+            },
+        )
+        if not pickup_path.safe:
+            details.update(
+                {
+                    "failure_stage": "pickup_full_robot_path",
+                    "path_reason": pickup_path.reason,
+                    "path_blocker": pickup_path.blocker,
+                    "path_robot_geom": pickup_path.robot_geom,
+                }
+            )
+            return False, details
         transit = lift + np.array([placement[0] - blocker.center[0], placement[1] - blocker.center[1], 0.0])
         q_transit, transit_err, transit_rot = eval_shapes.ik_site_multiseed(
             mujoco,
@@ -831,6 +861,24 @@ def make_reachability_checker(
         })
         if not reachable:
             details["failure_stage"] = "transit_ik"
+            return False, details
+        transit_path = observed_path_safety.check_observed_qpose_chain(
+            mujoco,
+            model,
+            (q_lift, q_transit),
+            (target, *other_items),
+            margin=float(cfg.ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN),
+        )
+        if not transit_path.safe:
+            details.update(
+                {
+                    "failure_stage": "transit_full_robot_path",
+                    "path_reason": transit_path.reason,
+                    "path_blocker": transit_path.blocker,
+                    "path_robot_geom": transit_path.robot_geom,
+                }
+            )
+            return False, details
         return reachable, details
 
     return check

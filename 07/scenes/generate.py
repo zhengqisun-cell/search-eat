@@ -38,6 +38,7 @@ import config as cfg  # noqa: E402
 PLAT_TOP = cfg.PLAT_TOP
 TARGET_HALF = (0.012, 0.012, 0.0125)
 TARGET_POS = (0.300, 0.000, PLAT_TOP + TARGET_HALF[2])
+SIDE_TARGET_POS = (0.300, 0.150, PLAT_TOP + TARGET_HALF[2])
 LARGE_BLOCK_HALF = (0.022, 0.024, 0.028)
 PARTIAL_OCCLUSION_SCALE = 4.0 / 3.0
 PARTIAL_TARGET_HALF = tuple(value * PARTIAL_OCCLUSION_SCALE for value in TARGET_HALF)
@@ -79,7 +80,8 @@ class EasyTaskCase:
         description：人类可读任务描述。
         level/family：仅用于数据集分组的标签。
         objects：非目标障碍；目标方块由生成器统一加入。
-        target_size：目标的 MJCF box 半尺寸；默认保持原始小方块。
+        target_size/target_pos：目标的 MJCF box 半尺寸和标准世界位置；默认
+            保持中央原始小方块。
 
     输出：
         可由 `build_case_xml()` 写成一个带模拟器 segmentation 的 MJCF 场景。
@@ -91,6 +93,7 @@ class EasyTaskCase:
     level: str = "easy"
     family: str = "visible"
     target_size: tuple[float, float, float] = TARGET_HALF
+    target_pos: tuple[float, float, float] = TARGET_POS
 
 
 @dataclass(frozen=True)
@@ -344,6 +347,304 @@ CASES: dict[str, EasyTaskCase] = {
             ),
         ),
     ),
+    "separated_dual_full_occlusion": EasyTaskCase(
+        name="separated_dual_full_occlusion",
+        description=(
+            "Pick up a cube hidden from the home view by the smaller of two "
+            "spatially separated non-target cubes."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 较小障碍仍比目标更宽、更高，并放在 HOME 相机与目标之间。
+                # 它是唯一直接遮挡目标的物体，不能依赖较大障碍共同形成遮挡。
+                # The smaller blocker remains wider and taller than the target
+                # and is the only object placed on the HOME-to-target sightline.
+                pos=_x_adjacent_pos((0.020, 0.028, 0.046), gap=0.003),
+                size=(0.020, 0.028, 0.046),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 较大障碍与直接遮挡物分开放置在平台正 Y 侧。它会约束工作
+                # 空间，但不参与遮挡目标，用于检验策略是否会选择真正相关的
+                # 小障碍，而不是机械地优先处理体积最大的物体。
+                # The larger blocker is detached on the positive-Y side. It
+                # constrains the workspace without sharing the target sightline.
+                pos=(0.215, 0.085, _box_z(0.055)),
+                size=(0.030, 0.036, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+        ),
+    ),
+    "separated_triple_full_occlusion": EasyTaskCase(
+        name="separated_triple_full_occlusion",
+        description=(
+            "Pick up a cube hidden by the smallest of three spatially separated "
+            "non-target cubes with independent pushing clearance."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 最小障碍独自覆盖 HOME 到目标的视线。三个障碍均保持独立
+                # 推动空间，运行时策略不会收到哪个障碍负责遮挡的标签。
+                # The smallest blocker alone covers the HOME-to-target
+                # sightline. Runtime policy receives no occluder identity label.
+                pos=_x_adjacent_pos((0.020, 0.028, 0.039), gap=0.003),
+                size=(0.020, 0.028, 0.039),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 正 Y 大障碍与中央障碍的表面间隙为 50 mm 以上，允许夹爪
+                # 从其两侧接近和推动，同时不进入目标的直接视线。
+                # Positive-Y distractor retains over 50 mm surface clearance.
+                pos=(0.205, 0.107, _box_z(0.055)),
+                size=(0.030, 0.025, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 第三个障碍继续沿正 Y 排列，并与前一个障碍保留 50 mm
+                # 间隙。负 Y 侧完全留给机械臂接近和推出中央遮挡物。
+                # The third blocker stays another 50 mm along positive Y,
+                # leaving the negative-Y side clear for approach and pushing.
+                pos=(0.165, 0.209, _box_z(0.050)),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+    ),
+    "separated_triple_second_largest_occlusion": EasyTaskCase(
+        name="separated_triple_second_largest_occlusion",
+        description=(
+            "Pick up a cube hidden by the second-largest of three spatially "
+            "separated non-target cubes with independent pushing clearance."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 最小障碍移到最远的正 Y 区域，不参与 HOME 视线遮挡。
+                # The smallest blocker is detached on positive Y and does not
+                # overlap the target projection from HOME.
+                pos=(0.165, 0.212, _box_z(0.039)),
+                size=(0.020, 0.028, 0.039),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 最大障碍仍是独立干扰物；它不能仅凭体积获得遮挡物标签。
+                # The largest blocker remains a detached distractor, so runtime
+                # selection must still come from observation rather than size.
+                pos=(0.205, 0.107, _box_z(0.055)),
+                size=(0.030, 0.025, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 第二大障碍单独覆盖 HOME 到目标的视线。三个障碍仍保留至少
+                # 50 mm 的 XY 表面距离，便于比较相同策略的清障选择。
+                # The second-largest blocker alone covers the HOME-to-target
+                # sightline while all blockers retain independent clearance.
+                pos=_x_adjacent_pos((0.020, 0.025, 0.050), gap=0.003),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+    ),
+    "distributed_triple_second_largest_occlusion": EasyTaskCase(
+        name="distributed_triple_second_largest_occlusion",
+        description=(
+            "Pick up a cube hidden by the second-largest of three blockers "
+            "distributed across the full platform."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 最小障碍位于平台正 Y 远端，只充当空间搜索干扰物。
+                # The smallest blocker occupies the far positive-Y region and
+                # does not overlap the target projection from HOME.
+                pos=(0.165, 0.212, _box_z(0.039)),
+                size=(0.020, 0.028, 0.039),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 最大障碍仍位于平台负 Y 远端，但沿 -X 向机械臂基座移动
+                # 30 mm，用于隔离原问题是否来自远端可达性。其它场景几何不变。
+                # The largest blocker remains at the far negative-Y side but
+                # moves 30 mm toward the robot base along -X. This isolates
+                # far-reach effects without changing any runtime policy.
+                pos=(0.165, -0.205, _box_z(0.055)),
+                size=(0.030, 0.025, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 第二大障碍仍是唯一覆盖 HOME 到目标视线的物体。运行时不会
+                # 收到该标签，必须通过 RGB-D 扫描和空间探索自行识别。
+                # The second-largest blocker remains the only HOME-view
+                # occluder; runtime policy must infer this from RGB-D evidence.
+                pos=_x_adjacent_pos((0.020, 0.025, 0.050), gap=0.003),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+    ),
+    "distributed_triple_clutter00_occlusion": EasyTaskCase(
+        name="distributed_triple_clutter00_occlusion",
+        description=(
+            "Pick up a cube hidden by clutter_00 while the three blockers "
+            "retain the distributed left-centre-right layout."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 最小障碍位于平台正 Y 外侧区域，挡在机器人可达观察区与目标
+                # 之间。它横向较宽以封住斜视角、Y 向较薄以保持总体积最小；
+                # 负 Y 侧保留充足行程，可向平台中央安全清理。
+                # The smallest blocker occupies the outer positive-Y region.
+                # It is wide across X to close oblique sightlines but shallow
+                # along Y so its volume remains the smallest; the -Y side
+                # retains ample travel for an inward clearing push.
+                pos=(0.200, 0.190, _box_z(0.039)),
+                size=(0.028, 0.018, 0.039),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 与分布式基准完全相同：最大障碍保留在平台负 Y 侧。
+                # Identical to the distributed baseline: the largest blocker
+                # remains on the negative-Y side of the platform.
+                pos=(0.165, -0.205, _box_z(0.055)),
+                size=(0.030, 0.025, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 中央 clutter_02 的位置也不变；只移动目标，不移动障碍。
+                # Central clutter_02 is unchanged; only the target is moved.
+                pos=_x_adjacent_pos((0.020, 0.025, 0.050), gap=0.003),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+        # 目标紧邻 clutter_00 的 +Y 表面并保留 0.5 mm 间隙，位于障碍和平台
+        # +Y 边缘之间。目标完整 X 投影落在障碍后方，形成平台外侧阴影。
+        # The target sits 0.5 mm beyond clutter_00 along +Y, between the blocker
+        # and platform edge. Its full X projection lies inside the blocker
+        # silhouette, forming an outward-facing occlusion shadow.
+        target_pos=(0.200, 0.2205, PLAT_TOP + TARGET_HALF[2]),
+    ),
+    "distributed_triple_clutter01_occlusion": EasyTaskCase(
+        name="distributed_triple_clutter01_occlusion",
+        description=(
+            "Pick up a cube hidden by clutter_01 while three blockers remain "
+            "distributed across the full platform."
+        ),
+        level="median",
+        family="full_multi_occluder_generalization",
+        objects=(
+            GeomSpec(
+                body_name="clutter_00",
+                geom_name="clutter_00",
+                # 最小障碍放到负 Y 远端，只作为空间搜索干扰物。
+                # Place the smallest blocker at the far negative-Y location.
+                pos=(0.165, -0.205, _box_z(0.039)),
+                size=(0.020, 0.028, 0.039),
+                rgba=(0.15, 0.55, 0.95, 1.0),
+                mass=0.12,
+            ),
+            GeomSpec(
+                body_name="clutter_01",
+                geom_name="clutter_01",
+                # 目标与 clutter_01 一起位于平台正 Y 侧；clutter_01 是唯一覆盖
+                # HOME 到侧边目标视线的障碍，运行时不会收到这一身份标签。
+                # The target/clutter_01 pair occupies the positive-Y side;
+                # clutter_01 alone blocks the HOME view of that side target.
+                pos=_x_adjacent_pos(
+                    (0.030, 0.025, 0.055),
+                    gap=0.003,
+                    target_pos=SIDE_TARGET_POS,
+                ),
+                size=(0.030, 0.025, 0.055),
+                rgba=(0.95, 0.62, 0.12, 1.0),
+                mass=0.17,
+            ),
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 第二大障碍放在平台负 Y 中部，与另外两个障碍保持独立间距。
+                # Place clutter_02 in the middle negative-Y region with
+                # independent approach clearance from both other blockers.
+                pos=(0.170, -0.070, _box_z(0.050)),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+        target_pos=SIDE_TARGET_POS,
+    ),
+    "clutter02_only_full_occlusion": EasyTaskCase(
+        name="clutter02_only_full_occlusion",
+        description=(
+            "Pick up a cube hidden by the unchanged clutter_02 blocker from "
+            "the distributed three-blocker scene."
+        ),
+        level="diagnostic",
+        family="single_occluder_isolation",
+        objects=(
+            GeomSpec(
+                body_name="clutter_02",
+                geom_name="clutter_02",
+                # 该障碍的几何、位置、质量和材质与三障碍场景完全一致。
+                # Geometry, pose, mass, and material exactly match clutter_02
+                # in the distributed three-blocker scene.
+                pos=_x_adjacent_pos((0.020, 0.025, 0.050), gap=0.003),
+                size=(0.020, 0.025, 0.050),
+                rgba=(0.30, 0.78, 0.32, 1.0),
+                mass=0.15,
+            ),
+        ),
+    ),
     "median_partial_multi_occlusion": EasyTaskCase(
         name="median_partial_multi_occlusion",
         description="Pick up a cube partly occluded by multiple larger cubes.",
@@ -481,7 +782,11 @@ def instantiate_case(case: EasyTaskCase, seed: int | None = None) -> SceneInstan
         可写入 MJCF 的 SceneInstance。随机化仅用于环境生成，不暴露给运行时策略。
     """
 
-    canonical_target_pos = (TARGET_POS[0], TARGET_POS[1], _box_z(case.target_size[2]))
+    canonical_target_pos = (
+        case.target_pos[0],
+        case.target_pos[1],
+        _box_z(case.target_size[2]),
+    )
     if seed is None:
         return SceneInstance(case, None, canonical_target_pos, case.target_size, case.objects)
     import numpy as np
@@ -732,6 +1037,8 @@ def build_case_xml(
         instance.objects,
         level=case.level,
         family=case.family,
+        target_size=instance.target_size,
+        target_pos=instance.target_pos,
     )
     _set_platform_clutter_pairs(root, concrete_case)
     root.set("model", f"benchmark_{instance.scene_instance_id}")

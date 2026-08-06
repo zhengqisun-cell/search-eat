@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 import numpy as np
+from scipy.spatial import ConvexHull, QhullError
 
 
 @dataclass(frozen=True)
@@ -199,40 +200,70 @@ def voxel_downsample(points: np.ndarray, voxel_size: float) -> tuple[np.ndarray,
 
 
 def _xy_obb(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Implement the module's xy obb operation.
+    """Fit a minimum-area XY rectangle to observation voxels.
 
-    实现本模块的`xy``obb`功能。
+    为观测体素拟合最小面积 XY 旋转矩形。
 
     English contract / 英文契约:
-        Purpose: ``_xy_obb`` implements the xy obb step.
-        Inputs: ``points``.
-        Output: Returns ``tuple[np.ndarray, np.ndarray, np.ndarray]``.
-        Flow: directly calls ``np.asarray``, ``np.median``, ``len``, ``float``, ``np.linalg.norm``, ``np.eye``; contains 2 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
+        Inputs: robust observed points or occupied-voxel centroids.
+        Output: world XY center, two column axes, and half extents. Candidate
+        angles come from the observed convex hull; no object pose truth is used.
+        Failure semantics: degenerate point sets fall back to world-aligned
+        axes instead of producing an unstable PCA angle.
 
     中文契约：
-        用途：``_xy_obb`` 实现`xy``obb`步骤。
-        输入：``points``。
-        输出：返回 ``tuple[np.ndarray, np.ndarray, np.ndarray]``。
-        流程：直接调用 ``np.asarray``、``np.median``、``len``、``float``、``np.linalg.norm``、``np.eye``；包含 2 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
+        输入：稳健观测点或占用体素中心。
+        输出：世界 XY 中心、两个列向量主轴和半尺寸。候选角度只来自
+        观测凸包，不读取物体真值位姿。退化点集回退为世界轴对齐盒。
     """
     xy = np.asarray(points, dtype=np.float64)[:, :2]
-    center = np.median(xy, axis=0)
-    centered = xy - center
-    if len(xy) < 3 or float(np.linalg.norm(centered)) < 1e-9:
+    if len(xy) < 3 or float(np.linalg.norm(xy - np.median(xy, axis=0))) < 1e-9:
         axes = np.eye(2, dtype=np.float64)
+        low, high = np.percentile(xy @ axes, [2.0, 98.0], axis=0)
     else:
-        covariance = np.cov(centered, rowvar=False)
-        values, vectors = np.linalg.eigh(covariance)
-        axes = vectors[:, np.argsort(values)[::-1]]
-        if np.linalg.det(axes) < 0.0:
-            axes[:, 1] *= -1.0
-    projected = centered @ axes
-    low, high = np.percentile(projected, [2.0, 98.0], axis=0)
+        try:
+            hull = xy[ConvexHull(xy).vertices]
+            edges = np.roll(hull, -1, axis=0) - hull
+            edge_lengths = np.linalg.norm(edges, axis=1)
+            angles = np.arctan2(
+                edges[edge_lengths > 1e-9, 1],
+                edges[edge_lengths > 1e-9, 0],
+            )
+            angles = np.unique(np.round(np.mod(angles, np.pi / 2.0), 10))
+        except QhullError:
+            angles = np.empty(0, dtype=np.float64)
+        if len(angles) == 0:
+            axes = np.eye(2, dtype=np.float64)
+            low, high = np.percentile(xy @ axes, [2.0, 98.0], axis=0)
+        else:
+            best: tuple[float, np.ndarray, np.ndarray, np.ndarray] | None = None
+            for angle in angles:
+                cosine, sine = float(np.cos(angle)), float(np.sin(angle))
+                candidate_axes = np.array(
+                    [[cosine, -sine], [sine, cosine]],
+                    dtype=np.float64,
+                )
+                candidate_low, candidate_high = np.percentile(
+                    xy @ candidate_axes,
+                    [2.0, 98.0],
+                    axis=0,
+                )
+                area = float(np.prod(candidate_high - candidate_low))
+                if best is None or area < best[0]:
+                    best = (area, candidate_axes, candidate_low, candidate_high)
+            assert best is not None
+            _, axes, low, high = best
     local_center = (low + high) * 0.5
-    world_center = center + axes @ local_center
     half = np.maximum((high - low) * 0.5, 0.004)
+    # Keep axis 0 as the longer footprint direction for deterministic yaw and
+    # downstream grasp/push semantics. / 确保第 0 轴始终是较长方向。
+    if half[1] > half[0]:
+        axes = axes[:, [1, 0]]
+        axes[:, 1] *= -1.0
+        local_center = local_center[[1, 0]]
+        local_center[1] *= -1.0
+        half = half[[1, 0]]
+    world_center = axes @ local_center
     return world_center, axes, half
 
 
@@ -246,19 +277,28 @@ def build_occupancy(
     center_spread_limit: float = 0.015,
     center_spread_relative_limit: float = 0.85,
     min_points: int = 40,
+    robust_low_percentile: float = 1.0,
+    robust_high_percentile: float = 99.0,
+    support_plane_z: float | None = None,
+    support_anchor_voxels: float = 2.0,
 ) -> ObservedOccupancy:
     """Build a robust occupancy without consulting simulator object truth.
 
     English contract / 英文契约:
-        Purpose: ``build_occupancy`` implements the build occupancy step.
-        Inputs: ``name``, ``points``, ``source_views``, ``view_centers``, ``voxel_size``, ``center_spread_limit``, ``center_spread_relative_limit``, ``min_points``.
+        Purpose: build one observation-only occupancy. Raw samples are first
+        reduced to a global occupied-voxel union, so every spatial voxel gets
+        one vote regardless of per-view pixel density. ``support_plane_z`` may
+        anchor the lower Z bound only when measured points already reach it.
+        Inputs: object points and source-view metadata, voxel/robust settings,
+        and an optional observed support-plane height.
         Output: Returns ``ObservedOccupancy``.
         Flow: directly calls ``_finite_points``, ``len``, ``ValueError``, ``raw.min``, ``raw.max``, ``np.percentile``; contains 3 decision/iteration nodes.
         Side effects: no direct external-state write was detected.
 
     中文契约：
-        用途：``build_occupancy`` 实现建立占用步骤。
-        输入：``name``、``points``、``source_views``、``view_centers``、``voxel_size``、``center_spread_limit``、``center_spread_relative_limit``、``min_points``。
+        用途：建立一个只依赖观测的占用。原始点先合并成全局占用体素
+        并集，每个空间体素只投一票，不受某个视角像素密度影响。
+        ``support_plane_z`` 只在点云已到达支撑面附近时锚定 Z 下界。
         输出：返回 ``ObservedOccupancy``。
         流程：直接调用 ``_finite_points``、``len``、``ValueError``、``raw.min``、``raw.max``、``np.percentile``；包含 3 个判断或循环节点。
         副作用：未检测到直接外部状态写入。
@@ -269,7 +309,32 @@ def build_occupancy(
         raise ValueError(f"cannot build occupancy for empty object {name!r}")
     raw_mins = raw.min(axis=0)
     raw_maxs = raw.max(axis=0)
-    low, high = np.percentile(raw, [5.0, 95.0], axis=0)
+    # Deduplicate all source views before robust statistics. A top-facing
+    # surface can occupy many image pixels, but it must not receive more votes
+    # than the same spatial voxels observed from an older side view.
+    # 在稳健统计前对所有来源视角做全局体素去重。顶面可以占据很多
+    # 图像像素，但不应因此拥有更多几何权重。
+    all_voxels, _ = voxel_downsample(raw, voxel_size)
+    statistics_points = all_voxels if len(all_voxels) >= 8 else raw
+    low_percentile = float(np.clip(robust_low_percentile, 0.0, 49.0))
+    high_percentile = float(np.clip(robust_high_percentile, 51.0, 100.0))
+    low, high = np.percentile(
+        statistics_points,
+        [low_percentile, high_percentile],
+        axis=0,
+    )
+    if support_plane_z is not None:
+        support = float(support_plane_z)
+        anchor_tolerance = max(
+            float(support_anchor_voxels) * float(voxel_size),
+            float(voxel_size),
+        )
+        support_was_observed = bool(
+            float(raw_mins[2]) >= support - anchor_tolerance
+            and float(raw_mins[2]) <= support + anchor_tolerance
+        )
+        if support_was_observed:
+            low[2] = support
     inside = np.all((raw >= low) & (raw <= high), axis=1)
     robust = raw[inside]
     if len(robust) < max(8, min(int(min_points), len(raw)) // 2):
@@ -324,6 +389,10 @@ def build_observed_occupancy(
     voxel_size: float = 0.004,
     center_spread_limit: float = 0.015,
     center_spread_relative_limit: float = 0.85,
+    robust_low_percentile: float = 1.0,
+    robust_high_percentile: float = 99.0,
+    support_plane_z: float | None = None,
+    support_anchor_voxels: float = 2.0,
 ) -> dict[str, ObservedOccupancy]:
     """Build occupancies from objects exposing name/points/source_views.
 
@@ -356,6 +425,10 @@ def build_observed_occupancy(
             voxel_size=voxel_size,
             center_spread_limit=center_spread_limit,
             center_spread_relative_limit=center_spread_relative_limit,
+            robust_low_percentile=robust_low_percentile,
+            robust_high_percentile=robust_high_percentile,
+            support_plane_z=support_plane_z,
+            support_anchor_voxels=support_anchor_voxels,
         )
     return result
 

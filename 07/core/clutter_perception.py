@@ -223,8 +223,8 @@ def _object_cloud(
 
 
 def workspace_grid(
-    x_range: tuple[float, float] = cfg.PLATFORM_X_RANGE,
-    y_range: tuple[float, float] = cfg.PLATFORM_Y_RANGE,
+    x_range: tuple[float, float] | None = None,
+    y_range: tuple[float, float] | None = None,
     resolution: float = cfg.WORKSPACE_SCAN_GRID_RESOLUTION,
 ) -> tuple[np.ndarray, tuple[int, int]]:
     """Return XY cell centers covering the platform scan area.
@@ -244,6 +244,11 @@ def workspace_grid(
         副作用：未检测到直接外部状态写入。
     """
 
+    # Resolve defaults at call time because each MJCF scene may expose a
+    # different platform size. / 在调用时解析默认值，因为每个
+    # MJCF 场景可以使用不同的平台大小。
+    x_range = cfg.PLATFORM_X_RANGE if x_range is None else x_range
+    y_range = cfg.PLATFORM_Y_RANGE if y_range is None else y_range
     xs = np.arange(x_range[0] + resolution * 0.5, x_range[1], resolution, dtype=np.float64)
     ys = np.arange(y_range[0] + resolution * 0.5, y_range[1], resolution, dtype=np.float64)
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="xy")
@@ -395,6 +400,140 @@ def extract_workplane_points(
     )
     near_plane = np.abs(points[..., 2] - float(PLAT_TOP)) <= float(cfg.WORKPLANE_Z_TOLERANCE)
     return points[valid & inside_xy & near_plane & ~objects]
+
+
+def rgbd_workplane_edge_continuation(
+    world: np.ndarray,
+    valid_depth: np.ndarray,
+    object_mask: np.ndarray,
+) -> dict[str, set[int]]:
+    """Find image edges where measured platform depth continues out of view.
+
+    English contract:
+        Inputs: one world-coordinate RGB-D image, valid-depth mask, and the
+        segmented target/clutter mask.
+        Output: workplane cell IDs immediately beyond continuous platform
+        pixels at each image edge (``top``, ``bottom``, ``left``, ``right``).
+        Failure semantics: background, invalid depth, object boundaries, and
+        platform-to-air depth discontinuities return no evidence for that edge.
+        Side effects: none.
+
+    中文契约：
+        输入：单帧世界坐标 RGB-D、有效深度掩码和目标/障碍分割掩码。
+        输出：沿图像上、下、左、右边缘的连续台面向画面外
+        外推后，紧邻画面外的待探索台面网格编号。
+        失败语义：背景、无效深度、物体边界以及台面到空气的深度突变都不会
+        为对应方向提供证据。副作用：无。
+
+    Continuity requires a plane pixel in both the outer border band and its
+    adjacent inner band along the same image ray. This prevents one isolated
+    noisy pixel from claiming that useful workspace continues beyond the frame.
+
+    连续性要求同一图像射线在外边带和相邻内边带中都含有台面点，避免单个
+    噪声像素错误声称画面外仍有值得探索的工作区。
+    """
+
+    points = np.asarray(world, dtype=np.float64)
+    valid = np.asarray(valid_depth, dtype=bool)
+    objects = _dilate_pixel_mask(object_mask, int(cfg.WORKPLANE_OBJECT_MASK_DILATION))
+    inside_xy = (
+        (points[..., 0] >= float(cfg.PLATFORM_X_RANGE[0]))
+        & (points[..., 0] < float(cfg.PLATFORM_X_RANGE[1]))
+        & (points[..., 1] >= float(cfg.PLATFORM_Y_RANGE[0]))
+        & (points[..., 1] < float(cfg.PLATFORM_Y_RANGE[1]))
+    )
+    plane = (
+        valid
+        & inside_xy
+        & (np.abs(points[..., 2] - float(PLAT_TOP)) <= float(cfg.WORKPLANE_Z_TOLERANCE))
+        & ~objects
+    )
+    height, width = plane.shape
+    band = max(1, int(cfg.WORKPLANE_EDGE_BAND_PIXELS))
+    band = min(band, max(1, height // 2), max(1, width // 2))
+    minimum_rays = max(1, int(cfg.WORKPLANE_EDGE_MIN_CONTINUOUS_RAYS))
+
+    resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
+
+    def extrapolated_cells(
+        outer_points: np.ndarray,
+        inner_points: np.ndarray,
+    ) -> list[np.ndarray]:
+        """Project one continuous image ray just beyond the current frame.
+
+        将一条连续的图像射线沿平台方向外推到当前画面之外。
+        """
+
+        outer_center = np.mean(outer_points[:, :2], axis=0)
+        inner_center = np.mean(inner_points[:, :2], axis=0)
+        direction = outer_center - inner_center
+        norm = float(np.linalg.norm(direction))
+        if norm < 0.25 * resolution:
+            return []
+        direction /= norm
+        return [
+            np.array(
+                [
+                    *(outer_center + direction * resolution * step),
+                    float(PLAT_TOP),
+                ],
+                dtype=np.float64,
+            )
+            for step in (1.0, 2.0, 3.0)
+        ]
+
+    def horizontal(outer_slice: slice, inner_slice: slice) -> set[int]:
+        """Project continuous horizontal-border rays to workplane cells.
+
+        将水平图像边界上连续的平台射线外推为工作面网格。
+        """
+
+        outer = plane[outer_slice, :]
+        inner = plane[inner_slice, :]
+        continuous = np.any(outer, axis=0) & np.any(inner, axis=0)
+        if int(np.count_nonzero(continuous)) < minimum_rays:
+            return set()
+        projected: list[np.ndarray] = []
+        for column in np.flatnonzero(continuous):
+            projected.extend(
+                extrapolated_cells(
+                    points[outer_slice, column][outer[:, column]],
+                    points[inner_slice, column][inner[:, column]],
+                )
+            )
+        if not projected:
+            return set()
+        return workplane_cells_from_points(np.vstack(projected), min_points=1)
+
+    def vertical(outer_slice: slice, inner_slice: slice) -> set[int]:
+        """Project continuous vertical-border rays to workplane cells.
+
+        将垂直图像边界上连续的平台射线外推为工作面网格。
+        """
+
+        outer = plane[:, outer_slice]
+        inner = plane[:, inner_slice]
+        continuous = np.any(outer, axis=1) & np.any(inner, axis=1)
+        if int(np.count_nonzero(continuous)) < minimum_rays:
+            return set()
+        projected: list[np.ndarray] = []
+        for row in np.flatnonzero(continuous):
+            projected.extend(
+                extrapolated_cells(
+                    points[row, outer_slice][outer[row, :]],
+                    points[row, inner_slice][inner[row, :]],
+                )
+            )
+        if not projected:
+            return set()
+        return workplane_cells_from_points(np.vstack(projected), min_points=1)
+
+    return {
+        "top": horizontal(slice(0, band), slice(band, 2 * band)),
+        "bottom": horizontal(slice(height - band, height), slice(height - 2 * band, height - band)),
+        "left": vertical(slice(0, band), slice(band, 2 * band)),
+        "right": vertical(slice(width - band, width), slice(width - 2 * band, width - band)),
+    }
 
 
 def _points_in_polygon(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
@@ -693,6 +832,11 @@ def perceive_current_view(
             object_clouds.append(cloud)
 
     workplane_points = extract_workplane_points(world, valid, object_pixel_mask)
+    workplane_edge_continuation = rgbd_workplane_edge_continuation(
+        world,
+        valid,
+        object_pixel_mask,
+    )
     return {
         "target_points": target_points,
         "target_colors": target_colors,
@@ -706,6 +850,10 @@ def perceive_current_view(
         "workplane_points": workplane_points,
         "workplane_geom_id": workplane_geom_id,
         "observed_plane_cells": workplane_cells_from_points(workplane_points),
+        "open_workplane_boundary_cells": set().union(
+            *workplane_edge_continuation.values()
+        ),
+        "workplane_edge_continuation": workplane_edge_continuation,
         "workspace_cells": camera_workspace_cells(mujoco, model, data, camera_name, width, height),
         "visible_workplane_cells": camera_workplane_cells(
             mujoco,
@@ -752,6 +900,7 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
     object_view_centers: dict[str, list[np.ndarray]] = {}
     workspace_cells: set[int] = set()
     observed_plane_cells: set[int] = set()
+    open_workplane_boundary_cells: set[int] = set()
     workplane_chunks: list[np.ndarray] = []
     workplane_geom_ids: list[int] = []
     coverage_source_views: dict[int, set[str]] = {}
@@ -760,6 +909,9 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         workspace_cells.update(int(cell) for cell in view.get("workspace_cells", set()))
         view_plane_cells = {int(cell) for cell in view.get("observed_plane_cells", set())}
         observed_plane_cells.update(view_plane_cells)
+        open_workplane_boundary_cells.update(
+            int(cell) for cell in view.get("open_workplane_boundary_cells", set())
+        )
         plane_points = np.asarray(view.get("workplane_points", np.empty((0, 3))), dtype=np.float64)
         if len(plane_points):
             workplane_chunks.append(plane_points)
@@ -808,6 +960,10 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         voxel_size=cfg.OCCUPANCY_VOXEL_SIZE,
         center_spread_limit=cfg.OCCUPANCY_CENTER_SPREAD_LIMIT,
         center_spread_relative_limit=cfg.OCCUPANCY_CENTER_SPREAD_RELATIVE_LIMIT,
+        robust_low_percentile=cfg.OCCUPANCY_VOXEL_LOW_PERCENTILE,
+        robust_high_percentile=cfg.OCCUPANCY_VOXEL_HIGH_PERCENTILE,
+        support_plane_z=PLAT_TOP,
+        support_anchor_voxels=cfg.OCCUPANCY_SUPPORT_ANCHOR_VOXELS,
     )
     for object_cloud in object_clouds:
         object_cloud.occupancy = occupancies.get(object_cloud.name)
@@ -864,6 +1020,7 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
             else None
         ),
         "observed_plane_cells": observed_plane_cells,
+        "open_workplane_boundary_cells": open_workplane_boundary_cells,
         "confident_obstacle_footprint_cells": obstacle_footprint_cells,
         "accounted_workspace_cells": accounted_workspace_cells,
         "unknown_workspace_cells": unknown_workspace_cells,
@@ -925,6 +1082,10 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
                 ),
                 "visible_workplane_cells": sorted(
                     int(cell) for cell in view.get("visible_workplane_cells", set())
+                ),
+                "open_workplane_boundary_cells": sorted(
+                    int(cell)
+                    for cell in view.get("open_workplane_boundary_cells", set())
                 ),
                 "mode": str(view.get("mode", "unknown")),
                 "view_reason": str(view.get("view_reason", "")),
