@@ -17,6 +17,9 @@ At time \(t\), the system may use the following information:
   non-target, and platform segmentation;
   \item camera poses, robot joint state, calibrated kinematics and collision
   geometry, joint limits, and fixed platform bounds;
+  \item a task-level target prior, supplied before the episode, that identifies
+  the designated target class and gives a coarse admissible physical-size
+  interval;
   \item point clouds, observed occupancy, visible free space, occlusion
   evidence, and uncertainty derived from the RGB-D observation history;
   \item executed actions, visited views, and the measured contribution of each
@@ -27,12 +30,22 @@ At time \(t\), the system may use the following information:
   identity, normal contact force, and selected-blocker displacement.
 \end{itemize}
 
-Let \(o_t\) collect these robot-observable quantities and let
+We denote this static prior by
+\begin{equation}
+  p_T = \bigl(\ell_T,
+  [\underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T]\bigr),
+\end{equation}
+where \(\ell_T\) is the target identity or class and the interval gives coarse
+three-dimensional extent bounds. The prior is part of the task specification;
+it does not contain the target's exact instance dimensions, orientation, pose,
+or location.
+
+Let \(o_t\) collect the time-varying robot-observable quantities and let
 \begin{equation}
   H_t = \{o_0,a_0,o_1,a_1,\ldots,o_t\}
 \end{equation}
 denote the available history. The nominal controller may derive geometric
-beliefs from \(H_t\), but it may not use hidden object poses, complete
+beliefs from \((H_t,p_T)\), but it may not use hidden object poses, complete
 unobserved geometry, true mass or friction, counterfactual simulator rollouts,
 scene-specific scripts, or offline labels. The privileged simulator adapter is
 strictly below nominal action selection: it cannot generate a view, rank a
@@ -48,8 +61,9 @@ The formulation adopts the following assumptions:
   \item The robot model, camera calibration, platform geometry, and coordinate
   transformations are known with sufficient accuracy.
   \item The target and obstacles are rigid, platform-supported objects with
-  simple geometric shapes, and the designated target is graspable and liftable
-  by the parallel-jaw gripper.
+  simple geometric shapes. The true target extent lies within the declared
+  interval in \(p_T\), and the designated target is graspable and liftable by
+  the parallel-jaw gripper.
   \item Target, non-target, and platform segmentation are available, and valid
   depth measurements can be transformed into the robot frame. Unobserved space
   remains unknown rather than being treated as free.
@@ -83,7 +97,7 @@ The available action set is
 \end{equation}
 The problem is to construct a policy
 \begin{equation}
-  a_t = \pi(H_t;\theta), \qquad a_t \in \mathcal{A},
+  a_t = \pi(H_t,p_T;\theta), \qquad a_t \in \mathcal{A},
 \end{equation}
 that selects informative and executable views, performs only necessary local
 clearing, and finally grasps the target using the least practical sensing and

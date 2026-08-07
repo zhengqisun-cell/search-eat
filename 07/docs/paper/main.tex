@@ -37,15 +37,16 @@ Target grasping in tabletop clutter is constrained by partial observability,
 risky eye-in-hand camera motion, and uncertain physical interaction. This work
 studies an observation-driven closed-loop system for an SO-101 manipulator.
 The system selects active views, necessary local clearing actions, and a final
-grasp using only acquired RGB-D data and segmentation, camera poses, robot
-state, calibrated kinematics, known platform bounds, and occupancy derived
-from the observation history. Hidden MuJoCo object poses are excluded from
-online planning. The objective is to achieve a stable lift of a designated
-target within finite sensing, clearing, and grasp-attempt budgets while
-limiting collision risk and non-target disturbance. The paper separates the
-problem and information boundary from the staged active-perception, clearing,
-and grasping method. Quantitative performance claims are deferred until the
-predefined batch evaluation is complete.
+grasp using a coarse task-level target-size prior together with acquired RGB-D
+data and segmentation, camera poses, robot state, calibrated kinematics, known
+platform bounds, and occupancy derived from the observation history. Hidden
+MuJoCo object poses and exact target dimensions are excluded from online
+planning. The objective is to achieve a stable lift of a designated target
+within finite sensing, clearing, and grasp-attempt budgets while limiting
+collision risk and non-target disturbance. The paper separates the problem and
+information boundary from the staged active-perception, clearing, and grasping
+method. Quantitative performance claims are deferred until the predefined batch
+evaluation is complete.
 \end{abstract}
 
 \input{problem_statement}

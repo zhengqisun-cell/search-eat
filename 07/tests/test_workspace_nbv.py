@@ -641,6 +641,98 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertEqual(4, state.scene_epoch)
         self.assertEqual(frozenset({0, 1, 2}), state.accounted_cells)
 
+    def test_coverage_memory_preserves_cells_without_stale_geometry(self) -> None:
+        """历史覆盖可以复用，但旧点云和 OBB 不得进入新扫描。"""
+
+        memory = workspace_nbv.WorkspaceCoverageMemory().observe(
+            {
+                "observed_plane_cells": {1, 2},
+                "accounted_workspace_cells": {1, 2, 3},
+                "open_workplane_boundary_cells": {2},
+                "coverage_source_views": {
+                    "1": ("home",),
+                    "2": ("nbv_1",),
+                },
+                "occupancies": {"stale": object()},
+            },
+            scene_epoch=0,
+        )
+        fresh_occupancies = {"current": object()}
+        merged = memory.apply_to_scan(
+            {
+                "observed_plane_cells": {4},
+                "confident_obstacle_footprint_cells": {2, 5},
+                "occupancies": fresh_occupancies,
+                "clutter": ["fresh_only"],
+            }
+        )
+
+        self.assertEqual({1, 2, 3, 4, 5}, merged["accounted_workspace_cells"])
+        self.assertEqual({1, 4}, merged["observed_plane_cells"])
+        self.assertIs(fresh_occupancies, merged["occupancies"])
+        self.assertEqual(["fresh_only"], merged["clutter"])
+        self.assertEqual(("home", "nbv_1"), merged["persistent_coverage_view_names"])
+
+    def test_clear_action_invalidates_only_swept_blocker_neighborhood(self) -> None:
+        """推动后只删除旧/新障碍足迹之间的局部覆盖。"""
+
+        centers, _ = clutter_perception.workplane_grid()
+        blocker = SimpleNamespace(
+            name="clutter_00",
+            mins=np.array([0.18, -0.02, 0.05]),
+            maxs=np.array([0.22, 0.02, 0.10]),
+        )
+        invalidated = workspace_nbv.clear_action_coverage_invalidation_cells(
+            {"clutter": [blocker]},
+            {
+                "blocker": "clutter_00",
+                "pushes": [
+                    {
+                        "blocker": "clutter_00",
+                        "direction": [1.0, 0.0],
+                        "actual_push_distance": 0.04,
+                        "lateral_drift": 0.0,
+                    }
+                ],
+            },
+            padding=0.0,
+        )
+
+        self.assertTrue(invalidated)
+        invalidated_xy = centers[np.asarray(sorted(invalidated), dtype=int)]
+        self.assertGreaterEqual(float(invalidated_xy[:, 0].min()), 0.18)
+        self.assertLessEqual(float(invalidated_xy[:, 0].max()), 0.26)
+        self.assertGreaterEqual(float(invalidated_xy[:, 1].min()), -0.02)
+        self.assertLessEqual(float(invalidated_xy[:, 1].max()), 0.02)
+        self.assertLess(len(invalidated), len(centers) // 5)
+
+    def test_invalidated_cells_require_fresh_observation_before_returning(self) -> None:
+        """失效网格不能凭历史记忆恢复，只能由新 RGB-D 重新加入。"""
+
+        memory = workspace_nbv.WorkspaceCoverageMemory(
+            observed_plane_cells=frozenset({1, 2, 3}),
+            accounted_cells=frozenset({1, 2, 3, 4}),
+            source_view_names=frozenset({"home", "nbv_1", "nbv_2"}),
+        ).invalidate({2, 4}, scene_epoch=1)
+        stale_removed = memory.apply_to_scan(
+            {
+                "observed_plane_cells": set(),
+                "confident_obstacle_footprint_cells": set(),
+            }
+        )
+        self.assertEqual({1, 3}, stale_removed["accounted_workspace_cells"])
+
+        refreshed = memory.observe(
+            {
+                "observed_plane_cells": {2},
+                "accounted_workspace_cells": {2},
+                "coverage_source_views": {"2": ("post_clear",)},
+            },
+            scene_epoch=1,
+        )
+        self.assertIn(2, refreshed.accounted_cells)
+        self.assertNotIn(4, refreshed.accounted_cells)
+
     def test_target_evidence_does_not_bypass_hard_coverage_goal(self) -> None:
         """目标提前可见时，低于 80% 覆盖仍必须继续动态 NBV。"""
 

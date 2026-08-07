@@ -160,6 +160,261 @@ class WorkspaceCoverageState:
 
 
 @dataclass(frozen=True)
+class WorkspaceCoverageMemory:
+    """Persist observation coverage without retaining stale object geometry.
+
+    English contract:
+        ``observed_plane_cells`` are platform cells confirmed free by RGB-D.
+        ``accounted_cells`` additionally include regions whose contents were
+        explained by an observed obstacle.  A physical action removes only its
+        local swept cells; current obstacle clouds and OBBs are never stored.
+
+    中文契约：
+        ``observed_plane_cells`` 保存 RGB-D 确认过的自由台面网格；
+        ``accounted_cells`` 还包括曾由障碍占用解释的网格。物理动作只让
+        局部扫掠区域失效；本结构绝不保存障碍点云或 OBB。
+    """
+
+    scene_epoch: int = 0
+    observed_plane_cells: frozenset[int] = frozenset()
+    accounted_cells: frozenset[int] = frozenset()
+    open_boundary_cells: frozenset[int] = frozenset()
+    source_view_names: frozenset[str] = frozenset()
+    last_invalidated_cells: frozenset[int] = frozenset()
+
+    def observe(
+        self,
+        scan: dict[str, object],
+        *,
+        scene_epoch: int,
+    ) -> "WorkspaceCoverageMemory":
+        """Merge newly measured coverage while ignoring object geometry.
+
+        输入为当前融合扫描和场景版本。输出新的不可变覆盖记忆；无副作用。
+        """
+
+        observed = {
+            int(cell) for cell in scan.get("observed_plane_cells", set())
+        }
+        current_accounted = {
+            int(cell)
+            for cell in scan.get(
+                "accounted_workspace_cells",
+                observed
+                | {
+                    int(cell)
+                    for cell in scan.get(
+                        "confident_obstacle_footprint_cells", set()
+                    )
+                },
+            )
+        }
+        boundaries = {
+            int(cell)
+            for cell in scan.get("open_workplane_boundary_cells", set())
+        }
+        source_names = {
+            str(name)
+            for names in dict(scan.get("coverage_source_views", {}) or {}).values()
+            for name in names
+            if str(name)
+        }
+        source_names.update(
+            str(name)
+            for name in scan.get("persistent_coverage_view_names", ())
+            if str(name)
+        )
+        return WorkspaceCoverageMemory(
+            scene_epoch=int(scene_epoch),
+            observed_plane_cells=frozenset(
+                set(self.observed_plane_cells) | observed
+            ),
+            accounted_cells=frozenset(
+                set(self.accounted_cells) | current_accounted
+            ),
+            open_boundary_cells=frozenset(
+                set(self.open_boundary_cells) | boundaries
+            ),
+            source_view_names=frozenset(
+                set(self.source_view_names) | source_names
+            ),
+        )
+
+    def invalidate(
+        self,
+        cells: Iterable[int],
+        *,
+        scene_epoch: int,
+    ) -> "WorkspaceCoverageMemory":
+        """Forget only cells touched by a measured scene-changing action.
+
+        输入为局部失效网格和新场景版本。输出扣除这些网格后的覆盖记忆。
+        """
+
+        invalidated = frozenset(int(cell) for cell in cells)
+        return WorkspaceCoverageMemory(
+            scene_epoch=int(scene_epoch),
+            observed_plane_cells=frozenset(
+                set(self.observed_plane_cells) - set(invalidated)
+            ),
+            accounted_cells=frozenset(
+                set(self.accounted_cells) - set(invalidated)
+            ),
+            open_boundary_cells=frozenset(
+                set(self.open_boundary_cells) - set(invalidated)
+            ),
+            source_view_names=self.source_view_names,
+            last_invalidated_cells=invalidated,
+        )
+
+    def apply_to_scan(self, scan: dict[str, object]) -> dict[str, object]:
+        """Overlay retained coverage onto fresh geometry and return a copy.
+
+        Current obstacle footprints remove overlapping remembered free cells,
+        but remain accounted.  Occupancies, point clouds, and OBBs always come
+        exclusively from ``scan``.
+
+        当前障碍足迹会从历史自由台面中扣除，但仍算已解释区域。障碍点云、
+        占用和 OBB 始终只来自本轮 ``scan``。
+        """
+
+        merged = dict(scan)
+        current_observed = {
+            int(cell) for cell in scan.get("observed_plane_cells", set())
+        }
+        current_footprints = {
+            int(cell)
+            for cell in scan.get("confident_obstacle_footprint_cells", set())
+        }
+        retained_free = set(self.observed_plane_cells) - current_footprints
+        observed = current_observed | retained_free
+        current_accounted = current_observed | current_footprints
+        accounted = current_accounted | set(self.accounted_cells)
+        centers, _ = clutter_perception.workplane_grid()
+        total = max(1, len(centers))
+        merged["observed_plane_cells"] = observed
+        merged["open_workplane_boundary_cells"] = (
+            {
+                int(cell)
+                for cell in scan.get("open_workplane_boundary_cells", set())
+            }
+            | set(self.open_boundary_cells)
+        )
+        merged["persistent_accounted_workspace_cells"] = set(
+            self.accounted_cells
+        )
+        merged["accounted_workspace_cells"] = accounted
+        merged["unknown_workspace_cells"] = set(range(total)) - accounted
+        merged["plane_coverage_ratio"] = float(len(observed) / total)
+        merged["accounted_coverage_ratio"] = float(len(accounted) / total)
+        merged["persistent_coverage_view_names"] = tuple(
+            sorted(self.source_view_names)
+        )
+        merged["coverage_memory"] = self.to_json()
+        return merged
+
+    def to_json(self) -> dict[str, object]:
+        """Return compact audit fields / 返回紧凑审计字段。"""
+
+        return {
+            "scene_epoch": int(self.scene_epoch),
+            "observed_plane_cells": len(self.observed_plane_cells),
+            "accounted_cells": len(self.accounted_cells),
+            "open_boundary_cells": len(self.open_boundary_cells),
+            "source_views": len(self.source_view_names),
+            "last_invalidated_cells": len(self.last_invalidated_cells),
+        }
+
+
+def clear_action_coverage_invalidation_cells(
+    scan: dict[str, object],
+    clear_info: dict[str, object],
+    *,
+    padding: float | None = None,
+) -> frozenset[int]:
+    """Rasterize moved-blocker old/new swept footprints onto the workplane.
+
+    Inputs / 输入:
+        ``scan`` is the pre-action observed geometry. ``clear_info`` contains
+        measured push displacement or a relocation destination.  No simulator
+        object pose is consumed.
+    Output / 输出:
+        Fine-grid cells that must be re-observed before they become trusted
+        free space again. / 必须重新观测的局部工作台网格。
+    """
+
+    centers, _ = clutter_perception.workplane_grid()
+    if len(centers) == 0:
+        return frozenset()
+    resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
+    base_padding = resolution if padding is None else max(0.0, float(padding))
+    blockers = {
+        str(item.name): item for item in scan.get("clutter", [])
+    }
+    regions: list[tuple[np.ndarray, np.ndarray]] = []
+
+    for result in clear_info.get("pushes", []):
+        names = [
+            str(name)
+            for name in result.get("group_members", ())
+            if str(name)
+        ]
+        if not names:
+            name = str(result.get("blocker", clear_info.get("blocker", "")))
+            names = [name] if name else []
+        direction = np.asarray(
+            result.get("direction", (0.0, 0.0)), dtype=np.float64
+        ).reshape(-1)[:2]
+        norm = float(np.linalg.norm(direction))
+        if norm > 1e-9:
+            direction = direction / norm
+        else:
+            direction = np.zeros(2, dtype=np.float64)
+        travel = float(result.get("actual_push_distance", 0.0) or 0.0)
+        shift = direction * travel
+        margin = base_padding + abs(
+            float(result.get("lateral_drift", 0.0) or 0.0)
+        )
+        for name in names:
+            blocker = blockers.get(name)
+            if blocker is None:
+                continue
+            old_mins = np.asarray(blocker.mins, dtype=np.float64)[:2]
+            old_maxs = np.asarray(blocker.maxs, dtype=np.float64)[:2]
+            regions.append(
+                (
+                    np.minimum(old_mins, old_mins + shift) - margin,
+                    np.maximum(old_maxs, old_maxs + shift) + margin,
+                )
+            )
+
+    if clear_info.get("relocations"):
+        name = str(clear_info.get("blocker", ""))
+        blocker = blockers.get(name)
+        placement = np.asarray(
+            clear_info.get("placement_center", np.empty(0)), dtype=np.float64
+        ).reshape(-1)
+        if blocker is not None:
+            old_mins = np.asarray(blocker.mins, dtype=np.float64)[:2]
+            old_maxs = np.asarray(blocker.maxs, dtype=np.float64)[:2]
+            regions.append((old_mins - base_padding, old_maxs + base_padding))
+            if len(placement) >= 2:
+                half = 0.5 * (old_maxs - old_mins)
+                regions.append(
+                    (
+                        placement[:2] - half - base_padding,
+                        placement[:2] + half + base_padding,
+                    )
+                )
+
+    invalidated: set[int] = set()
+    for mins, maxs in regions:
+        inside = np.all((centers >= mins) & (centers <= maxs), axis=1)
+        invalidated.update(int(index) for index in np.flatnonzero(inside))
+    return frozenset(invalidated)
+
+
+@dataclass(frozen=True)
 class WorkspaceViewCandidate:
     """One dynamically generated, reachable, and guarded camera action."""
 
@@ -1005,7 +1260,11 @@ def build_workspace_coverage(
     footprints = frozenset(
         int(cell) for cell in scan.get("confident_obstacle_footprint_cells", set())
     )
-    accounted = observed | footprints
+    persistent_accounted = frozenset(
+        int(cell)
+        for cell in scan.get("persistent_accounted_workspace_cells", set())
+    )
+    accounted = observed | footprints | persistent_accounted
     unknown = frozenset(set(range(total)) - set(accounted))
     source_views = scan.get("coverage_source_views", {})
     successful_views = len(
@@ -1013,6 +1272,11 @@ def build_workspace_coverage(
             str(view)
             for names in source_views.values()
             for view in names
+        }
+        | {
+            str(view)
+            for view in scan.get("persistent_coverage_view_names", ())
+            if str(view)
         }
     )
     resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)

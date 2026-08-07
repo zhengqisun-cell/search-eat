@@ -63,6 +63,7 @@ import observed_path_safety  # noqa: E402
 import robot_observation  # noqa: E402
 import scan_motion  # noqa: E402
 import workspace_nbv  # noqa: E402
+import workspace_nbv_controller  # noqa: E402
 import nbv_policy  # noqa: E402
 import grasp_execution as shape_runner  # noqa: E402
 from geometry_cloud import point_cloud  # noqa: E402
@@ -1754,6 +1755,7 @@ def perceive_easy_scene(
     revisit_views: Sequence[dict[str, object]] | None = None,
     blocker_refinement_request: dict[str, object] | None = None,
     stationary_prior_scan: dict[str, object] | None = None,
+    coverage_memory: workspace_nbv.WorkspaceCoverageMemory | None = None,
 ) -> dict[str, object]:
     """Scan an easy-task scene and fuse target plus clutter point clouds.
 
@@ -1780,6 +1782,11 @@ def perceive_easy_scene(
         ``stationary_prior_scan`` 仅在实测物体位移低于场景变化
         门限时传入；它的原始 RGB-D 视角仍然有效，并与回撤后
         的新观测合并。
+        coverage_memory: persistent workplane coverage without point clouds or
+            obstacle geometry. Moved-object swept cells have already been
+            invalidated by the caller.
+        ``coverage_memory``：不含点云和障碍几何的持久工作台覆盖记忆；
+            调用方已将移动物体的局部扫掠网格标记为失效。
 
     Outputs / 输出:
         Merged scan dict containing target cloud, target points, target pose,
@@ -1828,6 +1835,17 @@ def perceive_easy_scene(
         if (refinement_only or stationary_prior_scan is not None)
         else ()
     )
+
+    def merge_current_views() -> dict[str, object]:
+        """Fuse current RGB-D geometry and overlay persistent coverage only.
+
+        输出仍只含本轮障碍点云和 OBB；历史记忆只补充已验证工作台网格。
+        """
+
+        merged = clutter_perception.merge_views(view_outputs)
+        if coverage_memory is not None:
+            merged = coverage_memory.apply_to_scan(merged)
+        return merged
     # Every successful scan segment is reversible in joint space.  Retaining
     # its measured start pose lets clearing retrace geometry that was actually
     # executed, instead of guessing a new shortcut through the latest cloud.
@@ -1837,7 +1855,7 @@ def perceive_easy_scene(
     current_fused: np.ndarray | None = None
     if view_outputs:
         current_fused = np.asarray(
-            clutter_perception.merge_views(view_outputs)["target_points"],
+            merge_current_views()["target_points"],
             dtype=np.float64,
         )
     visited_qposes: list[np.ndarray] = [
@@ -2082,7 +2100,7 @@ def perceive_easy_scene(
         )
         overlay = live_scene_overlay(mujoco, model, data, fused_points, "observe")
         if cfg.ACTIVE_VIEW_PATH_OCCUPANCY_GUARD and view_outputs:
-            observed = clutter_perception.merge_views(view_outputs)
+            observed = merge_current_views()
             path_check = observed_path_safety.check_observed_joint_path(
                 mujoco,
                 model,
@@ -2175,7 +2193,7 @@ def perceive_easy_scene(
         ).copy()
         view_outputs.append(out)
         visited_qposes.append(measured_view_qpose.copy())
-        merged = clutter_perception.merge_views(view_outputs)
+        merged = merge_current_views()
         current_fused = np.asarray(merged["target_points"], dtype=np.float64)
         if hasattr(viewer, "update_point_cloud"):
             viewer.update_point_cloud(
@@ -2223,7 +2241,7 @@ def perceive_easy_scene(
         blocker_name = str(
             (blocker_refinement_request or {}).get("blocker", "")
         ).strip()
-        working_scan = complete_scan(clutter_perception.merge_views(view_outputs))
+        working_scan = complete_scan(merge_current_views())
         evidence_before = active_view_planning.blocker_geometry_evidence(
             working_scan,
             blocker_name,
@@ -2356,7 +2374,7 @@ def perceive_easy_scene(
                 "blocker_geometry_refinement",
                 "prepush_observed_geometry_incomplete",
             )
-            working_scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            working_scan = complete_scan(merge_current_views())
             evidence_after_view = active_view_planning.blocker_geometry_evidence(
                 working_scan,
                 blocker_name,
@@ -2525,7 +2543,7 @@ def perceive_easy_scene(
         fixed_low_gain_count = 0
 
         def current_cells() -> set[int]:
-            return {int(cell) for cell in clutter_perception.merge_views(view_outputs).get("workspace_cells", set())}
+            return {int(cell) for cell in merge_current_views().get("workspace_cells", set())}
 
         def coverage_ratio() -> float:
             return float(len(current_cells()) / total_cells)
@@ -2547,7 +2565,7 @@ def perceive_easy_scene(
                 副作用：无。
             """
 
-            merged = clutter_perception.merge_views(view_outputs)
+            merged = merge_current_views()
             merged["scene_epoch"] = int(scene_epoch)
             return workspace_nbv.build_workspace_coverage(
                 merged,
@@ -2670,7 +2688,7 @@ def perceive_easy_scene(
             model.jnt_range[:6, 0],
             model.jnt_range[:6, 1],
         )
-        observed = clutter_perception.merge_views(view_outputs)
+        observed = merge_current_views()
         home_path = observed_path_safety.check_observed_joint_path(
             mujoco,
             model,
@@ -2753,458 +2771,101 @@ def perceive_easy_scene(
         return result
 
     def run_global_coverage_nbv() -> dict[str, object]:
-        """Explore measured workplane frontiers with online camera-pose NBV.
+        """Run the extracted workspace-NBV controller through live adapters.
 
-        输入 / Input:
-            The current fused RGB-D views and robot state captured by closure.
+        Input / 输入:
+            Current workflow observation buffers, MuJoCo robot state, and CLI
+            policy values captured by this closure.
 
-        输出 / Output:
-            JSON-safe coverage audit. Every selected pose is derived from the
-            current unknown grid; fixed ``env_*`` poses are not used here.
-            返回覆盖审计；本函数选择的姿态全部来自当前未知网格。
+        Output / 输出:
+            JSON-safe survey audit returned by the workspace NBV controller.
         """
 
-        survey_started_at = time.perf_counter()
-        successful_names: list[str] = []
-        decisions: list[dict[str, object]] = []
-        blocked_view_occluders: dict[str, int] = {}
-        low_gain_count = 0
-        stop_reason = "view_budget_exhausted"
-        coverage_goal = float(cfg.GLOBAL_ACCOUNTED_COVERAGE_GOAL)
-        minimum_views = max(1, int(cfg.GLOBAL_MIN_DISTINCT_VIEWS))
-        dynamic_index = 0
-        planning_attempt_limit = max(1, int(cfg.GLOBAL_VIEW_MAX_VIEWS)) * 4
-        roadmap = workspace_nbv.WorkspaceRoadmapMemory()
-        roadmap.record(np.asarray(data.qpos[:6], dtype=np.float64))
+        def move_nbv_segment(
+            qpose: np.ndarray,
+            stage: str,
+            use_proxy_collision_context: bool,
+        ):
+            """Execute one controller-requested segment with workflow guards.
 
-        def backtrack_one_roadmap_node(
-            audit: dict[str, object],
-            *,
-            next_action: str,
-        ) -> bool:
-            """Return along one previously verified edge, with current guards.
-
-            沿一条先前成功执行的路线边回退一层。新观测占用和实时
-            接触守卫仍必须通过；成功后才提交路线图状态。
+            输入：目标关节位姿、显示阶段和代理碰撞上下文开关。
+            输出：实测扫描运动结果。
             """
 
-            parent_qpose = roadmap.parent
-            if parent_qpose is None:
-                return False
-            reverse_qposes = roadmap.reverse_edge_qposes
-            audit.update(
-                {
-                    "attempted": True,
-                    "path_safe": True,
-                    "safety_source": "verified_successful_edge",
-                    "reverse_waypoints": len(reverse_qposes),
-                }
-            )
-            for waypoint_index, waypoint in enumerate(reverse_qposes):
-                motion_result = move_verified_scan_segment(
-                    waypoint,
-                    viewer=viewer,
-                    overlay=live_scene_overlay(
-                        mujoco,
-                        model,
-                        data,
-                        fused_points,
-                        "workspace_nbv_backtrack",
-                    ),
-                    guard=scan_motion_guard,
-                )
-                audit.update(motion_result.to_log())
-                if not motion_result.completed:
-                    audit.update(
-                        {
-                            "succeeded": False,
-                            "failed_waypoint": int(waypoint_index),
-                            "contacts": list(motion_result.contacts),
-                        }
-                    )
-                    return False
-            roadmap.commit_backtrack()
-            audit.update({"succeeded": True, "contacts": []})
-            shape_runner.print_stage(
-                "workspace nbv backtrack",
-                {
-                    "result": "returned_to_parent",
-                    "remaining_depth": len(roadmap.nodes),
-                    "next": next_action,
-                },
-            )
-            return True
-
-        while (
-            len(successful_names) < max(0, int(cfg.GLOBAL_VIEW_MAX_VIEWS))
-            and dynamic_index < planning_attempt_limit
-        ):
-            merged_before = clutter_perception.merge_views(view_outputs)
-            merged_before["scene_epoch"] = int(scene_epoch)
-            state_before = workspace_nbv.build_workspace_coverage(
-                merged_before,
-                scene_epoch=scene_epoch,
-                min_target_points=int(args.min_target_points),
-            )
-            if (
-                state_before.accounted_coverage_ratio >= coverage_goal
-                and state_before.successful_distinct_views >= minimum_views
-            ):
-                stop_reason = "accounted_coverage_reached"
-                break
-            decision = workspace_nbv.plan_next_workspace_view(
-                mujoco,
-                model,
-                data,
-                merged_before,
-                state_before,
-                [*visited_qposes, *failed_active_view_qposes],
-                {str(view.get("name", "")) for view in view_outputs}
-                | failed_active_view_names,
-                route_policy="safe_roadmap",
-            )
-            decision_record = {
-                "index": dynamic_index,
-                "coverage_before": state_before.to_json(),
-                **decision.to_json(),
-            }
-            decisions.append(decision_record)
-            roadmap.mark_attempted(
-                [
-                    *(
-                        [decision.selected.name]
-                        if decision.selected is not None
-                        else []
-                    ),
-                    *[
-                        str(item.get("name", ""))
-                        for item in decision.rejected
-                        if str(item.get("name", ""))
-                    ],
-                ]
-            )
-            candidate = decision.selected
-            if candidate is None:
-                rejection_counts: dict[str, int] = {}
-                for rejected in decision.rejected:
-                    reason = str(rejected.get("reason", "unknown"))
-                    rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
-                    blocker = str(rejected.get("blocker", "")).strip()
-                    if reason == "observed_occupancy_collision" and blocker not in {"", "-"}:
-                        blocked_view_occluders[blocker] = (
-                            blocked_view_occluders.get(blocker, 0) + 1
-                        )
-                edge_supported = any(
-                    frontier.rgbd_edge_support_cells > 0
-                    for frontier in state_before.frontiers
-                )
-                blocked_open_frontier = bool(edge_supported and blocked_view_occluders)
-                decision_record["rejection_counts"] = rejection_counts
-                decision_record["blocked_open_frontier"] = blocked_open_frontier
-                decision_record["view_blockers"] = sorted(
-                    blocked_view_occluders,
-                    key=lambda name: (-blocked_view_occluders[name], name),
-                )
-                shape_runner.print_stage(
-                    "workspace nbv unavailable",
-                    {
-                        "reason": (
-                            "open_frontier_blocked_by_observed_occupancy"
-                            if blocked_open_frontier
-                            else decision.stop_reason
-                        ),
-                        "tested": len(decision.rejected),
-                        "rejections": ",".join(
-                            f"{reason}:{count}"
-                            for reason, count in sorted(rejection_counts.items())
-                        )
-                        or "-",
-                        "view_blockers": ",".join(decision_record["view_blockers"])
-                        or "-",
-                    },
-                )
-                backtrack_audit: dict[str, object] = {}
-                decision_record["backtrack"] = backtrack_audit
-                if backtrack_one_roadmap_node(
-                    backtrack_audit,
-                    next_action="try_next_branch",
-                ):
-                    dynamic_index += 1
-                    continue
-                stop_reason = (
-                    "open_frontier_blocked_by_observed_occupancy"
-                    if blocked_open_frontier
-                    else decision.stop_reason
-                )
-                break
-            route_failed = False
-            route_qposes = tuple(candidate.route_qposes) or (candidate.qpos,)
-            for route_index, transit_qpose in enumerate(route_qposes[:-1]):
-                observed = clutter_perception.merge_views(view_outputs)
-                transit_check = observed_path_safety.check_observed_joint_path(
-                    mujoco,
-                    model,
-                    data,
-                    transit_qpose,
-                    observed.get("occupancies", {}).values(),
-                    ignored_robot_geoms=tuple(
-                        getattr(cfg, "GLOBAL_VIEW_IGNORED_PROXY_GEOMS", ())
-                    ),
-                )
-                if not transit_check.safe:
-                    route_failed = True
-                    decision_record["runtime_route_failure"] = {
-                        "waypoint": route_index,
-                        **transit_check.to_log(),
-                    }
-                    break
+            if use_proxy_collision_context:
                 with scan_proxy_collisions_disabled():
-                    motion_result = move_verified_scan_segment(
-                        transit_qpose,
+                    return move_verified_scan_segment(
+                        qpose,
                         viewer=viewer,
                         overlay=live_scene_overlay(
                             mujoco,
                             model,
                             data,
                             fused_points,
-                            "workspace_nbv_transit",
+                            stage,
                         ),
                         guard=scan_motion_guard,
                     )
-                if not motion_result.completed:
-                    route_failed = True
-                    decision_record["runtime_route_failure"] = {
-                        "waypoint": route_index,
-                        "reason": motion_result.reason,
-                        "contacts": list(motion_result.contacts),
-                        **motion_result.to_log(),
-                    }
-                    break
-            if route_failed:
-                mark_active_view_failed(candidate.name, candidate.qpos)
-                dynamic_index += 1
-                continue
-            before_view_count = len(view_outputs)
+            return move_verified_scan_segment(
+                qpose,
+                viewer=viewer,
+                overlay=live_scene_overlay(
+                    mujoco,
+                    model,
+                    data,
+                    fused_points,
+                    stage,
+                ),
+                guard=scan_motion_guard,
+            )
+
+        def capture_nbv_candidate(
+            candidate,
+            index: int,
+            total: int,
+        ) -> None:
+            """Capture one selected endpoint through the shared scan routine.
+
+            输入：已选候选及进度序号。输出：无；成功时追加一个 RGB-D 视角。
+            """
+
             capture_view(
                 candidate.name,
                 candidate.qpos,
-                len(qposes) + dynamic_index,
-                len(qposes) + int(cfg.GLOBAL_VIEW_MAX_VIEWS),
+                index,
+                total,
                 "workspace_nbv",
                 f"frontier={candidate.frontier_id}",
                 camera_fovy=float(cfg.ENVIRONMENT_SCAN_FOVY),
             )
-            merged_after = clutter_perception.merge_views(view_outputs)
-            merged_after["scene_epoch"] = int(scene_epoch)
-            state_after = workspace_nbv.build_workspace_coverage(
-                merged_after,
-                scene_epoch=scene_epoch,
-                min_target_points=int(args.min_target_points),
-            )
-            actual_gain = len(state_after.accounted_cells - state_before.accounted_cells)
-            actual_search_gain = len(
-                state_before.search_priority_cells - state_after.search_priority_cells
-            )
-            decision_record["actual_new_accounted_cells"] = int(actual_gain)
-            decision_record["actual_resolved_target_hypotheses"] = int(actual_search_gain)
-            decision_record["coverage_after"] = state_after.to_json()
-            view_captured = len(view_outputs) > before_view_count
-            if view_captured:
-                successful_names.append(candidate.name)
-                measured_endpoint = np.asarray(data.qpos[:6], dtype=np.float64).copy()
-                successful_edge = tuple(
-                    [
-                        np.asarray(item, dtype=np.float64).copy()
-                        for item in route_qposes[:-1]
-                    ]
-                    + [measured_endpoint]
-                )
-                roadmap.record(
-                    measured_endpoint,
-                    edge_qposes=successful_edge,
-                )
-            shape_runner.print_stage(
-                "workspace nbv",
-                {
-                    "view": candidate.name,
-                    "frontier": candidate.frontier_id,
-                    "expected_gain": f"{candidate.expected_gain:.3f}",
-                    "actual_cells": actual_gain,
-                    "resolved_target_regions": actual_search_gain,
-                    "remaining_target_regions": len(state_after.search_priority_cells),
-                    "accounted": f"{state_after.accounted_coverage_ratio:.3f}",
-                    "unknown": len(state_after.unknown_cells),
-                    "planning_s": f"{decision.planning_time_s:.3f}",
-                    "route": candidate.route_mode,
-                    "route_cost": f"{candidate.route_cost:.3f}",
-                    "captured": view_captured,
-                },
-            )
-            if not view_captured:
-                decision_record["execution_failed_before_capture"] = True
-                dynamic_index += 1
-                continue
-            measured_gain = (
-                actual_search_gain
-                if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False))
-                else actual_gain
-            )
-            if measured_gain < int(cfg.GLOBAL_VIEW_MIN_REAL_CELL_GAIN):
-                low_gain_count += 1
-                mark_active_view_failed(candidate.name)
-            else:
-                low_gain_count = 0
-            if low_gain_count >= int(cfg.GLOBAL_VIEW_LOW_GAIN_PATIENCE):
-                # A low-gain endpoint invalidates this branch, not the whole
-                # safe roadmap. Return to the nearest verified parent and let
-                # the next planning iteration expand a different branch.
-                # 低收益只说明当前分支不值得继续，不代表整张安全路线图
-                # 已经耗尽。回到最近的已验证父节点，下一轮再展开其他分支。
-                low_gain_recovery: dict[str, object] = {
-                    "reason": "low_observed_gain_branch",
-                    "low_gain_count": int(low_gain_count),
-                }
-                decision_record["low_gain_recovery"] = low_gain_recovery
-                recovered = backtrack_one_roadmap_node(
-                    low_gain_recovery,
-                    next_action="try_alternate_low_gain_branch",
-                )
-                low_gain_count = 0
-                if recovered:
-                    dynamic_index += 1
-                    continue
-            dynamic_index += 1
 
-        # Hand the next stage the same safe root posture used to start the
-        # survey. Returning edge-by-edge avoids replacing a verified roadmap
-        # with one newly interpolated long motion to HOME.
-        # 扫描结束后逐边回到起始节点，避免用一条新生成的长直线路径
-        # 取代已经验证过的路线图。
-        recovery_records: list[dict[str, object]] = []
-        while roadmap.parent is not None:
-            recovery_audit: dict[str, object] = {}
-            recovery_records.append(recovery_audit)
-            if not backtrack_one_roadmap_node(
-                recovery_audit,
-                next_action="handoff_to_next_stage",
-            ):
-                break
-
-        final_scan = clutter_perception.merge_views(view_outputs)
-        final_scan["scene_epoch"] = int(scene_epoch)
-        final_state = workspace_nbv.build_workspace_coverage(
-            final_scan,
-            scene_epoch=scene_epoch,
+        runtime = workspace_nbv_controller.WorkspaceNBVRuntime(
+            mujoco=mujoco,
+            model=model,
+            data=data,
+            view_outputs=view_outputs,
+            visited_qposes=visited_qposes,
+            failed_qposes=failed_active_view_qposes,
+            failed_names=failed_active_view_names,
+            move_segment=move_nbv_segment,
+            capture_candidate=capture_nbv_candidate,
+            mark_view_failed=mark_active_view_failed,
+            log_stage=lambda stage, fields: shape_runner.print_stage(
+                stage,
+                dict(fields),
+            ),
+            coverage_memory=coverage_memory,
+        )
+        request = workspace_nbv_controller.WorkspaceNBVRequest(
+            scene_epoch=int(scene_epoch),
             min_target_points=int(args.min_target_points),
+            scan_policy=str(args.workspace_scan_policy),
+            backend_name=str(nbv_backend.name),
+            bootstrap_view_count=len(qposes),
         )
-        target_found = final_state.target_detected
-        safe_candidates_exhausted = bool(
-            not final_state.frontiers
-            or stop_reason
-            in {
-                "open_frontier_blocked_by_observed_occupancy",
-                "no_target_hypothesis_frontier",
-                "no_safe_dynamic_candidate",
-                "dynamic_coverage_unreachable",
-            }
-        )
-        survey_gate = nbv_policy.evaluate_workspace_survey(
-            coverage_ratio=final_state.accounted_coverage_ratio,
-            successful_views=final_state.successful_distinct_views,
-            coverage_goal=coverage_goal,
-            minimum_views=minimum_views,
-            semantic_coverage_floor=float(cfg.NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR),
-            semantic_minimum_views=int(cfg.NBV_SEMANTIC_SHADOW_MIN_VIEWS),
-            unresolved_target_regions=len(final_state.search_priority_cells),
-            unattributed_target_regions=int(
-                final_state.unattributed_target_regions
-            ),
-            likely_occluders=final_state.likely_occluders,
-            blocked_open_frontier=bool(blocked_view_occluders),
-            safe_candidates_exhausted=safe_candidates_exhausted,
-        )
-        if survey_gate.ready_for_physical_action:
-            stop_reason = survey_gate.reason
-        elif args.workspace_scan_policy == "dynamic_only":
-            stop_reason = "dynamic_coverage_unreachable"
-        result = {
-            "enabled": True,
-            "mode": "dynamic_workspace_nbv",
-            "completed": True,
-            # Compatibility field: callers historically used ``coverage_met``
-            # as the only scan-to-action gate. It now means the survey is safe
-            # to hand to the next stage; the two precise meanings remain below.
-            # 兼容字段：现表示“允许转入下一阶段”，精确语义见下面两项。
-            "coverage_met": survey_gate.ready_for_physical_action,
-            "survey_ready": survey_gate.ready_for_physical_action,
-            "full_coverage_met": survey_gate.full_coverage_met,
-            "semantic_shadow_ready": survey_gate.semantic_shadow_ready,
-            "survey_gate_reason": survey_gate.reason,
-            "coverage_ratio": final_state.accounted_coverage_ratio,
-            "plane_coverage_ratio": final_state.plane_coverage_ratio,
-            "successful_views": final_state.successful_distinct_views,
-            "successful_dynamic_views": len(successful_names),
-            "minimum_dynamic_views": minimum_views,
-            "attempted_views": len(decisions),
-            "view_names": successful_names,
-            "target_found": target_found,
-            "target_detected": final_state.target_detected,
-            "target_search_complete": final_state.target_search_complete,
-            "target_search_reason": final_state.target_search_reason,
-            "unresolved_target_regions": len(final_state.search_priority_cells),
-            "unattributed_target_regions": int(
-                final_state.unattributed_target_regions
-            ),
-            "likely_occluders": [
-                {"name": name, "hypothesis_cells": count}
-                for name, count in final_state.likely_occluders
-            ],
-            "blocked_open_frontier": bool(blocked_view_occluders),
-            "safe_candidates_exhausted": safe_candidates_exhausted,
-            "view_blockers": sorted(
-                blocked_view_occluders,
-                key=lambda name: (-blocked_view_occluders[name], name),
-            ),
-            "stop_reason": stop_reason,
-            "scene_epoch": int(scene_epoch),
-            "decisions": decisions,
-            "scan_policy": args.workspace_scan_policy,
-            "nbv_backend": nbv_backend.name,
-            "route_policy": "safe_roadmap",
-            "roadmap": roadmap.to_json(),
-            "roadmap_recovery": recovery_records,
-            "coverage_threshold": coverage_goal,
-            "semantic_coverage_floor": float(
-                cfg.NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR
-            ),
-            "coverage_reached_after_s": (
-                float(time.perf_counter() - survey_started_at)
-                if survey_gate.full_coverage_met
-                else None
-            ),
-            "survey_ready_after_s": (
-                float(time.perf_counter() - survey_started_at)
-                if survey_gate.ready_for_physical_action
-                else None
-            ),
-        }
-        shape_runner.print_stage(
-            "workspace nbv summary",
-            {
-                "coverage": f"{result['coverage_ratio']:.3f}",
-                "plane": f"{result['plane_coverage_ratio']:.3f}",
-                "target_found": target_found,
-                "target_regions": len(final_state.search_priority_cells),
-                "search_reason": final_state.target_search_reason,
-                "views": len(successful_names),
-                "stop": stop_reason,
-                "full_coverage": survey_gate.full_coverage_met,
-                "shadow_ready": survey_gate.semantic_shadow_ready,
-            },
-        )
-        return result
+        return workspace_nbv_controller.run_workspace_survey(runtime, request)
 
-    scan = complete_scan(clutter_perception.merge_views(view_outputs))
+    scan = complete_scan(merge_current_views())
     scan["scene_epoch"] = int(scene_epoch)
     if (
         not refinement_only
@@ -3220,9 +2881,9 @@ def perceive_easy_scene(
     ):
         if bool(getattr(cfg, "GLOBAL_COVERAGE_NBV_ENABLED", False)):
             environment_survey = run_global_coverage_nbv()
-            scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            scan = complete_scan(merge_current_views())
             scan["scene_epoch"] = int(scene_epoch)
-        scan = complete_scan(clutter_perception.merge_views(view_outputs))
+        scan = complete_scan(merge_current_views())
         scan["scene_epoch"] = int(scene_epoch)
         if (
             args.workspace_scan_policy == "dynamic_only"
@@ -3596,7 +3257,7 @@ def perceive_easy_scene(
                     0,
                 )
             )
-            scan = complete_scan(clutter_perception.merge_views(view_outputs))
+            scan = complete_scan(merge_current_views())
             scan["scene_epoch"] = int(scene_epoch)
             scan["environment_survey"] = environment_survey
             shadow_after_state = workspace_nbv.build_workspace_coverage(
@@ -6671,8 +6332,51 @@ def run(argv: Sequence[str] | None = None) -> int:
         search_clear_cooldown: set[str] = set()
         zero_motion_push_edge_exclusions: dict[str, set[str]] = {}
         scene_epoch = 0
+        workspace_coverage_memory = workspace_nbv.WorkspaceCoverageMemory()
         coverage_before_first_physical_action: float | None = None
         zero_motion_recoveries = 0
+
+        def commit_scene_change(
+            pre_action_scan: dict[str, object],
+            clear_result: dict[str, object],
+        ) -> None:
+            """Advance scene geometry while preserving unaffected coverage.
+
+            Inputs / 输入:
+                Pre-action RGB-D geometry and measured clear-action result.
+            Output / 输出:
+                Updates the enclosing scene epoch and immutable coverage memory.
+                Only the moved blocker's observed swept footprint is forgotten.
+            """
+
+            nonlocal scene_epoch, workspace_coverage_memory
+            next_epoch = scene_epoch + 1
+            invalidated = workspace_nbv.clear_action_coverage_invalidation_cells(
+                pre_action_scan,
+                clear_result,
+            )
+            before = workspace_coverage_memory.to_json()
+            workspace_coverage_memory = workspace_coverage_memory.invalidate(
+                invalidated,
+                scene_epoch=next_epoch,
+            )
+            scene_epoch = next_epoch
+            shape_runner.print_stage(
+                "workspace coverage memory",
+                {
+                    "scene_epoch": scene_epoch,
+                    "preserved_accounted": len(
+                        workspace_coverage_memory.accounted_cells
+                    ),
+                    "preserved_free": len(
+                        workspace_coverage_memory.observed_plane_cells
+                    ),
+                    "invalidated_cells": len(invalidated),
+                    "previous_accounted": before["accounted_cells"],
+                    "geometry_retained": False,
+                },
+            )
+
         max_cycles = max(1, int(args.max_scene_actions) + int(args.max_grasp_attempts) + 4)
         for cycle in range(max_cycles):
             # Stage 4 / 阶段 4：每轮都从最新 RGB-D 观测重建规划状态。
@@ -6700,6 +6404,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                         and not bool(pending_clear.get("scene_changed", True))
                         else None
                     ),
+                    coverage_memory=workspace_coverage_memory,
                 )
             except RuntimeError as exc:
                 record_timing(
@@ -6732,6 +6437,17 @@ def run(argv: Sequence[str] | None = None) -> int:
                 visible_points=int(scan["visible_point_count"]),
                 active_views=len(scan.get("active_view_debug", [])),
             )
+            workspace_coverage_memory = workspace_coverage_memory.observe(
+                scan,
+                scene_epoch=scene_epoch,
+            )
+            scan = workspace_coverage_memory.apply_to_scan(scan)
+            if scan.get("environment_survey"):
+                survey_with_memory = dict(scan["environment_survey"])
+                survey_with_memory["coverage_memory"] = (
+                    workspace_coverage_memory.to_json()
+                )
+                scan["environment_survey"] = survey_with_memory
             refinement_record = dict(
                 scan.get("blocker_geometry_refinement", {}) or {}
             )
@@ -6859,6 +6575,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                         verification_args,
                         viewer=viewer,
                         scene_epoch=scene_epoch,
+                        coverage_memory=workspace_coverage_memory,
                     )
                     verification_survey = dict(
                         verification_scan.get("environment_survey", {}) or {}
@@ -7115,7 +6832,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                     search_clear_cooldown.clear()
                     zero_motion_push_edge_exclusions.clear()
                     blocker_refinement_records.clear()
-                    scene_epoch += 1
+                    commit_scene_change(scan, clear_info)
                 if not acted:
                     refinement_request = make_blocker_geometry_refinement_request(
                         scan,
@@ -7533,7 +7250,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 elif clear_changed_scene:
                     zero_motion_push_edge_exclusions.clear()
                     blocker_refinement_records.clear()
-                    scene_epoch += 1
+                    commit_scene_change(scan, clear_info)
                 if not acted:
                     refinement_request = make_blocker_geometry_refinement_request(
                         scan,
@@ -8018,7 +7735,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 search_clear_cooldown.clear()
                 zero_motion_push_edge_exclusions.clear()
                 blocker_refinement_records.clear()
-                scene_epoch += 1
+                commit_scene_change(scan, clear_info)
             if not acted:
                 refinement_request = make_blocker_geometry_refinement_request(
                     scan,

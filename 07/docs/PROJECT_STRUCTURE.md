@@ -39,6 +39,21 @@ results. Internal planning does not consume MuJoCo object pose truth.
   以事件驱动方式显示累计目标、逐 geom 障碍和平台点云；仅在成功扫描后
   重建，显示数据不会反馈到规划。
 - `active_view_planning.py`: observation-derived next-best-view planning.
+- `workspace_nbv.py`: build observed workspace coverage/frontiers, generate and
+  rank online camera candidates, and plan checked routes. It is a pure planner:
+  it does not execute motion or capture images. / 根据观测构建工作区覆盖与
+  frontier，生成、排序在线相机候选并规划受检路线；只规划，不执行运动或采图。
+  `WorkspaceCoverageMemory` persists only explained workplane cells across a
+  clear action; moved-object swept cells are invalidated, while point clouds,
+  occupancy, and OBB geometry remain scene-local. / 覆盖记忆只跨清障动作
+  保存已解释平台网格；移动障碍的局部扫掠网格会失效，点云、占用和 OBB
+  始终只在当前场景版本内有效。
+- `workspace_nbv_controller.py`: own the closed-loop workspace survey. Its
+  single public entry point plans one view at a time, asks workflow adapters to
+  move/capture, measures real RGB-D gain, backtracks verified roadmap edges,
+  and returns the scan-to-clearing audit. / 工作空间扫描闭环控制器；唯一公开
+  入口逐视角规划，通过工作流适配器执行运动与采图，核算真实 RGB-D 收益，
+  沿已验证路线回退，并返回扫描到清障的交接审计。
 - `nbv_policy.py`: the sole production `safe_roadmap` phase policy plus the
   scan-to-clearing semantic gate. It consumes fused observation evidence and
   never executes robot motion. / 唯一主流程 `safe_roadmap` 阶段策略，
@@ -103,7 +118,7 @@ and mixed responsibilities. / 函数长度只作为预警，还同时检查接�
 | Improved | `evaluate_grasp_shapes.py` | `_attempt_candidate_live()` is 273 lines, down from 469, and now contains the physical close/lift sequence rather than selection and audit setup. | `_select_live_grasp_option()` owns jaw/IK/preflight selection; `_GraspExecutionAudit` owns episode contact and motion evidence. |
 | Improved | `blocker_relocation_execution.py` | `execute_relocation_plan()` is now a short phase orchestrator rather than a 277-line executor. | `_prepare_relocation_runtime()`, `_execute_pickup_and_lift()`, and `_execute_transit_place_release()` have explicit phase contracts; `_relocation_failure()` standardizes failure records. |
 | Follow-up 2 | `active_view_planning.py` | Two ranking paths are 226 and 171 lines. The overall module remains observation-NBV cohesive. | Share an internal candidate-evidence record; no file split required yet. |
-| Follow-up 2 | `workspace_nbv.py` | `plan_next_workspace_view()` is 244 lines, but inputs/outputs and information boundary are already explicit. | Extract candidate evaluation inside the same module only if more guards are added. |
+| Improved, monitor | `workspace_nbv.py` | `plan_next_workspace_view()` remains the cohesive candidate planner; episode-level loops no longer live in `workflow.py`. | `workspace_nbv_controller.py` now owns execution, measured gain, roadmap backtracking, and survey handoff behind one public function. |
 | Monitor | `clutter_perception.py` | `merge_views()` is 164 lines but owns one coherent fusion operation. | Keep as-is; prefer small merge-stage helpers if metadata grows. |
 
 ## Function Documentation / 函数说明

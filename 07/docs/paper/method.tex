@@ -79,6 +79,20 @@ visible free space, and unobserved regions. This representation provides the
 common interface between perception, grasp assessment, obstacle clearing, and
 subsequent replanning.
 
+Before the target is visible, the system uses only the conservative lower
+horizontal extent in \(p_T\) to test whether an unexplained workplane region is
+large enough to contain it. Unknown cells are retained as possible target
+centres only when that minimum footprint fits around them. Camera-to-cell rays
+through observation-derived blocker occupancy then attribute these hypotheses
+to blocker shadows. In the evaluated configuration,
+\(\underline{\mathbf{s}}_T=(24,24,25)\,\mathrm{mm}\): its horizontal components
+define the minimum fitting footprint, while half its height defines the
+hypothesized target-centre elevation used by the shadow rays. The upper bound
+limits the admissible task family rather than supplying hidden instance
+geometry. This prior prevents physically too-small gaps from keeping the search
+active, but it does not reveal the hidden target pose or exact size; using the
+lower extent deliberately over-approximates the possible target locations.
+
 \subsection{Direct-Grasp Assessment}
 
 Once the target is sufficiently observed, the system evaluates whether it can
