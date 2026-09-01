@@ -1,6 +1,15 @@
 results/
-model/results/
-model/generated_*.xml
+core/results/
+core/model/results/
+core/model/generated_*.xml
+scenes/model/*.xml
+scenes/model/assets
 __pycache__/
 *.pyc
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
 MUJOCO_LOG.TXT
+.venv/
+.venv-gpu/
+recycle/

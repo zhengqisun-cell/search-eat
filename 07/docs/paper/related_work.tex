@@ -1,0 +1,60 @@
+\section{Background and Related Work}
+\label{sec:related-work}
+
+The proposed system lies at the intersection of active perception, observation-based
+three-dimensional scene representation, data-driven grasp proposal generation,
+and interactive manipulation in clutter. This section reviews the work most
+closely connected to these components and identifies the methodological
+position of the proposed system.
+
+\subsection{Active Perception and Observed Geometry}
+
+Active perception treats sensing as a decision process in which the observer
+changes its configuration to acquire task-relevant evidence
+\cite{bajcsy1988active}. Next-best-view methods instantiate this principle by
+selecting a subsequent viewpoint according to the expected value of additional
+observations \cite{connolly1985determination}. In the present system, candidate
+camera poses are ranked using the visibility of insufficiently observed target
+surfaces, occluded workspace regions, and view-path feasibility. The ranking is
+recomputed after each acquired RGB-D observation or physical scene change.
+
+Volumetric occupancy representations provide a compact interface between
+perception and geometric planning. OctoMap, for example, models occupied,
+free, and unknown space in a probabilistic octree \cite{hornung2013octomap}.
+The proposed system instead fuses segmented RGB-D measurements into a deterministic
+fixed-resolution voxel representation, retaining the distinction between
+observed geometry and unobserved space. Open3D supports the point-cloud
+processing operations used by this perception interface
+\cite{zhou2018open3d}.
+
+\subsection{Grasp Proposal Generation}
+
+GraspNet-1Billion introduced a large-scale benchmark and baseline for
+scene-level six-degree-of-freedom grasp detection from RGB-D observations
+\cite{fang2020graspnet}. ThinkGrasp extended cluttered grasping toward
+vision-language reasoning and strategic part selection
+\cite{qian2024thinkgrasp}. The present system uses the GraspNet baseline
+interface distributed with the ThinkGrasp codebase to generate grasp
+candidates. It then applies embodiment-specific reachability, open-gripper
+path, collision, and bilateral-closure checks before allowing execution.
+
+\subsection{Interactive Manipulation in Clutter}
+
+Pushing expands the set of feasible manipulation actions when isolated
+pick-and-place operations cannot resolve clutter. Dogar and Srinivasa combined
+analytically derived pushing actions with grasp planning
+\cite{dogar2011pushgrasping}. Mechanical Search formalized iterative target
+retrieval under occlusion using pushes, grasps, and suction actions
+\cite{danielczuk2019mechanical}. Zeng et al.\ demonstrated that push and grasp
+utilities can also be learned jointly through self-supervised deep
+reinforcement learning \cite{zeng2018synergies}.
+
+The proposed system addresses the same broad need for interaction before grasping,
+but focuses on observation-limited, target-centered clearing for a small
+eye-in-hand manipulator. Its controller selects between guarded pushing and
+blocker relocation from observed object extent, support, uncertainty, and
+workspace interference. Every successful clearing action invalidates the
+previous plan and triggers a new observation cycle. MuJoCo provides the
+dynamics and sensing environment for controlled evaluation
+\cite{todorov2012mujoco}, while hidden simulator object state remains outside
+the online decision interface.

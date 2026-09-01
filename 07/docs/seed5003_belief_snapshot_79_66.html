@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seed 5003 Belief Snapshot - 79.66% Coverage</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101418;
+      --panel: #181e23;
+      --line: #36424b;
+      --text: #eef2f3;
+      --muted: #9eabb3;
+      --observed: #51b7c8;
+      --inferred: #70c18c;
+      --scanned: #4cbea9;
+      --unobserved: #7f8990;
+      --shadow: #9d78d1;
+      --frontier: #f3b34c;
+      --unknown: #d66ac8;
+      --obstacle: #df745d;
+      --truth: #f29a58;
+      --platform-truth: #c9a778;
+      --base: #e4d35d;
+      --camera: #efe272;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: 0;
+    }
+
+    header {
+      min-height: 68px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      background: #151a1f;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+    }
+
+    .subtitle {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .status {
+      flex: 0 0 auto;
+      padding: 5px 9px;
+      border: 1px solid #9e7b38;
+      border-radius: 4px;
+      color: #f3c973;
+      background: #292419;
+      font-size: 12px;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(230px, 280px) minmax(0, 1fr) minmax(250px, 310px);
+      min-height: calc(100vh - 68px);
+    }
+
+    aside {
+      padding: 16px;
+      background: var(--panel);
+      overflow: auto;
+    }
+
+    aside:first-child { border-right: 1px solid var(--line); }
+    aside:last-child { border-left: 1px solid var(--line); }
+
+    h2 {
+      margin: 18px 0 8px;
+      font-size: 13px;
+      font-weight: 650;
+      color: #d7dfe3;
+    }
+
+    h2:first-child { margin-top: 0; }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      border: 1px solid var(--line);
+      background: var(--line);
+    }
+
+    .metric {
+      min-height: 60px;
+      padding: 8px;
+      background: #171d21;
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 17px;
+      font-weight: 650;
+      color: #fff;
+    }
+
+    .metric span {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .layer-list {
+      border-top: 1px solid var(--line);
+    }
+
+    .layer {
+      display: grid;
+      grid-template-columns: 18px 13px 1fr;
+      align-items: center;
+      gap: 8px;
+      min-height: 38px;
+      border-bottom: 1px solid var(--line);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .layer input { margin: 0; }
+
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 2px;
+      background: var(--swatch);
+    }
+
+    .layer small {
+      display: block;
+      color: var(--muted);
+    }
+
+    .viewer {
+      position: relative;
+      min-height: 620px;
+      overflow: hidden;
+      background: #0d1114;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    canvas.dragging { cursor: grabbing; }
+
+    .viewer-help {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      color: var(--muted);
+      background: rgba(16, 20, 24, 0.9);
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .reset-button {
+      position: absolute;
+      right: 14px;
+      top: 14px;
+      min-width: 72px;
+      min-height: 34px;
+      border: 1px solid #596771;
+      border-radius: 4px;
+      color: var(--text);
+      background: #1d252a;
+      cursor: pointer;
+    }
+
+    .reset-button:hover { background: #273138; }
+
+    .callout {
+      padding: 10px;
+      border-left: 3px solid var(--frontier);
+      background: #211e18;
+      color: #e7e0d4;
+    }
+
+    .callout strong { color: #ffd184; }
+
+    dl {
+      margin: 0;
+      border-top: 1px solid var(--line);
+    }
+
+    dt, dd {
+      margin: 0;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    dt {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    dd {
+      padding-top: 0;
+      color: #e7edef;
+      overflow-wrap: anywhere;
+    }
+
+    code {
+      color: #c8d7de;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .note {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    @media (max-width: 980px) {
+      main { grid-template-columns: 230px minmax(0, 1fr); }
+      aside:last-child {
+        grid-column: 1 / -1;
+        border-left: 0;
+        border-top: 1px solid var(--line);
+      }
+      .viewer { min-height: 560px; }
+    }
+
+    @media (max-width: 680px) {
+      header { align-items: flex-start; }
+      main { display: block; }
+      aside:first-child { border-right: 0; border-bottom: 1px solid var(--line); }
+      .viewer { height: 62vh; min-height: 440px; }
+      .status { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Seed 5003 环境信念快照 / Environment Belief Snapshot</h1>
+      <div class="subtitle">第二个动态 NBV 执行前 · accounted coverage 79.66% · scene epoch 0</div>
+    </div>
+    <div class="status">ONLINE BELIEF + OFFLINE TRUTH AUDIT</div>
+  </header>
+
+  <main>
+    <aside aria-label="Snapshot metrics and layers">
+      <h2>核心状态 / Core State</h2>
+      <div class="metric-grid">
+        <div class="metric"><strong>79.66%</strong><span>已解释工作区</span></div>
+        <div class="metric"><strong>77.08%</strong><span>平面观测覆盖</span></div>
+        <div class="metric"><strong>80.17%</strong><span>边界推测置信度</span></div>
+        <div class="metric"><strong>2</strong><span>独立有效视角</span></div>
+      </div>
+
+      <h2>显示层 / Layers</h2>
+      <div class="layer-list">
+        <label class="layer">
+          <input id="showInferred" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--inferred)"></span>
+          <span>推测平台域<small>conservative inferred platform</small></span>
+        </label>
+        <label class="layer">
+          <input id="showObserved" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--observed)"></span>
+          <span>观测支撑范围<small>raw observed support extent</small></span>
+        </label>
+        <label class="layer">
+          <input id="showScanned" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--scanned)"></span>
+          <span>已扫描平台网格<small>898 RGB-D observed cells</small></span>
+        </label>
+        <label class="layer">
+          <input id="showUnknown" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--unobserved)"></span>
+          <span>未观测网格<small>237 unresolved platform cells</small></span>
+        </label>
+        <label class="layer">
+          <input id="showShadow" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--shadow)"></span>
+          <span>阴影信念<small>64 blocker-attributed cells</small></span>
+        </label>
+        <label class="layer">
+          <input id="showOccupancy" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--obstacle)"></span>
+          <span>在线障碍占用<small>30 observed footprint cells</small></span>
+        </label>
+        <label class="layer">
+          <input id="showFrontier" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--frontier)"></span>
+          <span>待检查边界<small>7-cell frontier and target-sized region</small></span>
+        </label>
+        <label class="layer">
+          <input id="showObstacle" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--obstacle)"></span>
+          <span>主要遮挡物 OBB<small>clutter_02 RGB-D estimate</small></span>
+        </label>
+        <label class="layer">
+          <input id="showTruthObstacles" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--truth)"></span>
+          <span>真实障碍占用<small>offline MuJoCo OBB audit</small></span>
+        </label>
+        <label class="layer">
+          <input id="showTruthPlatform" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--platform-truth)"></span>
+          <span>实际平台<small>offline platform geometry</small></span>
+        </label>
+        <label class="layer">
+          <input id="showRobotBase" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--base)"></span>
+          <span>机械臂底座<small>baseframe origin and mount footprint</small></span>
+        </label>
+        <label class="layer">
+          <input id="showCameras" type="checkbox" checked>
+          <span class="swatch" style="--swatch: var(--camera)"></span>
+          <span>扫描视角<small>last view and proposed next view</small></span>
+        </label>
+        <label class="layer">
+          <input id="showAxes" type="checkbox" checked>
+          <span class="swatch" style="--swatch: #d9e0e3"></span>
+          <span>世界坐标轴<small>world XYZ axes</small></span>
+        </label>
+      </div>
+
+      <h2>网格计数 / Cell Counts</h2>
+      <dl>
+        <dt>Platform domain</dt><dd>1,165</dd>
+        <dt>Observed plane</dt><dd>898</dd>
+        <dt>Accounted</dt><dd>928</dd>
+        <dt>Unknown</dt><dd>237</dd>
+        <dt>Obstacle footprint</dt><dd>30</dd>
+        <dt>Resolved shadow belief</dt><dd>64</dd>
+        <dt>Unverified shadow belief</dt><dd>0</dd>
+        <dt>Unattributed target hypothesis</dt><dd>7 cells / 1 region</dd>
+      </dl>
+    </aside>
+
+    <section class="viewer" aria-label="Interactive 3D belief model">
+      <canvas id="scene" aria-label="可旋转的三维环境信念模型"></canvas>
+      <button id="reset" class="reset-button" type="button">Reset</button>
+      <div class="viewer-help">拖动旋转 · 滚轮缩放 · Drag to rotate · Wheel to zoom</div>
+    </section>
+
+    <aside aria-label="Decision explanation and provenance">
+      <h2>这一刻发生了什么</h2>
+      <div class="callout">
+        系统已经接受平台边界推测，但<strong>没有停止扫描</strong>。紫色阴影网格已经归属于 clutter_02；剩余 7 个粉色网格仍构成一个未归属的目标大小区域，因此下一视角仍有语义价值。
+      </div>
+
+      <h2>下一视角 / Next View</h2>
+      <dl>
+        <dt>Frontier</dt><dd><code>frontier_00</code></dd>
+        <dt>Frontier center</dt><dd><code>[0.168, 0.068, 0.049] m</code></dd>
+        <dt>Camera position</dt><dd><code>[0.196, 0.085, 0.253] m</code></dd>
+        <dt>Predicted new cells</dt><dd>7</dd>
+        <dt>Expected gain</dt><dd>1.000</dd>
+        <dt>Route</dt><dd><code>safe_prefix via dynamic high detour</code></dd>
+      </dl>
+
+      <h2>信念边界 / Belief Boundary</h2>
+      <dl>
+        <dt>Inferred X</dt><dd><code>[0.180, 0.332] m</code></dd>
+        <dt>Inferred Y</dt><dd><code>[-0.272, 0.272] m</code></dd>
+        <dt>Observed edge sides</dt><dd>bottom, right, top</dd>
+        <dt>Missing side</dt><dd>left</dd>
+        <dt>Plane Z</dt><dd><code>0.0493 m</code></dd>
+      </dl>
+
+      <h2>离线空间参照 / Offline Reference</h2>
+      <dl>
+        <dt>Actual platform X</dt><dd><code>[0.130, 0.330] m</code></dd>
+        <dt>Actual platform Y</dt><dd><code>[-0.270, 0.270] m</code></dd>
+        <dt>Actual platform top Z</dt><dd><code>0.050 m</code></dd>
+        <dt>SO-101 baseframe origin</dt><dd><code>[0.000, 0.000, 0.000] m</code></dd>
+        <dt>Base mount footprint</dt><dd><code>0.140 × 0.140 m</code></dd>
+      </dl>
+
+      <h2>数据边界 / Data Boundary</h2>
+      <p class="note">
+        在线层中的平台、已扫描网格、未知网格、障碍 footprint、阴影、frontier、相机候选和 clutter_02 估计 OBB 均来自指定决策快照。橙色障碍 OBB、棕色实际平台和黄色机械臂底座仅来自 MuJoCo/XML 离线审计，用于比较在线信念误差，不参与 NBV 或清障决策。隐藏目标仍不显示。
+      </p>
+      <p class="note">
+        Source:<br>
+        <code>results/platform_boundary_near_complete_20260827/diagnostic_cells_seed5003.json</code><br>
+        <code>result.environment_survey.decisions[1].coverage_before</code>
+      </p>
+    </aside>
+  </main>
+
+  <script>
+    "use strict";
+
+    // Static diagnostic input. Simulator truth appears only in the separately
+    // toggleable truth-obstacle layer and is never presented as online belief.
+    // 静态诊断输入：模拟真值仅出现在可独立关闭的真实障碍层。
+    const belief = {
+      planeZ: 0.049327,
+      resolution: 0.008,
+      grid: { origin: [-0.020, -0.360], columns: 62 },
+      inferredBounds: { x: [0.180, 0.332], y: [-0.272, 0.272] },
+      observedBounds: { x: [0.160, 0.328], y: [-0.292, 0.292] },
+      cellRanges: {
+        observed: [[722,725],[783,787],[845,849],[906,911],[968,973],[1029,1035],[1090,1097],[1152,1159],[1213,1221],[1275,1283],[1336,1344],[1398,1406],[1459,1466],[1521,1527],[1582,1589],[1643,1650],[1705,1712],[1766,1774],[1828,1835],[1889,1896],[1951,1958],[2012,2020],[2073,2081],[2135,2143],[2196,2204],[2258,2266],[2319,2327],[2381,2389],[2443,2450],[2505,2512],[2567,2574],[2629,2636],[2691,2698],[2709,2709],[2753,2760],[2768,2771],[2815,2822],[2828,2833],[2877,2895],[2939,2957],[3001,3019],[3063,3081],[3125,3143],[3187,3205],[3249,3267],[3311,3329],[3373,3391],[3435,3453],[3497,3515],[3559,3577],[3621,3639],[3683,3701],[3745,3763],[3807,3825],[3869,3887],[3931,3949],[3993,4011],[4055,4073],[4117,4135],[4179,4197],[4241,4259],[4303,4321],[4365,4383],[4427,4445],[4490,4507],[4552,4569],[4615,4631],[4677,4693],[4740,4755],[4802,4817],[4865,4879]],
+        unknown: [[537,537],[598,598],[660,660],[721,721],[782,782],[844,844],[905,905],[966,967],[1028,1028],[1089,1089],[1151,1151],[1212,1212],[1273,1274],[1335,1335],[1396,1397],[1458,1458],[1467,1468],[1519,1520],[1528,1530],[1581,1581],[1590,1592],[1642,1642],[1651,1654],[1704,1704],[1713,1716],[1765,1765],[1775,1778],[1826,1827],[1836,1840],[1888,1888],[1897,1902],[1949,1950],[1959,1964],[2011,2011],[2021,2026],[2072,2072],[2082,2088],[2133,2134],[2144,2150],[2195,2195],[2205,2212],[2257,2257],[2267,2274],[2328,2336],[2390,2398],[2442,2442],[2451,2460],[2504,2504],[2518,2522],[2566,2566],[2580,2584],[2628,2628],[2642,2646],[2689,2690],[2704,2708],[2751,2752],[2766,2767],[2813,2814],[2875,2876],[2937,2938],[2999,3000],[3060,3062],[3122,3124],[3184,3186],[3246,3248],[3308,3310],[3370,3372],[3432,3434],[3494,3496],[3556,3558],[3619,3620],[3681,3682],[3743,3744],[3805,3806],[3867,3868],[3929,3930],[3991,3992],[4053,4054],[4116,4116],[4178,4178],[4240,4240],[4302,4302],[4489,4489],[4551,4551],[4614,4614],[4676,4676],[4738,4739],[4801,4801],[4863,4864],[4926,4927],[4988,4989],[5051,5052]],
+        occupancy: [[2513,2517],[2575,2579],[2637,2641],[2699,2703],[2761,2765],[2823,2827]],
+        resolvedShadow: [[1591,1591],[1653,1653],[1714,1715],[1776,1777],[1838,1839],[1899,1901],[1960,1963],[2022,2025],[2084,2087],[2145,2149],[2207,2211],[2268,2273],[2330,2335],[2391,2397],[2457,2459],[2519,2521],[2581,2583],[2643,2645]],
+        unverifiedShadow: [],
+        unattributedTarget: [[3123,3123],[3185,3185],[3247,3247],[3309,3309],[3371,3371],[3433,3433],[3495,3495]]
+      },
+      frontier: {
+        center: [0.168, 0.068, 0.0508],
+        cells: 7,
+        knownSide: [1, 0]
+      },
+      obstacle: {
+        name: "clutter_02",
+        center: [0.260878, -0.013720, 0.100661],
+        size: [0.039208, 0.046518, 0.102184],
+        yaw: 3.139887
+      },
+      truthObstacles: [
+        { name: "clutter_00 truth", center: [0.162349, 0.198683, 0.088133], size: [0.040030, 0.056042, 0.076276], yaw: 0 },
+        { name: "clutter_01 truth", center: [0.166514, -0.219412, 0.107680], size: [0.062576, 0.052148, 0.115370], yaw: 0 },
+        { name: "clutter_02 truth", center: [0.262569, -0.017915, 0.101026], size: [0.041456, 0.051820, 0.102062], yaw: 0 }
+      ],
+      truthPlatform: {
+        name: "actual platform",
+        center: [0.230, 0.000, 0.025],
+        size: [0.200, 0.540, 0.050],
+        yaw: 0
+      },
+      robotBase: {
+        origin: [0.000, 0.000, 0.000],
+        footprint: { x: [-0.070, 0.070], y: [-0.070, 0.070] }
+      },
+      lastView: {
+        name: "last successful NBV",
+        position: [0.19430, 0.05602, 0.22534],
+        lookAt: [0.277, 0.050, 0.04953]
+      },
+      nextView: {
+        name: "proposed next NBV",
+        position: [0.19569, 0.08459, 0.25294],
+        lookAt: [0.168, 0.068, 0.04913]
+      }
+    };
+
+    function expandRanges(ranges) {
+      const cells = [];
+      for (const [start, end] of ranges) {
+        for (let cell = start; cell <= end; cell += 1) cells.push(cell);
+      }
+      return cells;
+    }
+
+    const cellSets = {
+      observed: expandRanges(belief.cellRanges.observed),
+      unknown: expandRanges(belief.cellRanges.unknown),
+      occupancy: expandRanges(belief.cellRanges.occupancy),
+      resolvedShadow: expandRanges(belief.cellRanges.resolvedShadow),
+      unverifiedShadow: expandRanges(belief.cellRanges.unverifiedShadow),
+      unattributedTarget: expandRanges(belief.cellRanges.unattributedTarget)
+    };
+
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const controls = {
+      showInferred: document.getElementById("showInferred"),
+      showObserved: document.getElementById("showObserved"),
+      showScanned: document.getElementById("showScanned"),
+      showUnknown: document.getElementById("showUnknown"),
+      showShadow: document.getElementById("showShadow"),
+      showOccupancy: document.getElementById("showOccupancy"),
+      showFrontier: document.getElementById("showFrontier"),
+      showObstacle: document.getElementById("showObstacle"),
+      showTruthObstacles: document.getElementById("showTruthObstacles"),
+      showTruthPlatform: document.getElementById("showTruthPlatform"),
+      showRobotBase: document.getElementById("showRobotBase"),
+      showCameras: document.getElementById("showCameras"),
+      showAxes: document.getElementById("showAxes")
+    };
+
+    const view = {
+      yaw: -0.72,
+      pitch: 0.93,
+      zoom: 1,
+      dragging: false,
+      pointerX: 0,
+      pointerY: 0
+    };
+
+    const center = [0.235, 0.0, 0.085];
+
+    function resize() {
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.round(rect.width * ratio));
+      canvas.height = Math.max(1, Math.round(rect.height * ratio));
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      draw();
+    }
+
+    function cameraSpace(point) {
+      const dx = point[0] - center[0];
+      const dy = point[1] - center[1];
+      const dz = point[2] - center[2];
+      const cy = Math.cos(view.yaw);
+      const sy = Math.sin(view.yaw);
+      const cp = Math.cos(view.pitch);
+      const sp = Math.sin(view.pitch);
+      const x1 = cy * dx - sy * dy;
+      const y1 = sy * dx + cy * dy;
+      return {
+        x: x1,
+        y: cp * y1 - sp * dz,
+        z: sp * y1 + cp * dz
+      };
+    }
+
+    function project(point) {
+      const p = cameraSpace(point);
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / 0.78, rect.height / 0.62) * view.zoom;
+      return {
+        x: rect.width * 0.51 + p.x * scale,
+        y: rect.height * 0.42 - p.z * scale,
+        depth: p.y
+      };
+    }
+
+    function polygon(points, fill, stroke, width = 1, dash = []) {
+      const projected = points.map(project);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(projected[0].x, projected[0].y);
+      for (let i = 1; i < projected.length; i += 1) {
+        ctx.lineTo(projected[i].x, projected[i].y);
+      }
+      ctx.closePath();
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function line(a, b, color, width = 1, dash = []) {
+      const p1 = project(a);
+      const p2 = project(b);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dash);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function label(point, text, color, offsetX = 8, offsetY = -8) {
+      const p = project(point);
+      ctx.save();
+      ctx.font = "12px system-ui, sans-serif";
+      const width = ctx.measureText(text).width + 12;
+      ctx.fillStyle = "rgba(12, 16, 19, 0.88)";
+      ctx.fillRect(p.x + offsetX - 4, p.y + offsetY - 13, width, 20);
+      ctx.fillStyle = color;
+      ctx.fillText(text, p.x + offsetX + 2, p.y + offsetY + 1);
+      ctx.restore();
+    }
+
+    function rectangle(bounds, z) {
+      return [
+        [bounds.x[0], bounds.y[0], z],
+        [bounds.x[1], bounds.y[0], z],
+        [bounds.x[1], bounds.y[1], z],
+        [bounds.x[0], bounds.y[1], z]
+      ];
+    }
+
+    function cellRectangle(cellId, z, inset = 0.00035) {
+      const row = Math.floor(cellId / belief.grid.columns);
+      const column = cellId % belief.grid.columns;
+      const centerX = belief.grid.origin[0] + (column + 0.5) * belief.resolution;
+      const centerY = belief.grid.origin[1] + (row + 0.5) * belief.resolution;
+      const half = belief.resolution / 2 - inset;
+      return [
+        [centerX - half, centerY - half, z],
+        [centerX + half, centerY - half, z],
+        [centerX + half, centerY + half, z],
+        [centerX - half, centerY + half, z]
+      ];
+    }
+
+    function drawCellSet(cells, z, fill, stroke = null, width = 0.6) {
+      for (const cell of cells) {
+        polygon(cellRectangle(cell, z), fill, stroke, width);
+      }
+    }
+
+    function drawPlatformGrid() {
+      const b = belief.inferredBounds;
+      const z = belief.planeZ + 0.0004;
+      const step = 0.032;
+      for (let x = b.x[0]; x <= b.x[1] + 1e-9; x += step) {
+        line([x, b.y[0], z], [x, b.y[1], z], "rgba(112,193,140,0.16)");
+      }
+      for (let y = b.y[0]; y <= b.y[1] + 1e-9; y += step) {
+        line([b.x[0], y, z], [b.x[1], y, z], "rgba(112,193,140,0.16)");
+      }
+    }
+
+    function boxVertices(box) {
+      const hx = box.size[0] / 2;
+      const hy = box.size[1] / 2;
+      const hz = box.size[2] / 2;
+      const c = Math.cos(box.yaw);
+      const s = Math.sin(box.yaw);
+      const vertices = [];
+      for (const zSign of [-1, 1]) {
+        for (const ySign of [-1, 1]) {
+          for (const xSign of [-1, 1]) {
+            const lx = xSign * hx;
+            const ly = ySign * hy;
+            vertices.push([
+              box.center[0] + c * lx - s * ly,
+              box.center[1] + s * lx + c * ly,
+              box.center[2] + zSign * hz
+            ]);
+          }
+        }
+      }
+      return vertices;
+    }
+
+    function drawStyledBox(box, fill, stroke, labelColor, dash = []) {
+      const v = boxVertices(box);
+      const faces = [
+        [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1],
+        [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]
+      ];
+      faces
+        .map(indices => ({
+          indices,
+          depth: indices.reduce((sum, index) => sum + project(v[index]).depth, 0) / 4
+        }))
+        .sort((a, b) => a.depth - b.depth)
+        .forEach(face => polygon(
+          face.indices.map(index => v[index]),
+          fill,
+          stroke,
+          1.2,
+          dash
+        ));
+      if (box.name) {
+        label(
+          [box.center[0], box.center[1], box.center[2] + box.size[2] / 2],
+          box.name,
+          labelColor
+        );
+      }
+    }
+
+    function drawBeliefBox(box) {
+      drawStyledBox(
+        { ...box, name: box.name + " estimated OBB" },
+        "rgba(223,116,93,0.25)",
+        "rgba(244,151,127,0.95)",
+        "#f4a08c"
+      );
+    }
+
+    function drawTruthBox(box) {
+      drawStyledBox(
+        box,
+        "rgba(242,154,88,0.06)",
+        "rgba(242,154,88,0.95)",
+        "#ffc28f",
+        [5, 3]
+      );
+    }
+
+    function drawTruthPlatform() {
+      drawStyledBox(
+        { ...belief.truthPlatform, name: "" },
+        "rgba(201,167,120,0.055)",
+        "rgba(201,167,120,0.90)",
+        "#e0c398",
+        [8, 4]
+      );
+      label([0.330, -0.120, 0.054], "actual platform", "#e0c398", 8, 5);
+    }
+
+    function drawRobotBase() {
+      const base = belief.robotBase;
+      const z = base.origin[2] + 0.001;
+      polygon(
+        rectangle(base.footprint, z),
+        "rgba(228,211,93,0.14)",
+        "rgba(228,211,93,0.95)",
+        1.5
+      );
+      line(
+        [base.origin[0] - 0.025, base.origin[1], z + 0.001],
+        [base.origin[0] + 0.025, base.origin[1], z + 0.001],
+        "#f2e67c",
+        2
+      );
+      line(
+        [base.origin[0], base.origin[1] - 0.025, z + 0.001],
+        [base.origin[0], base.origin[1] + 0.025, z + 0.001],
+        "#f2e67c",
+        2
+      );
+      line(
+        base.origin,
+        [base.origin[0], base.origin[1], base.origin[2] + 0.075],
+        "#f2e67c",
+        2,
+        [4, 3]
+      );
+      label(
+        [base.origin[0], base.origin[1], base.origin[2] + 0.075],
+        "SO-101 baseframe [0, 0, 0]",
+        "#f2e67c",
+        8,
+        -6
+      );
+    }
+
+    function drawFrontier() {
+      const f = belief.frontier;
+      drawCellSet(
+        cellSets.unattributedTarget,
+        f.center[2] + 0.0008,
+        "rgba(214,106,200,0.78)",
+        "#f0a7e5",
+        1
+      );
+      line(
+        [f.center[0], f.center[1], f.center[2] + 0.002],
+        [f.center[0] + 0.035, f.center[1], f.center[2] + 0.002],
+        "#f3b34c",
+        2
+      );
+      label([f.center[0], f.center[1], f.center[2] + 0.004], "frontier_00 · 7 cells", "#ffd184", 10, -12);
+    }
+
+    function drawCamera(camera, color, labelText) {
+      const p = project(camera.position);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = "#101418";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      line(camera.position, camera.lookAt, color, 1.5, [5, 4]);
+      label(camera.position, labelText, color, 9, -7);
+    }
+
+    function drawAxes() {
+      const origin = [0.13, -0.30, belief.planeZ + 0.002];
+      line(origin, [origin[0] + 0.055, origin[1], origin[2]], "#e76060", 2);
+      line(origin, [origin[0], origin[1] + 0.055, origin[2]], "#67c484", 2);
+      line(origin, [origin[0], origin[1], origin[2] + 0.055], "#6aa9e8", 2);
+      label([origin[0] + 0.055, origin[1], origin[2]], "X", "#ef7b7b", 3, 2);
+      label([origin[0], origin[1] + 0.055, origin[2]], "Y", "#80d79a", 3, 2);
+      label([origin[0], origin[1], origin[2] + 0.055], "Z", "#86bdf1", 3, 2);
+    }
+
+    function draw() {
+      const rect = canvas.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      if (controls.showTruthPlatform.checked) drawTruthPlatform();
+      if (controls.showRobotBase.checked) drawRobotBase();
+
+      if (controls.showObserved.checked) {
+        polygon(
+          rectangle(belief.observedBounds, belief.planeZ - 0.001),
+          "rgba(81,183,200,0.05)",
+          "rgba(81,183,200,0.9)",
+          1.5,
+          [7, 5]
+        );
+      }
+
+      if (controls.showInferred.checked) {
+        polygon(
+          rectangle(belief.inferredBounds, belief.planeZ),
+          "rgba(112,193,140,0.13)",
+          "rgba(112,193,140,0.95)",
+          1.7
+        );
+        drawPlatformGrid();
+        label(
+          [belief.inferredBounds.x[1], belief.inferredBounds.y[1], belief.planeZ],
+          "inferred platform",
+          "#8ed5a7",
+          8,
+          -8
+        );
+      }
+
+      if (controls.showUnknown.checked) {
+        drawCellSet(
+          cellSets.unknown,
+          belief.planeZ + 0.0010,
+          "rgba(127,137,144,0.23)",
+          "rgba(163,173,179,0.32)"
+        );
+      }
+      if (controls.showScanned.checked) {
+        drawCellSet(
+          cellSets.observed,
+          belief.planeZ + 0.0014,
+          "rgba(76,190,169,0.42)",
+          "rgba(112,218,198,0.18)"
+        );
+      }
+      if (controls.showOccupancy.checked) {
+        drawCellSet(
+          cellSets.occupancy,
+          belief.planeZ + 0.0018,
+          "rgba(223,116,93,0.75)",
+          "#f49a83",
+          0.9
+        );
+      }
+      if (controls.showShadow.checked) {
+        drawCellSet(
+          cellSets.resolvedShadow,
+          belief.planeZ + 0.0022,
+          "rgba(157,120,209,0.68)",
+          "rgba(205,178,242,0.8)",
+          0.8
+        );
+        drawCellSet(
+          cellSets.unverifiedShadow,
+          belief.planeZ + 0.0024,
+          "rgba(243,179,76,0.72)",
+          "#ffd184",
+          0.8
+        );
+      }
+      if (controls.showFrontier.checked) drawFrontier();
+      if (controls.showTruthObstacles.checked) {
+        belief.truthObstacles.forEach(drawTruthBox);
+      }
+      if (controls.showObstacle.checked) drawBeliefBox(belief.obstacle);
+      if (controls.showCameras.checked) {
+        drawCamera(belief.lastView, "#b9c4ca", "last NBV");
+        drawCamera(belief.nextView, "#efe272", "proposed NBV");
+      }
+      if (controls.showAxes.checked) drawAxes();
+    }
+
+    canvas.addEventListener("pointerdown", event => {
+      view.dragging = true;
+      view.pointerX = event.clientX;
+      view.pointerY = event.clientY;
+      canvas.classList.add("dragging");
+      canvas.setPointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", event => {
+      if (!view.dragging) return;
+      const dx = event.clientX - view.pointerX;
+      const dy = event.clientY - view.pointerY;
+      view.pointerX = event.clientX;
+      view.pointerY = event.clientY;
+      view.yaw += dx * 0.008;
+      view.pitch = Math.max(0.12, Math.min(1.45, view.pitch - dy * 0.006));
+      draw();
+    });
+
+    function stopDrag(event) {
+      view.dragging = false;
+      canvas.classList.remove("dragging");
+      if (event.pointerId !== undefined && canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+    }
+
+    canvas.addEventListener("pointerup", stopDrag);
+    canvas.addEventListener("pointercancel", stopDrag);
+    canvas.addEventListener("wheel", event => {
+      event.preventDefault();
+      view.zoom = Math.max(0.55, Math.min(2.4, view.zoom * Math.exp(-event.deltaY * 0.001)));
+      draw();
+    }, { passive: false });
+
+    document.getElementById("reset").addEventListener("click", () => {
+      view.yaw = -0.72;
+      view.pitch = 0.93;
+      view.zoom = 1;
+      draw();
+    });
+
+    Object.values(controls).forEach(control => control.addEventListener("change", draw));
+    window.addEventListener("resize", resize);
+    resize();
+  </script>
+</body>
+</html>

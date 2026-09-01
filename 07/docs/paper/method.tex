@@ -1,0 +1,283 @@
+\clearpage
+
+\section{Method}
+\label{sec:method}
+
+The system follows a closed-loop sequence of observation, planning, and action
+for target grasping in clutter. As illustrated in
+Figure~\ref{fig:system-workflow}, the robot first gathers wrist-camera data and
+constructs a scene representation. It then checks whether the target is
+sufficiently observed and whether its surrounding manipulation region is
+clear. The robot acquires additional views when useful observations remain,
+or clears an observed obstacle before reobserving the scene. Grasp proposals
+are evaluated only after the target is visible and its manipulation region is
+clear. This organization prevents later decisions from relying on a scene
+state that may have changed during physical interaction.
+
+A temporal-logic supervisor selects the current high-level mode among
+observation, clearing, grasping, and termination. The corresponding low-level
+module then generates and executes a concrete viewpoint, clearing action, or
+grasp after geometric feasibility and safety checks.
+
+The implemented controller realizes these feedback policies as
+\begin{equation}
+  a_t = \pi(e_t;\theta), \qquad
+  a_t \in \mathcal{A}_{\mathrm{adm}}(b_t)
+  \cup \{\mathrm{stop\text{-}failure}\},
+\end{equation}
+where \(e_t\) comprises the current scene belief, action budgets, and execution
+status. The parameter \(\theta\) contains the fixed configuration parameters
+and decision thresholds of the high-level controller; it does not denote the
+learned weights of the fixed GraspNet module. The controller applies
+stage-specific safety and feasibility gates followed by fixed
+observation-derived rankings; it does not optimize a global reward.
+
+\begin{figure}[!t]
+  \centering
+  \begin{tikzpicture}[
+    mainbox/.style={
+      draw,
+      rounded corners=1.5pt,
+      align=center,
+      text width=0.72\columnwidth,
+      minimum height=0.72cm,
+      inner sep=2pt,
+      font=\scriptsize
+    },
+    branchbox/.style={
+      draw,
+      rounded corners=1.5pt,
+      align=center,
+      text width=0.31\columnwidth,
+      minimum height=0.9cm,
+      inner sep=2pt,
+      font=\scriptsize
+    },
+    flow/.style={-{Latex[length=2mm]},semithick},
+    feedback/.style={-{Latex[length=2mm]},semithick,dashed},
+    condition/.style={font=\tiny,fill=white,inner sep=0.5pt,align=center}
+  ]
+    \node[mainbox] (scan) {\textbf{1}\quad NBV scanning and point-cloud acquisition};
+    \node[mainbox,below=4mm of scan] (belief) {\textbf{2}\quad Observation-derived scene belief};
+    \node[mainbox,below=4mm of belief] (assess) {\textbf{3}\quad Target visibility and workspace-clearance assessment};
+    \node[branchbox,below=10mm of assess,xshift=-0.2\columnwidth] (select)
+      {\textbf{4}\quad Blocker identification and action selection};
+    \node[branchbox,below=10mm of assess,xshift=0.2\columnwidth] (grasp)
+      {\textbf{7}\quad Grasp proposal, execution, and termination};
+    \node[branchbox,below=4mm of select] (manipulate)
+      {\textbf{5}\quad Guarded push or relocation};
+    \node[branchbox,below=4mm of manipulate] (rescan)
+      {\textbf{6}\quad Post-action rescan and replanning};
+
+    \draw[flow] (scan) -- (belief);
+    \draw[flow] (belief) -- (assess);
+    \draw[flow] (assess.south) -- ++(0,-2mm) -|
+      node[condition,pos=0.75,above] {target still occluded\\or workspace blocked}
+      (select.north);
+    \draw[flow] (assess.south) -- ++(0,-2mm) -|
+      node[condition,pos=0.75,above] {target visible;\\workspace clear} (grasp.north);
+    \draw[flow] (select) -- (manipulate);
+    \draw[flow] (manipulate) -- (rescan);
+    \coordinate (assessreturn) at ([xshift=9mm]assess.east);
+    \coordinate (rescanreturn) at ([xshift=-9mm]rescan.west);
+    \draw[feedback] (assess.east) -- (assessreturn)
+      -- node[condition,left] {insufficient\\evidence}
+      (assessreturn |- scan.east) -- (scan.east);
+    \draw[feedback] (rescan.west) -- (rescanreturn)
+      -- node[condition,right,pos=0.25] {reobserve}
+      (rescanreturn |- scan.west) -- (scan.west);
+  \end{tikzpicture}
+  \caption{Overall closed-loop structure. At Step~3, insufficient evidence
+  returns control to Step~1 while a safe informative view remains. An occluded
+  target after view search or an obstructed target workspace routes control to
+  Step~4. A visible target with a clear manipulation region routes control to
+  Step~7 for grasp proposal evaluation. After clearing changes the scene,
+  Step~6 returns control to Step~1 for reobservation.}
+  \label{fig:system-workflow}
+\end{figure}
+
+\subsection{Observation-Driven Scene Representation}
+
+\subsubsection{Object Map Construction}
+
+Each episode begins from a predefined observation configuration. The
+wrist-mounted RGB-D camera acquires color, depth, and segmentation data, which
+are transformed into a common robot coordinate frame. Observations carrying
+the same observation-derived object label are fused across viewpoints within
+the current scene epoch. The resulting object map maintains the observed
+geometry and target-matching status used for target identification and blocker
+reasoning.
+
+\subsubsection{Three-Dimensional Occupancy and Two-Dimensional Workspace Coverage}
+
+The system maintains two complementary maps. A three-dimensional object-level
+occupancy map represents the currently observed target, non-target, and
+platform geometry for grasp planning, push planning, and collision avoidance.
+A two-dimensional workspace-coverage map records observed, accounted, and
+unknown workplane cells to evaluate whether the workspace has been scanned
+sufficiently. Together, these maps form the scene belief shared by perception,
+grasp assessment, obstacle clearing, and subsequent replanning.
+
+\subsection{Temporal-Logic Task Supervisor}
+
+In addition to geometric admissibility and action budgets, the high-level
+controller must satisfy temporal constraints governing sensing, clearing,
+grasping, and termination. We define Boolean propositions describing the
+current task conditions: $p_{\mathrm{vis}}$ indicates that the observed target
+evidence is sufficient for grasp-candidate generation, and
+$p_{\mathrm{ready}}$ that at least one candidate has passed the reachability,
+approach-clearance, gripper-clearance, and collision-safety checks.
+$p_{\mathrm{block}}$ indicates the presence of a task-relevant blocker,
+$p_{\mathrm{chg}}$ a physical scene change, $p_{\mathrm{observe}}$ an
+observation action, and $p_{\mathrm{lift}}$ a verified stable lift.
+$p_{\mathrm{failure}}$ indicates an explicit safe-failure termination caused
+by an exhausted applicable budget or the absence of an admissible action.
+
+Let $\mathcal{A}_{\mathrm{target}}\subseteq
+\mathcal{A}_{\mathrm{grasp}}$ denote grasps used to retrieve the target, and let
+$\mathcal{A}_{\mathrm{clear}}\subseteq
+\mathcal{A}_{\mathrm{push}}\cup\mathcal{A}_{\mathrm{grasp}}$ denote actions used
+to clear a selected obstacle. The desired behavior is specified as
+\begin{align}
+\varphi ={}&
+\mathbf{F}\left(
+p_{\mathrm{lift}}\vee p_{\mathrm{failure}}
+\right)
+\wedge \nonumber\\
+&
+\mathbf{G}\left(
+a_t\in\mathcal{A}_{\mathrm{target}}
+\rightarrow
+p_{\mathrm{vis}}\wedge p_{\mathrm{ready}}
+\right)
+\wedge \nonumber\\
+&
+\mathbf{G}\left(
+a_t\in\mathcal{A}_{\mathrm{clear}}
+\rightarrow
+p_{\mathrm{block}}
+\right)
+\wedge \nonumber\\
+&
+\mathbf{G}\left(
+p_{\mathrm{chg}}
+\rightarrow
+\mathbf{X}\left(p_{\mathrm{observe}}\vee p_{\mathrm{failure}}\right)
+\right).
+\end{align}
+
+Here, $\mathbf{F}$, $\mathbf{G}$, and $\mathbf{X}$ denote eventually,
+always, and next, respectively. The eventuality clause requires termination in
+either a verified stable lift or an explicit safe failure; only termination
+with $p_{\mathrm{lift}}$ constitutes task success. The remaining clauses
+restrict grasping and clearing to valid conditions and enforce reobservation
+after every scene-changing action unless the system instead terminates with an
+explicit safe failure.
+
+To enforce $\varphi$ during execution, we encode these constraints in the
+deterministic finite-state supervisor
+\begin{equation}
+\mathcal{M}_{\varphi}
+=
+(Q,q_0,\Sigma,\delta_{\varphi}),
+\end{equation}
+where $Q$ is the set of automaton states, $q_0$ is the initial state,
+$\Sigma$ is the set of proposition valuations, and $\delta_{\varphi}$ is the
+transition function associated with $\varphi$. The state $q_t\in Q$ represents
+the current task stage, such as observation, clearing, reobservation, or
+grasping. Let $e_t=(b_t,\boldsymbol{\beta}_t,r_t)$ denote the controller
+evidence, where $b_t$ is the scene belief, $\boldsymbol{\beta}_t$ contains the
+remaining action budgets, and $r_t$ records the current clearing and grasping
+execution status. At each step, this evidence determines the proposition
+valuation,
+\begin{equation}
+\sigma_t=L(e_t),
+\end{equation}
+and $\mathcal{M}_{\varphi}$ evolves according to
+\begin{equation}
+q_{t+1}
+=
+\delta_{\varphi}(q_t,\sigma_t).
+\end{equation}
+For clearing, $r_t$ includes the pending action identifier and scene epoch. A
+clear execution is registered once, and its completion is committed only after
+fresh verification matches both values.
+
+Each state of $\mathcal{M}_{\varphi}$ enables a set of temporally permitted
+actions $\mathcal{A}_{\mathrm{TL}}(q_t)$. The controller therefore considers
+\begin{equation}
+\mathcal{A}^{\mathrm{allowed}}_t
+=
+\mathcal{A}_{\mathrm{TL}}(q_t)
+\cap
+\mathcal{A}_{\mathrm{adm}}(b_t).
+\end{equation}
+Thus, $\varphi$ defines the temporal requirements,
+$\mathcal{M}_{\varphi}$ tracks their execution, and
+$\mathcal{A}_{\mathrm{adm}}(b_t)$ enforces geometric and safety feasibility.
+The perception and manipulation modules then select the specific viewpoint,
+clearing action, or grasp candidate from the resulting allowed set.
+
+\subsection{Active View Planning}
+
+The system first determines whether the accumulated observations provide
+sufficient evidence about the target and its surrounding manipulation region.
+Let \(\mathcal{P}_T^t\) be the target-labelled RGB-D points accumulated in
+\(H_t\) and transformed into the robot frame, and let \(n_T\) be the required
+evidence count. The current implementation treats the target evidence as
+sufficient for identifying and localizing \(x_T\) when
+\begin{equation}
+  \lvert \mathcal{P}_T^t\rvert \geq n_T.
+\end{equation}
+If another safe and informative view can reduce missing evidence, control
+returns to active perception. Candidate wrist-camera poses are generated for
+unresolved workspace regions, rejected when they violate reachability, joint
+limits, or collision checks, and ranked by predicted coverage gain and
+target-search priority. The robot moves to the highest-ranked safe viewpoint,
+acquires a new RGB-D observation, and updates the scene belief. The process
+continues until the evidence is sufficient for manipulation, no informative
+view remains, or the observation budget is exhausted.
+
+\subsection{Target-Relevant Obstacle Clearing}
+
+Clearing is restricted to obstacles that interfere with target observation or
+the target manipulation region. The controller ranks relevant blockers from
+the current scene belief, then prioritizes and sequentially evaluates a guarded
+push and a pick-and-place relocation according to the observed geometry,
+reachability, and available free space. Push evaluation considers contact
+geometry, direction, and path clearance, while relocation evaluation considers
+blocker graspability and placement space. The selected action is intended to
+expose the target or create gripper clearance while limiting disturbance to
+unrelated objects.
+
+All high-level choices, including the blocker and clearing action, are made
+from observation-derived information. In the current simulation evaluation,
+privileged contact and object-motion signals are confined to low-level
+execution guards and terminal outcome evaluation after the high-level choice
+has been fixed. They do not select views, blockers, clearing action types, or
+grasp candidates.
+
+\subsection{Target Grasp Planning and Execution}
+
+A fixed GraspNet-based proposal module generates candidate grasps from the
+latest observation-derived belief. Embodiment-level checks examine robot
+reachability, gripper clearance, collision risk, and predicted finger support.
+If a safe candidate is available, the robot executes it, closes the gripper,
+lifts the object, and verifies stable target retention. If candidate assessment
+reveals missing scene evidence or observed geometric interference, control
+returns to active perception or obstacle clearing, respectively. The episode
+terminates with success when the target is securely lifted, or with a safe
+failure when the observation, clearing, or grasp budget is exhausted or no
+admissible action is available.
+
+\subsection{Reobservation and Replanning}
+
+Because pushing, relocation, and failed grasp execution can change object
+poses and visibility, the system does not reuse affected object geometry
+unchanged. The wrist camera observes the workspace again, current object clouds
+and three-dimensional occupancies are updated, and graspability is reevaluated.
+The two-dimensional coverage memory is retained except for cells locally
+invalidated by the measured scene-changing action. The task propositions are
+then reevaluated and the supervisor selects the next high-level mode. This
+feedback loop can repeat within the action budgets until a direct grasp becomes
+feasible or no safe, useful action remains.

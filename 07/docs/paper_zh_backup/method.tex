@@ -1,0 +1,137 @@
+\section{方法}
+\label{sec:method}
+
+本文方法将杂乱环境中的目标抓取组织为观测--动作闭环。如
+图~\ref{fig:system-workflow} 所示，机器人首先通过腕部相机获取观测并构建
+场景表示，随后根据当前信息选择直接抓取、继续观测或清理已观测障碍。
+任何物理交互后都重新观测场景，以避免后续决策依赖已经失效的场景状态。
+
+实际控制器将这两个反馈策略实现为
+\begin{equation}
+  a_t = \pi(H_t,p_T;\theta), \qquad a_t \in \mathcal{A},
+\end{equation}
+其中 \(\theta\) 是固定配置参数和决策阈值，而非学习权重。控制器依次应用阶段特定的
+安全与可行性门控，以及固定的观测派生排序，不优化统一全局奖励。
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    mainbox/.style={
+      draw,
+      rounded corners=1.5pt,
+      align=center,
+      text width=0.72\columnwidth,
+      minimum height=0.72cm,
+      inner sep=2pt,
+      font=\scriptsize
+    },
+    branchbox/.style={
+      draw,
+      rounded corners=1.5pt,
+      align=center,
+      text width=0.31\columnwidth,
+      minimum height=0.9cm,
+      inner sep=2pt,
+      font=\scriptsize
+    },
+    flow/.style={-{Latex[length=2mm]},semithick},
+    feedback/.style={-{Latex[length=2mm]},semithick,dashed},
+    condition/.style={font=\tiny,fill=white,inner sep=0.5pt,align=center}
+  ]
+    \node[mainbox] (scan) {\textbf{1}\quad NBV 扫描与点云获取};
+    \node[mainbox,below=4mm of scan] (belief) {\textbf{2}\quad 基于观测的场景信念};
+    \node[mainbox,below=4mm of belief] (assess) {\textbf{3}\quad 可见性与直接抓取评估};
+    \node[branchbox,below=10mm of assess,xshift=-0.2\columnwidth] (select)
+      {\textbf{4}\quad 障碍识别与动作选择};
+    \node[branchbox,below=10mm of assess,xshift=0.2\columnwidth] (grasp)
+      {\textbf{7}\quad 最终抓取与终止};
+    \node[branchbox,below=4mm of select] (manipulate)
+      {\textbf{5}\quad 受保护推动或搬移};
+    \node[branchbox,below=4mm of manipulate] (rescan)
+      {\textbf{6}\quad 动作后重扫与重规划};
+
+    \draw[flow] (scan) -- (belief);
+    \draw[flow] (belief) -- (assess);
+    \draw[flow] (assess.south) -- ++(0,-2mm) -|
+      node[condition,pos=0.75,above] {已观测障碍\\使抓取不可行}
+      (select.north);
+    \draw[flow] (assess.south) -- ++(0,-2mm) -|
+      node[condition,pos=0.75,above] {存在安全\\可行抓取} (grasp.north);
+    \draw[flow] (select) -- (manipulate);
+    \draw[flow] (manipulate) -- (rescan);
+    \coordinate (assessreturn) at ([xshift=9mm]assess.east);
+    \coordinate (rescanreturn) at ([xshift=-9mm]rescan.west);
+    \draw[feedback] (assess.east) -- (assessreturn)
+      -- node[condition,left] {观测证据\\不足}
+      (assessreturn |- scan.east) -- (scan.east);
+    \draw[feedback] (rescan.west) -- (rescanreturn)
+      -- node[condition,right] {场景已改变\\重新观测}
+      (rescanreturn |- scan.west) -- (scan.west);
+  \end{tikzpicture}
+  \caption{总体闭环结构。在步骤~3，观测证据不足时返回步骤~1，
+  已观测障碍使抓取不可行时进入步骤~4，存在安全可行抓取时进入步骤~7。
+  清障改变场景后，步骤~6 返回步骤~1 重新观测。}
+  \label{fig:system-workflow}
+\end{figure}
+
+\subsection{主动感知与场景表示}
+
+每个回合从预定义观测构型开始。腕部 RGB-D 相机采集彩色、深度和分割数据，
+系统将其转换到统一机器人坐标系并融合为点云。当初始视角不足以描述目标或周边
+工作区时，下一最佳视角模块选择安全且有信息价值的新视角。观测过程持续到
+已获得支持操作的场景证据，或视角预算耗尽。
+
+控制器不会预先获得平台位姿或范围。平台几何体 id 只负责标记画面中哪些像素
+属于当前可见平台表面。系统根据这些带标签的 RGB-D 点估计支撑平面高度，记录
+已观察支撑网格；当同一相机射线越过支撑区域落到更远背景时，则记录平台外证据。
+若平台表面连续延伸到图像边缘，该方向会形成待探索 frontier。多视角融合只有在
+支撑证据与平台外证据共同夹住重建表面后才关闭边界，并将观测支撑点的凸包栅格化
+为当前平台域。因此，覆盖率分母来自观测重建域，而不是仿真器给出的平台尺寸。
+
+融合观测构成区分目标、非目标和平台几何的场景信念，同时区分已观测占用、
+可见自由空间和未观测区域。该表示为感知、抓取评估、障碍清理和后续重规划提供统一接口。
+控制器同时记录已执行动作和已访问视角，并根据累积观测计算观测覆盖增益和目标表面支持度。
+
+任何物理动作之前，平台边界必须闭合，且重建平台域内至少 80\% 的网格已被
+直接观察或由观测物体占用解释。若覆盖率达到 75\%、至少有三个成功视角、所有
+剩余目标大小未知区均已归因到观测障碍阴影，并且安全 NBV 路线确实耗尽，则可
+保守地只交接到清障阶段。平台边界未闭合时，两种门槛都不得通过。
+
+在目标尚不可见时，系统只使用 \(p_T\) 中保守的水平最小尺寸，判断一片未解释
+工作台区域是否足以容纳目标。只有当目标的最小占地范围能够完整放入某个未知网格
+周围时，该网格才保留为可能的目标中心。随后，系统检查相机到这些网格的射线是否
+穿过由观测构建的障碍占用，从而把目标位置假设归因到不同障碍的阴影。当前评测配置
+采用 \(\underline{\mathbf{s}}_T=(24,24,25)\,\mathrm{mm}\)：水平分量定义最小占地
+范围，一半高度定义阴影射线使用的假设目标中心高度；尺寸上界只限定任务允许的目标
+范围，不提供隐藏实例几何。该先验可以排除物理上不可能藏下目标的狭小缝隙，但不会
+泄露隐藏目标的位姿或精确尺寸；使用尺寸下界会有意保留偏多的可能目标位置，因此属于
+保守近似。
+
+\subsection{直接抓取评估}
+
+目标得到充分观测后，系统评估是否可以在不改变场景的情况下完成抓取。基于
+GraspNet 的模块生成抓取候选，机器人层检查其可达性、夹爪净空、碰撞风险和预计手指
+支撑。若存在安全候选，控制器进入最终抓取；若决策受限于信息不足，则返回主动
+感知；若已观测的非目标几何阻塞抓取，则进入清障阶段。
+
+\subsection{以目标为中心的障碍清理}
+
+清障仅针对影响目标观测或目标操作区的障碍。控制器从当前场景信念中识别相关
+遮挡物，并根据观测几何、可达性与可用自由空间选择受保护推动或抓取搬移。所选动作
+用于暴露目标或建立夹爪净空，同时限制对无关物体的扰动。
+
+障碍和清障动作等高层决策全部来自观测派生信息。在当前仿真评测中，只有在高层
+推动方案固定之后，低层推动执行器才可使用特权接触和障碍位移反馈；这些信息不参与视角、
+障碍、动作类型或抓取候选的选择。
+
+\subsection{重新观测与重规划}
+
+由于推动和搬移会改变物体位姿与可见性，系统不会在清障后复用旧场景信念。腕部相机
+重新观测工作区，更新点云与场景信念，然后重新评估抓取可行性。在有限动作预算内，
+该反馈环可以重复执行，直到直接抓取可行或不再存在安全且有效的动作。
+
+\subsection{最终抓取与终止}
+
+最终抓取从基于最新观测场景信念生成的候选中选择。机器人闭合夹爪后抬升物体，
+并验证目标是否被稳定保持。当目标被安全抬升时，回合以成功终止；当观测、清障或抓取
+预算耗尽，或不再存在可接受动作时，系统以安全失败终止。

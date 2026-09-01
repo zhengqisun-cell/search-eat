@@ -1,0 +1,105 @@
+
+\documentclass[letterpaper, 10 pt, conference]{ieeeconf}  % Comment this line out if you need a4paper
+
+%\documentclass[a4paper, 10pt, conference]{ieeeconf}      % Use this line for a4 paper
+
+\IEEEoverridecommandlockouts                              % This command is only needed if
+                                                          % you want to use the \thanks command
+
+
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+
+\usepackage{nccmath}
+\providecommand{\norm}[1]{\lVert#1\rVert}
+\usepackage{amsthm}
+\usepackage[usenames,dvipsnames,svgnames,table]{xcolor}
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+\newtheorem{problem}{Problem}
+\newtheorem{assumption}{Assumption}
+\newtheorem{lemma}[theorem]{Lemma}
+
+
+
+% \setlist[itemize]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}
+% \setlist[enumerate]{leftmargin=2em,itemsep=0.25em,topsep=0.4em}
+% \setlength{\parindent}{1.5em}
+% \setlength{\parskip}{0.25em}
+
+
+\newcommand{\fixme}[1]{{\color{red}Fixme: #1}}
+
+
+\newcommand{\targetobj}{\mathrm{target}}
+\newcommand{\nontarget}{\mathrm{non\text{-}target}}
+\newcommand{\tasksuccess}{\mathrm{TaskSuccess}}
+
+
+\title{Observation-Driven Active Perception and Minimal-Disturbance Clearing
+for Occluded Tabletop Grasping}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Target grasping in tabletop clutter is constrained by partial observability,
+risky eye-in-hand camera motion, and uncertain physical interaction. This work
+studies an observation-driven closed-loop system for an SO-101 manipulator.
+The system selects active views, necessary local clearing actions, and a final
+grasp using only acquired RGB-D data and segmentation, camera poses, robot
+state, calibrated kinematics, and platform geometry and occupancy derived from
+the observation history. Hidden MuJoCo object poses are excluded from
+online planning. The objective is to achieve a stable lift of a designated
+target within finite sensing, clearing, and grasp-attempt budgets while
+limiting collision risk and non-target disturbance.
+% DRAFT NOTE: The paper separates the problem and information boundary from
+% the staged active-perception, clearing, and grasping method.
+% DRAFT NOTE: Quantitative performance claims are deferred until the
+% predefined batch evaluation is complete.
+\end{abstract}
+
+
+
+
+
+\input{sections/intro}
+\input{sections/related_work}
+\input{sections/problem_statement}
+
+\input{sections/method}
+
+\input{sections/experimental_setup}
+
+\section{Results and Discussion}
+\label{sec:results-discussion}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+
+% \bibliographystyle{plain}
+% \bibliography{references}
+
+\bibliographystyle{ieeetr}
+\bibliography{references}
+
+\end{document}

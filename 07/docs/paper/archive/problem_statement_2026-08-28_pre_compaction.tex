@@ -1,0 +1,157 @@
+\clearpage
+
+\section{Problem Statement}
+\label{sec:problem-statement}
+
+% REVIEW COMMENT (resolved): Make the formulation follow a clear progression
+% from task-provided information and observations to actions, constraints,
+% target discovery, graspable-space creation, and task success. Make the
+% limited-disturbance requirement explicit in the mathematical formulation.
+% REVIEW COMMENT (resolved): Connect partial observability, observation
+% history, admissible actions, closed-loop policies, target discovery,
+% graspability, and stable lifting instead of fragmenting them across sections.
+% REVIEW COMMENT (resolved): State the main task and its difficulty before
+% introducing notation: the target may be occluded, the workspace is only
+% partially observed, and clutter may need to be manipulated before grasping.
+% REVIEW COMMENT (resolved): Separate the objective of retrieving and stably
+% lifting the target from the constraints on disturbance, collision safety,
+% and finite sensing, clearing, and grasp budgets.
+% REVIEW COMMENT (resolved): Hidden and/or out-of-view objects are central to
+% this work and should be explicit in the problem formulation. Moving an
+% obstacle should be motivated by the need to observe or expose the target.
+% REVIEW COMMENT (resolved): Defer the specific manipulator model to the
+% experiments section; describe only task-relevant structural properties here.
+% REVIEW COMMENT (resolved): Include platform segmentation explicitly.
+% REVIEW COMMENT (resolved): Explain how tracking error is obtained. Avoid
+% MuJoCo-specific and privileged-execution details in the problem statement.
+% REVIEW COMMENT (resolved): Clarify what the target prior contains rather
+% than leaving "prior" open to interpretations such as a distribution,
+% embedding, shape representation, or class label.
+% REVIEW COMMENT (resolved): Formula (1) did not state clearly what p_T denotes,
+% its explanation was unnecessarily defensive, and R^3_{>0} was undefined.
+% REVIEW COMMENT (resolved): Replace the potentially ambiguous \preceq symbol
+% with explicit scalar inequalities for the three size components.
+% REVIEW COMMENT (resolved): State whether occupancy is given or derived from
+% the point cloud, and replace ambiguous "uncertainty" terminology that could
+% be interpreted as a covariance.
+% REVIEW COMMENT (resolved): Executed actions, visited views, and view
+% contribution are maintained or computed by the algorithm, not externally
+% supplied measurements. These derived quantities are now described in Method.
+% REVIEW COMMENT (resolved): Define the variables used in H_t and avoid the
+% undefined phrase "geometric belief". State directly that the robot estimates
+% object poses and observed geometry and predicts relevant unobserved geometry.
+% REVIEW COMMENT (resolved): Simulator-specific execution feedback and
+% sim-to-real validation details do not belong in the problem statement.
+% REVIEW COMMENT (resolved): "Sufficient accuracy" lacked an operational
+% criterion. Relate the combined spatial error to the planner's clearance.
+% REVIEW COMMENT (resolved): Depth-to-robot-frame conversion, unknown-space
+% maintenance, and post-action reobservation are method logic, not assumptions.
+% Segmentation availability is already stated under Available Information.
+% REVIEW COMMENT (resolved): Define the action parameters and the admissible
+% action set, and formulate both tasks as closed-loop policies rather than fixed
+% open-loop sequences. Controller-specific heuristics are described in Method.
+% REVIEW COMMENT (resolved): The previous summary combined target discovery,
+% workspace clearing, and grasping into one broad objective. Split it into two
+% explicit problems, and treat GraspNet as a fixed dependency rather than a
+% contribution of this work.
+
+\subsection{Task Definition}
+
+We consider a cluttered tabletop scene containing a unique designated target
+\(x_T\) and an unknown finite set \(\mathcal{O}_{N}\) of movable non-target
+objects. A five-degree-of-freedom serial manipulator uses a wrist-mounted RGB-D
+camera and a parallel-jaw gripper to retrieve \(x_T\). The target may be
+partially visible or completely hidden, and non-target objects may obstruct
+its observation or the space required for grasping. The robot may therefore
+acquire additional viewpoints and move obstructing non-target objects.
+
+Given a natural-language target name, an external grounding module uses
+common-sense reasoning to assign a preset coarse range for the target's
+three-dimensional dimensions. Grounding itself is outside the scope of this
+work. We denote the resulting target specification by
+\begin{equation}
+  \begin{aligned}
+    p_T
+    &= \bigl(\ell_T,
+    [\underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T]\bigr), \\
+    \underline{\mathbf{s}}_T
+    &= (\underline{l}_T,\underline{w}_T,\underline{h}_T), \\
+    \overline{\mathbf{s}}_T
+    &= (\overline{l}_T,\overline{w}_T,\overline{h}_T),
+  \end{aligned}
+\end{equation}
+where \(\ell_T\) is the natural-language target name, and the lower and upper
+vectors bound its length, width, and height.
+
+Let \(I_t^{\mathrm{rgb}}\), \(I_t^{\mathrm{d}}\),
+\(q_t^{\mathrm{meas}}\), and \(\tau_t\) denote the wrist-camera RGB image,
+depth image, measured joint state, and measured joint torque at time \(t\),
+respectively. The time-varying observation and available history are
+\begin{align}
+  o_t &= \bigl(I_t^{\mathrm{rgb}},I_t^{\mathrm{d}},
+  q_t^{\mathrm{meas}},\tau_t\bigr), \\
+  H_t &= (o_0,a_0,o_1,a_1,\ldots,o_t).
+\end{align}
+Online planning uses \(p_T\), \(H_t\), the calibrated robot model,
+wrist-camera extrinsic calibration, collision geometry, and joint limits.
+Hidden MuJoCo ground-truth scene states are unavailable to the online planner.
+The controller derives a scene-belief state \(b_t\) from \((H_t,p_T)\).
+
+We assume that the robot kinematic model and wrist-camera extrinsic calibration
+errors are smaller than the safety clearance reserved during planning. The
+platform remains rigid and stationary, and the target and non-target objects
+are rigid, platform-supported objects with simple geometric shapes.
+
+\subsection{Action Space}
+
+We denote the task-relevant obstacle set at time \(t\) by \(\mathcal{B}_t\).
+A non-target object belongs to \(\mathcal{B}_t\) when the scene belief indicates
+that it obstructs target observation or the space required for grasping.
+
+The available action set is
+\begin{equation}
+  \mathcal{A}
+  =
+  \mathcal{A}_{\mathrm{view}}
+  \cup
+  \mathcal{A}_{\mathrm{push}}
+  \cup
+  \mathcal{A}_{\mathrm{grasp}}
+  \cup
+  \{\mathrm{stop}\}.
+\end{equation}
+Here, \(\mathcal{A}_{\mathrm{view}}\) contains actions that acquire new
+wrist-camera views, \(\mathcal{A}_{\mathrm{push}}\) contains actions that push
+a selected blocker, and \(\mathcal{A}_{\mathrm{grasp}}\) contains grasp actions
+used either to relocate a blocker or retrieve the target. The actions that
+satisfy the joint-limit, reachability, clearance, and collision checks form
+\(\mathcal{A}_{\mathrm{adm}}(b_t)\). Push and blocker-relocation actions may
+only be applied to members of \(\mathcal{B}_t\) and must not cause unplanned
+contact with or motion of other scene objects.
+
+\subsection{Objective and Termination}
+
+The task succeeds when the robot stably lifts \(x_T\). The system terminates
+safely when no admissible action remains or when the applicable view, clearing,
+or grasp budget is exhausted. Among successful feedback policies satisfying
+the execution constraints, the objective is
+\begin{equation}
+  \pi^{*}
+  =
+  \arg\min_{\pi\in\Pi_{\mathrm{success}}}
+  \left(
+  w_a N_{\mathrm{act}}(\pi)
+  +
+  w_t T_{\mathrm{plan}}(\pi)
+  \right),
+\end{equation}
+where \(N_{\mathrm{act}}\) is the number of executed actions,
+\(T_{\mathrm{plan}}\) is the accumulated online planning time, and
+\(w_a,w_t>0\) are their weights.
+
+\begin{problem}[Efficient Wrist-Camera Retrieval in Clutter]
+Given \(p_T\) and \(H_t\), determine a feedback policy that locates \(x_T\) in
+an initially unknown cluttered scene, clears the target-relevant obstacles
+needed to provide a feasible grasping workspace, and retrieves \(x_T\) while
+minimizing the objective above and satisfying the execution constraints.
+\end{problem}

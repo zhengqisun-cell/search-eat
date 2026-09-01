@@ -1,0 +1,73 @@
+\clearpage
+
+\section{Problem Statement}
+\label{sec:problem-statement}
+
+We consider a five-degree-of-freedom robotic manipulator equipped with a
+wrist-mounted RGB-D camera and a parallel-jaw gripper. The task is to retrieve
+a unique target \(x_T\) from an initially unknown, cluttered tabletop, where
+the target may be partially visible or completely hidden. The robot may
+acquire additional viewpoints or move non-target objects that obstruct target
+observation or grasping. We assume a rigid, stationary platform and rigid,
+platform-supported objects with simple geometric shapes. Robot-model and
+camera-calibration errors are assumed to remain within the safety clearance
+reserved during planning.
+
+Given a natural-language target name \(q\), an external grounding module
+provides the target specification
+\begin{equation}
+  p_T = \bigl(q,[\underline{\mathbf{s}}_T,
+  \overline{\mathbf{s}}_T]\bigr),
+\end{equation}
+where the two vectors are coarse lower and upper bounds on the target's
+length, width, and height. Grounding itself is outside the scope of this work.
+Let \(H_t\) denote the history of wrist-camera RGB-D observations, measured
+joint states and torques, and executed actions up to time \(t\). From
+\((H_t,p_T)\), the controller maintains an object-level map
+\begin{equation}
+  \mathcal{M}^{\mathrm{obj}}_t
+  = \{x_i=(\mathcal{P}_i,\ell_i)\}_{i=1}^{N_t},
+\end{equation}
+where \(\mathcal{P}_i\subset\mathbb{R}^3\) is an observed object point cloud
+and \(\ell_i\in\{\mathrm{target},\mathrm{non\text{-}target}\}\) is its
+estimated task label. A volumetric map \(\mathcal{M}^{\mathrm{vol}}_t\)
+represents observed free, occupied, and unobserved space. Together these maps
+form the scene belief
+\begin{equation}
+  b_t = \bigl(\mathcal{M}^{\mathrm{obj}}_t,
+  \mathcal{M}^{\mathrm{vol}}_t\bigr).
+\end{equation}
+Online planning uses only information derived from \(p_T\), \(H_t\), the
+calibrated robot model, camera calibration, collision geometry, and joint
+limits; hidden simulator scene states are unavailable to the planner.
+
+At each step, a feedback policy selects an action from
+\begin{equation}
+  \mathcal{A}
+  = \mathcal{A}_{\mathrm{view}}
+  \cup \mathcal{A}_{\mathrm{push}}
+  \cup \mathcal{A}_{\mathrm{grasp}},
+\end{equation}
+where grasp actions include both blocker relocation and target retrieval.
+The admissible set \(\mathcal{A}_{\mathrm{adm}}(b_t)\subseteq\mathcal{A}\)
+contains actions that satisfy joint-limit, reachability, clearance, and
+collision checks. Clearing actions operate only on target-relevant blockers
+and must not cause unplanned contact with or motion of other scene objects.
+The task succeeds when the robot stably lifts \(x_T\), and terminates safely
+when no admissible action remains or an applicable action budget is exhausted.
+Among successful policies satisfying these constraints, the objective is
+\begin{equation}
+  \pi^{*}
+  = \arg\min_{\pi\in\Pi_{\mathrm{success}}}
+  \left(w_a N_{\mathrm{act}}(\pi)+w_t T_{\mathrm{plan}}(\pi)\right),
+\end{equation}
+where \(N_{\mathrm{act}}\) is the number of executed actions,
+\(T_{\mathrm{plan}}\) is the accumulated online planning time, and
+\(w_a,w_t>0\) are their weights.
+
+\begin{problem}[Efficient Wrist-Camera Retrieval in Clutter]
+Given \(p_T\) and \(H_t\), find a minimum-cost feedback policy that locates
+\(x_T\), clears the target-relevant obstacles required to provide a feasible
+grasping workspace, and stably retrieves the target while satisfying the
+execution constraints above.
+\end{problem}

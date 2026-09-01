@@ -1,0 +1,134 @@
+\section{问题陈述}
+\label{sec:problem-statement}
+
+本文考虑一个包含唯一指定目标 \(x_T\) 和未知有限可移动非目标物体集合
+\(\mathcal{O}_{N}\) 的杂乱桌面场景。
+目标和非目标物体可能仅被部分观测，甚至完全位于当前相机视野之外；已可见物体也可能
+遮挡目标或无碰撞抓取空间。五自由度串联机械臂配有腕部 RGB-D 相机和平行两指夹爪，用于观测并操作场景。
+因此，机器人在最终抓取前可能需要获取额外视角，或移动阻挡物体以暴露目标。
+
+\subsection{可用信息}
+
+时刻 \(t\) 的系统允许使用以下信息：
+
+\begin{itemize}
+  \item 当前和历史腕部相机 RGB 图像、深度图，以及目标、非目标和工作台分割；
+  \item 相机姿态、机器人关节的命令与实测状态、关节力矩或电机电流测量，以及
+  已标定运动学、碰撞几何、关节限位和由机械臂可达性定义的宽探索包络；
+  \item 回合开始前由任务给出的目标说明，包括指定目标的类别或身份，以及粗略的
+  可接受三维尺寸区间。
+\end{itemize}
+
+用 \(I_t^{\mathrm{rgb}}\)、\(I_t^{\mathrm{d}}\)、\(S_t\)、
+\(T^{R}_{C_t}\)、\(q_t^{\mathrm{cmd}}\)、\(q_t^{\mathrm{meas}}\) 和 \(u_t\)
+分别表示 RGB 图像、深度图、分割、机器人坐标系中的相机位姿、关节命令与
+实测状态，以及关节力矩或电机电流反馈。时变观测为
+\begin{equation}
+  o_t = \bigl(I_t^{\mathrm{rgb}},I_t^{\mathrm{d}},S_t,T^{R}_{C_t},
+  q_t^{\mathrm{cmd}},q_t^{\mathrm{meas}},u_t\bigr).
+\end{equation}
+
+控制器使用的所有场景表示和历史摘要都由上述输入计算得到，具体方法见
+第~\ref{sec:method}~节。
+
+用 \(p_T\) 表示回合开始前由任务给出的目标说明：
+\begin{equation}
+  \begin{aligned}
+    p_T
+    &= \bigl(\ell_T,
+    [\underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T]\bigr), \\
+    \underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T
+    &\in \mathbb{R}_{>0}^{3}, \\
+    \underline{s}_{T,i}
+    &\leq \overline{s}_{T,i},
+    \qquad i \in \{1,2,3\}.
+  \end{aligned}
+\end{equation}
+其中，\(\ell_T\) 是目标身份或类别标签，
+\([\underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T]\) 是目标长、宽、高逐分量的可接受区间。
+\(\mathbb{R}_{>0}^{3}\) 表示三个分量均为正数的三维实向量集合。
+该说明唯一确定 \(x_T\)；当 \(\ell_T\) 是类别标签时，场景中恰有一个物体
+属于该指定类别。它不提供目标的精确尺寸、位姿或位置。
+
+可用历史为
+\begin{equation}
+  H_t = (o_0,a_0,o_1,a_1,\ldots,o_t).
+\end{equation}
+控制器从 \((H_t,p_T)\) 构建用于选择视角、清障动作和抓取的
+基于观测的表示。
+
+令 \(\mathcal{P}_T^t\) 表示 \(H_t\) 中累积并已转换到机器人坐标系的目标标记 RGB-D 点，
+\(n_T\) 表示所需的证据点数。当下式成立时完成目标发现：
+\begin{equation}
+  \lvert \mathcal{P}_T^t\rvert \geq n_T.
+\end{equation}
+
+\begin{definition}[任务相关障碍物]
+\label{def:task-relevant-obstacle}
+若从 \(H_t\) 得到的证据表明，某非目标物体
+\(x\in\mathcal{O}_{N}\) 的已观测几何遮挡了与 \(p_T\) 相容的未观测区域，
+或与观测或抓取 \(x_T\) 所需的自由空间相交，则将其纳入时刻 \(t\) 的
+任务相关障碍物集合 \(\mathcal{B}_t\)。只有 \(\mathcal{B}_t\) 中的物体可以被清理。
+\end{definition}
+
+\subsection{基本假设}
+
+问题定义采用以下假设：
+
+\begin{enumerate}
+  \item 机器人运动学模型、腕部相机外参与坐标变换固定且相互一致。在任务工作
+  空间内，这些模型在观测坐标转换和机器人几何定位中产生的综合空间误差，小于
+  碰撞检测和抓取可行性评估所使用的最小净空裕量。平台在单个回合内保持刚性和
+  静止，但控制器不会获得其位姿、形状、尺寸或边界，必须从 RGB-D 观测中恢复；
+  \item 目标和非目标物体均为形状简单、由平台支撑的几何刚体；目标真实尺度位于
+  \(p_T\) 给出的区间内，且指定目标能够由当前平行两指夹爪抓取并抬升；
+\end{enumerate}
+
+\subsection{问题形式化}
+
+系统的动作集合为
+\begin{equation}
+  \begin{aligned}
+    \mathcal{A}
+    &=
+    \mathcal{A}_{\mathrm{view}}
+    \cup
+    \mathcal{A}_{\mathrm{push}}
+    \cup
+    \mathcal{A}_{\mathrm{relocate}}
+    \\
+    &\quad\cup
+    \mathcal{A}_{\mathrm{grasp}}
+    \cup
+    \{\mathrm{stop\text{-}failure}\}.
+  \end{aligned}
+\end{equation}
+其中，视角动作指定机器人相机构型；推动和搬移动作指定物体以及对应的
+接触运动或放置位置；抓取动作指定一个 GraspNet 候选。令
+\(\mathcal{A}_{\mathrm{adm}}(H_t)\subseteq
+\mathcal{A}\setminus\{\mathrm{stop\text{-}failure}\}\) 表示满足关节限位、可达性、净空和
+碰撞检查的动作。有限的视角、清障和抓取预算分别记为
+\(b_{\mathrm{v}}\)、\(b_{\mathrm{c}}\) 和 \(b_{\mathrm{g}}\)。
+
+总体任务分为两个相互关联的问题。抓取候选由现有的基于
+GraspNet 的模块~\cite{fang2020graspnet} 生成。
+
+\begin{problem}[基于腕部相机的遮挡目标发现]
+\label{prob:target-discovery}
+给定目标说明 \(p_T\) 和历史 \(H_t\)，求反馈策略 \(\pi_{\mathrm{find}}\)，
+使其在 \(b_{\mathrm{v}}\) 和 \(b_{\mathrm{c}}\) 内发现 \(x_T\)。仅当有信息价值的
+腕部相机视角耗尽后，策略才可以清理 \(\mathcal{B}_t\)；策略不使用外部相机或
+隐藏场景状态。若无法在预算内完成发现，则返回 \(\mathrm{stop\text{-}failure}\)。
+\end{problem}
+
+令 \(\mathcal{G}_{\mathrm{GN}}^t\) 表示固定的 GraspNet 模块根据当前观测返回的候选。
+当其中至少一个候选通过系统的运动学可达性、夹爪净空和碰撞安全检查时，
+称目标周围的工作空间可抓取。
+
+\begin{problem}[面向可抓取性的工作空间清理]
+\label{prob:workspace-clearing}
+在发现 \(x_T\) 后，求反馈策略 \(\pi_{\mathrm{clear}}\)，使目标周围的工作空间
+在 \(b_{\mathrm{c}}\) 内变得可抓取。策略仅清理 \(\mathcal{B}_t\) 中的物体，并在每次
+场景改变后重新观测。若预算耗尽或不存在可执行清障动作，则返回
+\(\mathrm{stop\text{-}failure}\)。
+\end{problem}
