@@ -48,6 +48,11 @@ class ScanMotionResult:
     measured_samples: int = 0
     peak_tracking_error: float = 0.0
     start_ctrl_qpos_gap: float = 0.0
+    interpolation_step: float = 0.0
+    interpolation_targets: int = 0
+    lead_limited_steps: int = 0
+    speed_profile: str = "guarded"
+    tracking_limit: float = 0.0
     recovery_attempted: bool = False
     recovery_completed: bool = False
     recovery_reason: str = "not_needed"
@@ -66,6 +71,11 @@ class ScanMotionResult:
             "command_samples": int(self.command_samples),
             "measured_samples": int(self.measured_samples),
             "start_ctrl_qpos_gap": float(self.start_ctrl_qpos_gap),
+            "interpolation_step": float(self.interpolation_step),
+            "interpolation_targets": int(self.interpolation_targets),
+            "lead_limited_steps": int(self.lead_limited_steps),
+            "speed_profile": self.speed_profile,
+            "tracking_limit": float(self.tracking_limit),
             "recovery_attempted": bool(self.recovery_attempted),
             "recovery_completed": bool(self.recovery_completed),
             "recovery_reason": self.recovery_reason,
@@ -82,6 +92,7 @@ class _MotionAccumulator:
 
     command_samples: int = 0
     wait_steps: int = 0
+    lead_limited_steps: int = 0
     peak_tracking_error: float = 0.0
     history: list[np.ndarray] | None = None
 
@@ -168,6 +179,63 @@ def _limit_command_lead(
     return limited
 
 
+def _adaptive_interpolation_step(
+    joint_distance: float,
+    requested_step: float,
+) -> float:
+    """Choose sparse path targets while preserving the measured lead limit.
+
+    English contract:
+        Inputs are the maximum joint travel of one straight segment and the
+        caller's minimum interpolation step. Short, medium and long moves use
+        at least 1, 3 and 5 mrad respectively. This function changes only the
+        number of internal targets; ``_limit_command_lead`` still bounds every
+        issued command, so execution cannot jump between sparse targets.
+
+    中文契约：
+        输入一段直线关节运动的最大行程和调用者要求的最小
+        插值步长。短、中、长行程分别至少使用 1、3、5 毫弧度。
+        本函数只减少内部目标数；``_limit_command_lead`` 仍限制每次
+        真实指令，所以机器人不会跨过稀疏目标走捷径。
+    """
+
+    distance = max(float(joint_distance), 0.0)
+    step = max(float(requested_step), 1e-6)
+    if distance >= float(cfg.GLOBAL_VIEW_MOVE_COARSE_DISTANCE):
+        return max(step, float(cfg.GLOBAL_VIEW_MOVE_STEP_COARSE))
+    if distance >= float(cfg.GLOBAL_VIEW_MOVE_MEDIUM_DISTANCE):
+        return max(step, float(cfg.GLOBAL_VIEW_MOVE_STEP_MEDIUM))
+    return step
+
+
+def select_scan_tracking_profile(
+    joint_distance: float,
+    clearance_certified: bool,
+    *,
+    guarded_limit: float = cfg.ARM_PATH_TRACKING_MAX,
+    fast_limit: float = cfg.GLOBAL_VIEW_FAST_TRACKING_MAX,
+    minimum_fast_distance: float = cfg.GLOBAL_VIEW_FAST_MIN_JOINT_DISTANCE,
+) -> tuple[str, float]:
+    """Select the measured-joint envelope for one verified scan segment.
+
+    English: a faster envelope is returned only for a sufficiently long route
+    whose complete robot sweep has an observation-certified clearance margin.
+    The function is pure and does not inspect simulator object truth.
+
+    中文：只有行程足够长，且整机扫掠路径已通过观测净空认证时，
+    才返回快速跟踪包络。本函数为纯函数，不读取仿真物体真值。
+    """
+
+    guarded = max(float(guarded_limit), 1e-9)
+    fast = max(float(fast_limit), guarded)
+    eligible = bool(
+        clearance_certified
+        and float(joint_distance) >= max(float(minimum_fast_distance), 0.0)
+        and fast > guarded + 1e-12
+    )
+    return ("clearance_fast", fast) if eligible else ("guarded", guarded)
+
+
 def _sync_viewer(viewer, mujoco, overlay, data) -> bool:
     """Refresh an optional GUI or recorder for one physics step.
 
@@ -250,6 +318,7 @@ def _follow_targets(
     *,
     tracking_limit: float,
     wait_limit: int,
+    total_wait_limit: int,
     relax_tracking_error: bool,
     recovery_lead_ratio: float,
     resume_ratio: float,
@@ -272,6 +341,22 @@ def _follow_targets(
     recovery_lead = gate * recovery_ratio
     resume_gate = gate * resume_fraction
     maximum_wait = max(int(wait_limit), 1)
+    maximum_total_wait = max(int(total_wait_limit), 0)
+    progress_epsilon = max(float(cfg.GLOBAL_VIEW_PROGRESS_EPSILON), 0.0)
+
+    def total_wait_exhausted() -> bool:
+        """Return whether this complete command polyline used its work budget.
+
+        English: the input is the shared accumulator; the output is a pure
+        boolean. A zero budget disables this additional bound.
+        中文：输入共享累计器，输出布尔值；设为 0 时关闭该附加上限。
+        """
+
+        return bool(
+            maximum_total_wait > 0
+            and accumulator.wait_steps > maximum_total_wait
+        )
+
     for raw_target in targets:
         target = np.asarray(raw_target, dtype=np.float64)
         consecutive_waits = 0
@@ -296,6 +381,8 @@ def _follow_targets(
                     )
                 accumulator.wait_steps += 1
                 consecutive_waits += 1
+                if total_wait_exhausted():
+                    return "path_tracking_total_wait_budget", ()
                 if consecutive_waits > maximum_wait:
                     return "path_tracking_timeout", ()
                 contacts, viewer_alive = _physics_step(
@@ -324,13 +411,14 @@ def _follow_targets(
             command_reached_target = bool(
                 float(np.max(np.abs(command - target), initial=0.0)) <= 1e-10
             )
-            if command_reached_target:
-                consecutive_waits = 0
-            else:
-                accumulator.wait_steps += 1
-                consecutive_waits += 1
-                if consecutive_waits > maximum_wait:
-                    return "path_tracking_timeout", ()
+            if not command_reached_target:
+                accumulator.lead_limited_steps += 1
+            error_before_step = float(
+                np.max(
+                    np.abs(target - np.asarray(data.qpos[:6], dtype=np.float64)),
+                    initial=0.0,
+                )
+            )
             data.ctrl[:6] = command
             accumulator.command_samples += 1
             contacts, viewer_alive = _physics_step(
@@ -348,7 +436,28 @@ def _follow_targets(
             if not viewer_alive:
                 return "viewer_closed", ()
             if command_reached_target:
+                consecutive_waits = 0
                 break
+            error_after_step = float(
+                np.max(
+                    np.abs(target - np.asarray(data.qpos[:6], dtype=np.float64)),
+                    initial=0.0,
+                )
+            )
+            if error_before_step - error_after_step < progress_epsilon:
+                # A lead-limited command is normal while measured joints keep
+                # moving toward the target. Only a lack of measured progress
+                # consumes the deterministic wait budget.
+                # 受超前包络限制的指令只要仍让实测关节接近目标，
+                # 就是正常跟随；只有无实测进展才消耗等待预算。
+                accumulator.wait_steps += 1
+                consecutive_waits += 1
+                if total_wait_exhausted():
+                    return "path_tracking_total_wait_budget", ()
+                if consecutive_waits > maximum_wait:
+                    return "path_tracking_timeout", ()
+            else:
+                consecutive_waits = 0
     consecutive_waits = 0
     tracking_recovery_active = _tracking_peak(data) > gate
     while tracking_recovery_active:
@@ -360,6 +469,8 @@ def _follow_targets(
             )
         accumulator.wait_steps += 1
         consecutive_waits += 1
+        if total_wait_exhausted():
+            return "path_tracking_total_wait_budget", ()
         if consecutive_waits > maximum_wait:
             return "path_tracking_timeout", ()
         contacts, viewer_alive = _physics_step(
@@ -418,6 +529,7 @@ def _retrace_measured_history(
         recovery,
         tracking_limit=tracking_limit,
         wait_limit=wait_limit,
+        total_wait_limit=0,
         relax_tracking_error=relax_tracking_error,
         recovery_lead_ratio=recovery_lead_ratio,
         resume_ratio=resume_ratio,
@@ -439,31 +551,37 @@ def move_to_measured(
     viewer=None,
     overlay=None,
     command_step: float = cfg.GLOBAL_VIEW_MOVE_STEP,
-    tracking_limit: float = cfg.GLOBAL_VIEW_PATH_TRACKING_MAX,
-    wait_limit: int = cfg.GLOBAL_VIEW_PATH_TRACKING_WAIT_STEPS,
-    relax_tracking_error: bool = cfg.GLOBAL_VIEW_TRACKING_RELAX_ERROR,
+    tracking_limit: float = cfg.ARM_PATH_TRACKING_MAX,
+    wait_limit: int = cfg.ARM_PATH_TRACKING_WAIT_STEPS,
+    total_wait_limit: int = cfg.GLOBAL_VIEW_PATH_TRACKING_TOTAL_WAIT_STEPS,
+    relax_tracking_error: bool = cfg.ARM_PATH_TRACKING_RELAX_ERROR,
     recovery_lead_ratio: float = cfg.PATH_TRACKING_RECOVERY_LEAD_RATIO,
     resume_ratio: float = cfg.PATH_TRACKING_RESUME_RATIO,
     retrace_on_interrupt: bool = cfg.GLOBAL_VIEW_RETRACE_ON_INTERRUPT,
     minimum_history_delta: float = cfg.GLOBAL_VIEW_HISTORY_MIN_JOINT_DELTA,
     settle_steps: int = 0,
+    speed_profile: str = "guarded",
 ) -> ScanMotionResult:
     """Execute one NBV joint segment with measured tracking and safe retrace.
 
     English contract:
         Inputs are the live robot state, one collision-checked six-joint target,
         an optional runtime contact guard, and optional endpoint settling. The
-        function synchronizes stale control to measured qpos, advances a bounded
-        command polyline only when the five arm joints track it, and reverses
-        measured history on contact or timeout. Output is a structured audit
-        result. Object pose, identity, and force are not trajectory inputs.
+        function synchronizes stale control to measured qpos, sparsifies short,
+        medium and long interpolation targets adaptively, advances the checked
+        command polyline under the unchanged measured-joint lead bound, and
+        reverses measured history on contact or timeout. Normal lead-limited
+        progress is telemetry rather than wait-budget consumption. Output is a
+        structured audit result. Object pose, identity, and force are not
+        trajectory inputs.
 
     中文契约：
         输入实时机器人状态、一个已通过碰撞检查的六关节目标、可选接触守卫
-        和可选终点稳定步数。函数先把残留指令同步到实测 qpos，只在
-        五个机械臂关节跟上时推进有界指令折线，并在接触或超时后
-        倒放实测历史。输出结构化审计结果。物体位姿、身份和力不参与
-        轨迹计算。
+        和可选终点稳定步数。函数先把残留指令同步到实测 qpos，再
+        根据行程自适应稀疏短、中、长插值目标，并在原有实测
+        关节超前包络内沿已检查折线运动。正常的受限跟随只记录
+        遥测，不消耗异常等待预算。接触或超时后倒放实测历史。
+        输出结构化审计结果。物体位姿、身份和力不参与轨迹计算。
     """
 
     start = np.asarray(data.qpos[:6], dtype=np.float64).copy()
@@ -475,9 +593,12 @@ def move_to_measured(
         )
     )
     data.ctrl[:6] = start
-    step = max(float(command_step), 1e-6)
+    joint_distance = float(
+        np.max(np.abs(target - start), initial=0.0)
+    )
+    step = _adaptive_interpolation_step(joint_distance, command_step)
     sample_count = max(
-        int(np.ceil(float(np.max(np.abs(target - start), initial=0.0)) / step)),
+        int(np.ceil(joint_distance / step)),
         1,
     )
     targets = tuple(
@@ -493,6 +614,7 @@ def move_to_measured(
         accumulator,
         tracking_limit=tracking_limit,
         wait_limit=wait_limit,
+        total_wait_limit=total_wait_limit,
         relax_tracking_error=relax_tracking_error,
         recovery_lead_ratio=recovery_lead_ratio,
         resume_ratio=resume_ratio,
@@ -529,10 +651,21 @@ def move_to_measured(
             measured_samples=len(accumulator.history or ()),
             peak_tracking_error=accumulator.peak_tracking_error,
             start_ctrl_qpos_gap=start_gap,
+            interpolation_step=step,
+            interpolation_targets=sample_count,
+            lead_limited_steps=accumulator.lead_limited_steps,
+            speed_profile=str(speed_profile),
+            tracking_limit=float(tracking_limit),
         )
 
     recovery_attempted = bool(
-        retrace_on_interrupt and reason in {"contact_guard", "path_tracking_timeout"}
+        retrace_on_interrupt
+        and reason
+        in {
+            "contact_guard",
+            "path_tracking_timeout",
+            "path_tracking_total_wait_budget",
+        }
     )
     recovery_completed = False
     recovery_reason = "disabled_or_not_required"
@@ -559,6 +692,11 @@ def move_to_measured(
         measured_samples=len(accumulator.history or ()),
         peak_tracking_error=accumulator.peak_tracking_error,
         start_ctrl_qpos_gap=start_gap,
+        interpolation_step=step,
+        interpolation_targets=sample_count,
+        lead_limited_steps=accumulator.lead_limited_steps,
+        speed_profile=str(speed_profile),
+        tracking_limit=float(tracking_limit),
         recovery_attempted=recovery_attempted,
         recovery_completed=recovery_completed,
         recovery_reason=recovery_reason,

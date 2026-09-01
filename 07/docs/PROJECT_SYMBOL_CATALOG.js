@@ -394,7 +394,7 @@ window.PROJECT_SYMBOL_CATALOG = {
       "meaning": "Estimate a stable side-centre grasp height from observed support/top.",
       "detail": "support_anchored_pickup_height(occupancy: ObservedOccupancy)",
       "source": "core/blocker_relocation.py",
-      "line": 37,
+      "line": 56,
       "id": 39
     },
     {
@@ -932,7 +932,7 @@ window.PROJECT_SYMBOL_CATALOG = {
       "scope": "运行时",
       "name": "ENVIRONMENT_SCAN_FOVY",
       "meaning": "Wider platform survey used by the cluttered scene before push planning. These",
-      "detail": "130.0",
+      "detail": "128.0",
       "source": "core/config.py",
       "line": 37,
       "id": 95

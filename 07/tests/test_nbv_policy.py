@@ -138,6 +138,7 @@ class WorkspaceSurveyGateTests(unittest.TestCase):
             "likely_occluders": (("clutter_00", 87),),
             "blocked_open_frontier": True,
             "safe_candidates_exhausted": True,
+            "target_evidence_sufficient": False,
         }
         values.update(overrides)
         return nbv_policy.evaluate_workspace_survey(**values)
@@ -148,6 +149,7 @@ class WorkspaceSurveyGateTests(unittest.TestCase):
         gate = self._gate()
         self.assertTrue(gate.ready_for_physical_action)
         self.assertFalse(gate.full_coverage_met)
+        self.assertFalse(gate.semantic_target_ready)
         self.assertTrue(gate.semantic_shadow_ready)
         self.assertEqual("blocker_shadow_understood", gate.reason)
 
@@ -179,7 +181,95 @@ class WorkspaceSurveyGateTests(unittest.TestCase):
         )
         self.assertTrue(gate.ready_for_physical_action)
         self.assertTrue(gate.full_coverage_met)
+        self.assertFalse(gate.semantic_target_ready)
         self.assertFalse(gate.semantic_shadow_ready)
+
+    def test_closed_platform_and_target_evidence_handoff_at_quality_floor(self) -> None:
+        """5003-like evidence may hand off below the preferred 80% target."""
+
+        gate = self._gate(
+            coverage_ratio=0.7959183673469388,
+            successful_views=16,
+            unresolved_target_regions=430,
+            likely_occluders=(),
+            safe_candidates_exhausted=False,
+            platform_boundary_complete=True,
+            target_evidence_sufficient=True,
+        )
+
+        self.assertTrue(gate.ready_for_physical_action)
+        self.assertFalse(gate.full_coverage_met)
+        self.assertTrue(gate.semantic_target_ready)
+        self.assertFalse(gate.semantic_shadow_ready)
+        self.assertEqual("platform_boundary_target_understood", gate.reason)
+
+    def test_target_evidence_handoff_keeps_boundary_and_quality_guards(self) -> None:
+        """目标已发现不能绕过平台边界、覆盖底线或未归属区域。"""
+
+        target_ready = {"target_evidence_sufficient": True, "likely_occluders": ()}
+        self.assertFalse(
+            self._gate(coverage_ratio=0.749, **target_ready).ready_for_physical_action
+        )
+        self.assertFalse(
+            self._gate(
+                platform_boundary_complete=False, **target_ready
+            ).ready_for_physical_action
+        )
+        self.assertFalse(
+            self._gate(
+                unattributed_target_regions=1, **target_ready
+            ).ready_for_physical_action
+        )
+        self.assertFalse(
+            self._gate(successful_views=2, **target_ready).ready_for_physical_action
+        )
+
+    def test_resolved_high_coverage_does_not_require_three_view_names(self) -> None:
+        """Closed evidence may hand off even when only two views added support."""
+
+        gate = self._gate(
+            coverage_ratio=0.936,
+            successful_views=2,
+            unresolved_target_regions=0,
+            unattributed_target_regions=0,
+            safe_candidates_exhausted=True,
+        )
+
+        self.assertTrue(gate.ready_for_physical_action)
+        self.assertTrue(gate.full_coverage_met)
+        self.assertEqual("free_space_coverage_resolved", gate.reason)
+
+    def test_high_free_coverage_cannot_hide_unattributed_target_region(self) -> None:
+        """High free-space coverage alone cannot excuse target-sized unknowns."""
+
+        gate = self._gate(
+            coverage_ratio=0.92,
+            successful_views=6,
+            unresolved_target_regions=1,
+            unattributed_target_regions=1,
+            likely_occluders=(),
+            safe_candidates_exhausted=True,
+        )
+
+        self.assertFalse(gate.ready_for_physical_action)
+        self.assertFalse(gate.full_coverage_met)
+        self.assertEqual("dynamic_coverage_unreachable", gate.reason)
+
+    def test_unresolved_high_coverage_still_requires_multiple_views(self) -> None:
+        """A high ratio alone cannot excuse unresolved target-sized space."""
+
+        gate = self._gate(
+            coverage_ratio=0.936,
+            successful_views=2,
+            unresolved_target_regions=12,
+            unattributed_target_regions=1,
+            likely_occluders=(),
+            safe_candidates_exhausted=True,
+        )
+
+        self.assertFalse(gate.ready_for_physical_action)
+        self.assertFalse(gate.full_coverage_met)
+        self.assertEqual("dynamic_coverage_unreachable", gate.reason)
 
 
 class ProvisionalPathSafetyTests(unittest.TestCase):

@@ -30,6 +30,7 @@ import active_view_planning
 import clutter_perception
 import config as cfg
 import observed_path_safety
+import push_execution
 import robot_observation
 import safe_workspace_exploration
 import scan_motion
@@ -37,6 +38,203 @@ import workspace_nbv
 
 
 class WorkplaneCoverageTests(unittest.TestCase):
+    def test_safe_camera_routes_reuse_one_decision_session(self) -> None:
+        """同一观测内的候选路线必须共享 FK、点索引和路线边缓存。"""
+
+        model = object()
+        scan: dict[str, object] = {}
+        state = SimpleNamespace(scene_epoch=4)
+        mujoco = SimpleNamespace(MjData=lambda _model: object())
+        session = workspace_nbv.SafeCameraRoutePlanningSession.create(
+            mujoco,
+            model,
+            scan,
+            state,
+        )
+        empty_route = (None, None, float("inf"), [], ())
+
+        with patch.object(
+            workspace_nbv,
+            "_select_safe_workspace_route",
+            return_value=empty_route,
+        ) as select_route:
+            for offset in (0.0, 0.1):
+                workspace_nbv.plan_safe_camera_route(
+                    mujoco,
+                    model,
+                    SimpleNamespace(qpos=np.zeros(6)),
+                    np.full(6, offset),
+                    scan,
+                    state,
+                    route_policy="safe_roadmap",
+                    planning_session=session,
+                )
+
+        self.assertEqual(2, select_route.call_count)
+        for call in select_route.call_args_list:
+            self.assertIs(
+                session.path_audit_workspace,
+                call.kwargs["path_audit_workspace"],
+            )
+            self.assertIs(session.edge_check_cache, call.kwargs["edge_check_cache"])
+            self.assertIs(session.cache_stats, call.kwargs["cache_stats"])
+
+    def test_safe_camera_route_session_rejects_new_observation(self) -> None:
+        """新 RGB-D 字典不得误用上一轮路线检查结果。"""
+
+        model = object()
+        scan: dict[str, object] = {}
+        state = SimpleNamespace(scene_epoch=4)
+        mujoco = SimpleNamespace(MjData=lambda _model: object())
+        session = workspace_nbv.SafeCameraRoutePlanningSession.create(
+            mujoco,
+            model,
+            scan,
+            state,
+        )
+
+        with self.assertRaisesRegex(ValueError, "another decision"):
+            session.validate(model, {}, state)
+
+    def test_unfinished_platform_edge_remains_in_view_priority(self) -> None:
+        """目标假设存在时也不能从 NBV 收益中丢掉开放平台边界。"""
+
+        state = SimpleNamespace(
+            search_priority_cells=frozenset({1, 2}),
+            open_workplane_boundary_cells=frozenset({8, 9}),
+            unknown_cells=frozenset({1, 2, 8, 9, 10}),
+            platform_boundary_complete=False,
+            platform_boundary_inferred=False,
+        )
+        self.assertEqual(
+            {1, 2, 8, 9},
+            workspace_nbv._workspace_view_priority_cells(state),
+        )
+        state.platform_boundary_inferred = True
+        self.assertEqual(
+            {1, 2},
+            workspace_nbv._workspace_view_priority_cells(state),
+        )
+
+    def test_unfinished_platform_edge_generates_its_own_frontier(self) -> None:
+        """缺失平台边必须在候选生成前进入 frontier，而非只参与评分。"""
+
+        centers, shape = clutter_perception.workplane_grid()
+        total = len(centers)
+        target_region = {shape[1] + 1, shape[1] + 2, shape[1] + 3}
+        open_edge = {
+            (shape[0] - 2) * shape[1] + column
+            for column in range(2, 5)
+        }
+        domain = set(range(total))
+        accounted = domain - target_region - open_edge
+        with patch.object(
+            workspace_nbv,
+            "_target_hypothesis_evidence",
+            return_value=(
+                frozenset(target_region),
+                frozenset(target_region),
+                frozenset(),
+                frozenset(),
+                (),
+            ),
+        ):
+            state = workspace_nbv.build_workspace_coverage(
+                {
+                    "platform_domain_cells": domain,
+                    "observed_plane_cells": accounted,
+                    "confident_obstacle_footprint_cells": set(),
+                    "open_workplane_boundary_cells": open_edge,
+                    "platform_boundary_complete": False,
+                    "platform_boundary_inferred": False,
+                    "target_points": np.empty((0, 3)),
+                    "coverage_source_views": {
+                        str(cell): ("home",) for cell in accounted
+                    },
+                    "occupancies": {},
+                    "views": [],
+                },
+                min_target_points=80,
+            )
+
+        frontier_cells = set().union(*(item.cells for item in state.frontiers))
+        self.assertTrue(open_edge & frontier_cells)
+        self.assertTrue(target_region & frontier_cells)
+
+    def test_narrow_view_score_prefers_boundary_and_camera_diversity(self) -> None:
+        """窄视场同收益候选应优先观察未闭合边界并改变相机视线。"""
+
+        diverse, diverse_penalty = workspace_nbv._narrow_view_score_adjustment(
+            visible_cell_count=20,
+            boundary_ratio=0.80,
+            selected_frontier_ratio=0.70,
+            camera_diversity=0.85,
+            joint_step_distance=0.20,
+            enabled=True,
+        )
+        repeated, repeated_penalty = workspace_nbv._narrow_view_score_adjustment(
+            visible_cell_count=20,
+            boundary_ratio=0.10,
+            selected_frontier_ratio=0.20,
+            camera_diversity=0.05,
+            joint_step_distance=0.03,
+            enabled=True,
+        )
+
+        self.assertGreater(diverse, repeated)
+        self.assertEqual(0.0, diverse_penalty)
+        self.assertGreater(repeated_penalty, 0.0)
+        self.assertEqual(
+            (0.0, 0.0),
+            workspace_nbv._narrow_view_score_adjustment(
+                visible_cell_count=20,
+                boundary_ratio=0.80,
+                selected_frontier_ratio=0.70,
+                camera_diversity=0.85,
+                joint_step_distance=0.20,
+                enabled=False,
+            ),
+        )
+
+    def test_frontier_tangent_targets_are_online_and_symmetric(self) -> None:
+        frontier = workspace_nbv.WorkspaceFrontier(
+            frontier_id="frontier_00",
+            cells=frozenset({1, 2, 3, 4}),
+            boundary_cells=frozenset({1, 4}),
+            center_xy=np.array([0.25, 0.02]),
+            known_side_direction=np.array([-1.0, 0.0]),
+            area=4.0 * 0.01**2,
+            rgbd_edge_support_cells=2,
+        )
+
+        targets = workspace_nbv._frontier_tangent_look_targets(frontier)
+
+        self.assertEqual([item[0] for item in targets], ["center", "tangent_left", "tangent_right"])
+        np.testing.assert_allclose(targets[1][1] + targets[2][1], 2.0 * targets[0][1])
+        self.assertGreater(np.linalg.norm(targets[1][1] - targets[0][1]), 0.0)
+
+    def test_duplicate_joint_candidates_are_removed_before_route_checks(self) -> None:
+        frontier = workspace_nbv.WorkspaceFrontier(
+            frontier_id="frontier_00",
+            cells=frozenset({1, 2, 3}),
+            boundary_cells=frozenset({1, 3}),
+            center_xy=np.array([0.25, 0.0]),
+            known_side_direction=np.array([-1.0, 0.0]),
+            area=3.0 * 0.01**2,
+            rgbd_edge_support_cells=1,
+        )
+        qpose = np.zeros(6, dtype=np.float64)
+        unique, removed = workspace_nbv._deduplicate_joint_candidates(
+            [
+                ("first", frontier, qpose),
+                ("duplicate", frontier, qpose + 1e-6),
+                ("different", frontier, qpose + np.array([0.01, 0, 0, 0, 0, 0])),
+            ]
+        )
+
+        self.assertEqual([item[0] for item in unique], ["first", "different"])
+        self.assertEqual(removed, 1)
+
     def test_safe_prefix_failure_suppresses_its_planner_family(self) -> None:
         """执行后缀不得让同一基础候选立即被重试。"""
 
@@ -92,7 +290,8 @@ class WorkplaneCoverageTests(unittest.TestCase):
             float(np.max(np.abs(data.ctrl[:5] - data.qpos[:5]))),
             0.001 + 1e-12,
         )
-        self.assertGreater(result.wait_steps, 0)
+        self.assertEqual(0, result.wait_steps)
+        self.assertGreater(result.lead_limited_steps, 0)
 
     def test_scan_tracking_hysteresis_escapes_one_mrad_boundary(self) -> None:
         """1 mrad 边界上的微小超差应被拉回，不得永久等待。"""
@@ -179,6 +378,168 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertEqual(("clutter_00<->fixed_pad_col",), result.contacts)
         self.assertAlmostEqual(0.0, float(data.qpos[0]), places=9)
 
+    def test_normal_limited_progress_does_not_consume_wait_budget(self) -> None:
+        """Normal servo progress must not be charged as abnormal waiting.
+
+        正在接近目标的正常伺服跟随不得消耗异常等待预算。
+        """
+
+        data = SimpleNamespace(
+            qpos=np.zeros(6, dtype=np.float64),
+            ctrl=np.zeros(6, dtype=np.float64),
+        )
+        model = SimpleNamespace(opt=SimpleNamespace(timestep=0.002))
+
+        class SlowServoMujoco:
+            @staticmethod
+            def mj_step(_model, live_data) -> None:
+                live_data.qpos[:] += 0.08 * (live_data.ctrl - live_data.qpos)
+
+        target = np.zeros(6, dtype=np.float64)
+        target[0] = 0.010
+        result = scan_motion.move_to_measured(
+            SlowServoMujoco,
+            model,
+            data,
+            target,
+            command_step=0.001,
+            tracking_limit=0.001,
+            wait_limit=30,
+            total_wait_limit=8,
+            minimum_history_delta=0.0001,
+        )
+        self.assertTrue(result.completed, result)
+        self.assertEqual(0, result.wait_steps)
+        self.assertGreater(result.lead_limited_steps, 8)
+
+    def test_scan_route_still_bounds_true_no_progress(self) -> None:
+        """A servo with no measured progress must still stop and retrace.
+
+        实测关节完全没有进展时，仍必须有界中止并回撤。
+        """
+
+        data = SimpleNamespace(
+            qpos=np.zeros(6, dtype=np.float64),
+            ctrl=np.zeros(6, dtype=np.float64),
+        )
+        model = SimpleNamespace(opt=SimpleNamespace(timestep=0.002))
+
+        class StalledServoMujoco:
+            @staticmethod
+            def mj_step(_model, _live_data) -> None:
+                return None
+
+        target = np.zeros(6, dtype=np.float64)
+        target[0] = 0.010
+        result = scan_motion.move_to_measured(
+            StalledServoMujoco,
+            model,
+            data,
+            target,
+            command_step=0.001,
+            tracking_limit=0.001,
+            wait_limit=30,
+            total_wait_limit=8,
+            minimum_history_delta=0.0001,
+        )
+        self.assertFalse(result.completed)
+        self.assertEqual("path_tracking_total_wait_budget", result.reason)
+        self.assertEqual(9, result.wait_steps)
+        self.assertGreaterEqual(result.lead_limited_steps, 9)
+        self.assertTrue(result.recovery_attempted)
+        self.assertTrue(result.recovery_completed)
+
+    def test_scan_interpolation_step_adapts_to_joint_travel(self) -> None:
+        """Long routes use fewer targets without increasing command lead.
+
+        长路线应减少内部目标数，但不得放宽真实指令超前量。
+        """
+
+        class ExactServoMujoco:
+            @staticmethod
+            def mj_step(_model, live_data) -> None:
+                live_data.qpos[:] = live_data.ctrl
+
+        model = SimpleNamespace(opt=SimpleNamespace(timestep=0.002))
+        expected = (
+            (0.10, 0.001, 100),
+            (0.40, 0.003, 134),
+            (1.80, 0.005, 360),
+        )
+        for distance, step, target_count in expected:
+            with self.subTest(distance=distance):
+                data = SimpleNamespace(
+                    qpos=np.zeros(6, dtype=np.float64),
+                    ctrl=np.zeros(6, dtype=np.float64),
+                )
+                target = np.zeros(6, dtype=np.float64)
+                target[0] = distance
+                result = scan_motion.move_to_measured(
+                    ExactServoMujoco,
+                    model,
+                    data,
+                    target,
+                    command_step=0.001,
+                    tracking_limit=0.001,
+                    wait_limit=30,
+                    minimum_history_delta=0.0001,
+                )
+                self.assertTrue(result.completed, result)
+                self.assertAlmostEqual(step, result.interpolation_step)
+                self.assertEqual(target_count, result.interpolation_targets)
+                self.assertLessEqual(result.peak_tracking_error, 0.0008 + 1e-12)
+
+    def test_scan_fast_profile_requires_clearance_and_long_route(self) -> None:
+        """Fast motion needs both a long route and expanded-clearance proof.
+
+        快速扫描必须同时满足长距离与扩张净空认证。
+        """
+
+        self.assertEqual(
+            ("guarded", cfg.ARM_PATH_TRACKING_MAX),
+            scan_motion.select_scan_tracking_profile(0.4, False),
+        )
+        self.assertEqual(
+            ("guarded", cfg.ARM_PATH_TRACKING_MAX),
+            scan_motion.select_scan_tracking_profile(0.05, True),
+        )
+        self.assertEqual(
+            ("clearance_fast", cfg.GLOBAL_VIEW_FAST_TRACKING_MAX),
+            scan_motion.select_scan_tracking_profile(0.4, True),
+        )
+
+    def test_scan_result_reports_selected_speed_profile(self) -> None:
+        """执行日志必须记录实际使用的速度档。"""
+
+        data = SimpleNamespace(
+            qpos=np.zeros(6, dtype=np.float64),
+            ctrl=np.zeros(6, dtype=np.float64),
+        )
+        model = SimpleNamespace(opt=SimpleNamespace(timestep=0.002))
+
+        class ExactServoMujoco:
+            @staticmethod
+            def mj_step(_model, live_data) -> None:
+                live_data.qpos[:] = live_data.ctrl
+
+        target = np.zeros(6, dtype=np.float64)
+        target[0] = 0.2
+        result = scan_motion.move_to_measured(
+            ExactServoMujoco,
+            model,
+            data,
+            target,
+            tracking_limit=cfg.GLOBAL_VIEW_FAST_TRACKING_MAX,
+            speed_profile="clearance_fast",
+        )
+
+        self.assertTrue(result.completed)
+        self.assertEqual("clearance_fast", result.speed_profile)
+        self.assertEqual(
+            cfg.GLOBAL_VIEW_FAST_TRACKING_MAX,
+            result.tracking_limit,
+        )
+
     def test_roadmap_memory_backtracks_only_after_commit(self) -> None:
         """路线图必须保留父节点，且只在安全回退成功后移除死路。"""
 
@@ -245,6 +606,28 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertEqual(2, len(reverse))
         self.assertTrue(np.allclose(transit, reverse[0]))
         self.assertTrue(np.allclose(home, reverse[1]))
+
+    def test_roadmap_exposes_verified_prefixes_to_all_ancestors(self) -> None:
+        """路线图应提供逐级增长的精确回退前缀供下一视角复用。"""
+
+        memory = workspace_nbv.WorkspaceRoadmapMemory()
+        home = np.zeros(6, dtype=np.float64)
+        first_mid = home.copy()
+        first_mid[1] = -0.1
+        first = first_mid.copy()
+        first[0] = 0.2
+        second_mid = first.copy()
+        second_mid[2] = 0.1
+        second = second_mid.copy()
+        second[0] = 0.3
+        memory.record(home)
+        memory.record(first, edge_qposes=(first_mid, first))
+        memory.record(second, edge_qposes=(second_mid, second))
+
+        prefixes = memory.verified_backtrack_prefixes
+        self.assertEqual(2, len(prefixes))
+        np.testing.assert_allclose(prefixes[0][-1], first)
+        np.testing.assert_allclose(prefixes[1][-1], home)
 
     def test_target_search_candidates_are_grouped_by_hard_shadow_tier(self) -> None:
         """路径代价和视角质量不得把低阴影收益障碍提到高收益层之前。"""
@@ -526,40 +909,6 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertEqual("clutter_00", prefix.to_log()["blocked_object"])
         self.assertEqual("fixed_pad_col", prefix.to_log()["blocked_robot_geom"])
 
-    def test_rgbd_edge_continuation_requires_platform_on_both_bands(self) -> None:
-        """图像边缘和内侧都连续为台面时，才产生开放方向证据。"""
-
-        world = np.zeros((24, 24, 3), dtype=np.float64)
-        rows, columns = np.indices((24, 24))
-        # Moving toward the top image edge advances along +X on the platform.
-        # 越接近图像上边缘，台面世界坐标越向 +X 延伸。
-        world[..., 0] = 0.29 - rows * 0.003
-        world[..., 1] = -0.18 + columns * 0.015
-        world[..., 2] = clutter_perception.cfg.PLAT_TOP
-        valid = np.ones((24, 24), dtype=bool)
-        objects = np.zeros((24, 24), dtype=bool)
-
-        continuous = clutter_perception.rgbd_workplane_edge_continuation(
-            world,
-            valid,
-            objects,
-        )
-        self.assertTrue(continuous["top"])
-        band = int(clutter_perception.cfg.WORKPLANE_EDGE_BAND_PIXELS)
-        centers, _ = clutter_perception.workplane_grid()
-        self.assertGreater(
-            max(float(centers[cell, 0]) for cell in continuous["top"]),
-            float(np.mean(world[:band, :, 0])),
-        )
-
-        world[: 2 * band, :, 2] = clutter_perception.cfg.PLAT_TOP + 0.10
-        discontinuous = clutter_perception.rgbd_workplane_edge_continuation(
-            world,
-            valid,
-            objects,
-        )
-        self.assertEqual(set(), discontinuous["top"])
-
     def test_workplane_cells_require_real_point_support(self) -> None:
         resolution = float(clutter_perception.cfg.WORKPLANE_GRID_RESOLUTION)
         x = clutter_perception.cfg.PLATFORM_X_RANGE[0] + 0.5 * resolution
@@ -587,6 +936,37 @@ class WorkplaneCoverageTests(unittest.TestCase):
             len(scan["accounted_workspace_cells"]),
         )
 
+    def test_merge_replaces_repeated_source_view_target_evidence(self) -> None:
+        """同一相机方向的重拍不得把相同目标表面重复计数。"""
+
+        def view(name: str, source: str, x: float) -> dict[str, object]:
+            return {
+                "name": name,
+                "source_view_name": source,
+                "target_points": np.asarray([[x, 0.0, 0.1]], dtype=np.float64),
+                "target_colors": np.asarray([[1.0, 0.0, 1.0]], dtype=np.float64),
+                "clutter": [],
+                "workspace_cells": set(),
+                "observed_plane_cells": set(),
+                "workplane_points": np.empty((0, 3)),
+            }
+
+        scan = clutter_perception.merge_views(
+            [
+                view("home_before", "home", 0.10),
+                view("home_after", "home", 0.11),
+                view("side", "side", 0.20),
+            ]
+        )
+
+        self.assertEqual(2, len(scan["target_points"]))
+        self.assertTrue(
+            np.allclose(
+                np.asarray(scan["target_points"])[:, 0],
+                np.asarray([0.11, 0.20]),
+            )
+        )
+
     def test_frontier_moves_when_unknown_geometry_changes(self) -> None:
         shape = (6, 6)
         first = workspace_nbv.build_workspace_frontiers(
@@ -604,6 +984,25 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertTrue(first)
         self.assertTrue(second)
         self.assertFalse(np.allclose(first[0].center_xy, second[0].center_xy))
+
+    def test_unobstructed_target_completion_views_are_distinct_and_symmetric(self) -> None:
+        """清障后目标点不足时，应生成不同于当前相机方向的补全视角。"""
+
+        target = np.asarray([0.25, 0.02, 0.07], dtype=np.float64)
+        camera = np.asarray([0.10, 0.02, 0.22], dtype=np.float64)
+        specs = active_view_planning.unobstructed_target_completion_specs(
+            target,
+            camera,
+        )
+
+        self.assertEqual(3, len(specs))
+        by_name = {name: position for name, position, _ in specs}
+        midpoint = 0.5 * (
+            by_name["completion_left"] + by_name["completion_right"]
+        )
+        self.assertAlmostEqual(float(midpoint[1]), float(target[1]), places=9)
+        for _, _, look_at in specs:
+            self.assertTrue(np.allclose(look_at, target))
 
     def test_rgbd_open_edge_prioritizes_adjacent_unknown_frontier(self) -> None:
         """同等大小未知区域中，紧邻连续台面边缘者应优先。"""
@@ -673,6 +1072,48 @@ class WorkplaneCoverageTests(unittest.TestCase):
         self.assertEqual(["fresh_only"], merged["clutter"])
         self.assertEqual(("home", "nbv_1"), merged["persistent_coverage_view_names"])
 
+    def test_coverage_memory_keeps_static_platform_boundary_union(self) -> None:
+        """A narrow post-push view must not shrink prior platform evidence."""
+
+        memory = workspace_nbv.WorkspaceCoverageMemory().observe(
+            {
+                "observed_platform_bounds_xy": (
+                    (0.124, 0.332),
+                    (-0.272, 0.280),
+                ),
+                "platform_boundary_complete": True,
+            },
+            scene_epoch=0,
+        ).invalidate(set(), scene_epoch=1)
+
+        updated = memory.observe(
+            {
+                "observed_platform_bounds_xy": (
+                    (0.220, 0.340),
+                    (-0.144, 0.288),
+                ),
+                "platform_boundary_complete": True,
+            },
+            scene_epoch=1,
+        )
+        merged = updated.apply_to_scan(
+            {
+                "observed_platform_bounds_xy": (
+                    (0.240, 0.320),
+                    (-0.100, 0.200),
+                )
+            }
+        )
+
+        self.assertEqual(
+            ((0.124, 0.340), (-0.272, 0.288)),
+            updated.observed_platform_bounds_xy,
+        )
+        self.assertEqual(
+            ((0.124, 0.340), (-0.272, 0.288)),
+            merged["observed_platform_bounds_xy"],
+        )
+
     def test_clear_action_invalidates_only_swept_blocker_neighborhood(self) -> None:
         """推动后只删除旧/新障碍足迹之间的局部覆盖。"""
 
@@ -739,11 +1180,17 @@ class WorkplaneCoverageTests(unittest.TestCase):
         scan = {"target_points": np.zeros((1200, 3), dtype=np.float64)}
         incomplete = SimpleNamespace(
             accounted_coverage_ratio=0.799,
+            free_space_coverage_ratio=0.799,
             successful_distinct_views=4,
+            unresolved_target_regions=0,
+            unattributed_target_regions=0,
         )
         complete = SimpleNamespace(
             accounted_coverage_ratio=0.80,
+            free_space_coverage_ratio=0.80,
             successful_distinct_views=3,
+            unresolved_target_regions=0,
+            unattributed_target_regions=0,
         )
         self.assertTrue(
             workspace_nbv.global_exploration_required(
@@ -802,8 +1249,8 @@ class WorkplaneCoverageTests(unittest.TestCase):
             len(state.search_priority_cells),
         )
 
-    def test_dynamic_workspace_routes_include_all_generic_transits(self) -> None:
-        """原四类通用路由之后必须提供受同一守卫约束的确定性绕行。"""
+    def test_dynamic_workspace_routes_keep_home_as_late_recovery(self) -> None:
+        """直达失败后先试动态恢复，HOME 不再是频繁中转点。"""
 
         model = SimpleNamespace(
             jnt_range=np.tile(np.array([[-3.0, 3.0]], dtype=float), (6, 1))
@@ -821,8 +1268,8 @@ class WorkplaneCoverageTests(unittest.TestCase):
             route_names[:4],
             [
                 "direct",
-                "via_home",
                 "via_dynamic_high",
+                "via_home",
                 "via_home_dynamic_high",
             ],
         )
@@ -847,6 +1294,37 @@ class WorkplaneCoverageTests(unittest.TestCase):
                 target,
             )
         )
+
+    def test_verified_route_prefix_precedes_high_and_home_recovery(self) -> None:
+        """相邻视角必须先复用已成功路线节点，再考虑高位或 HOME。"""
+
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-3.0, 3.0]], dtype=float), (6, 1))
+        )
+        current = robot_observation.HOME.copy()
+        target = current.copy()
+        target[0] += 0.45
+        parent = current.copy()
+        parent[1] -= 0.20
+        routes = workspace_nbv._workspace_route_candidates(
+            model,
+            current,
+            target,
+            verified_route_prefixes=((parent,),),
+        )
+        route_names = [name for name, _ in routes]
+        self.assertEqual(
+            route_names[:5],
+            [
+                "direct",
+                "via_verified_node_0",
+                "via_dynamic_high",
+                "via_home",
+                "via_home_dynamic_high",
+            ],
+        )
+        np.testing.assert_allclose(routes[1][1][0], parent)
+        np.testing.assert_allclose(routes[1][1][-1], target)
 
     def test_target_fit_rejects_unknown_sliver_smaller_than_target(self) -> None:
         """A thin unseen strip must not keep the hidden-target search alive."""
@@ -874,20 +1352,6 @@ class WorkplaneCoverageTests(unittest.TestCase):
             obb_axes_xy=np.eye(2),
             obb_half_xy=np.array([0.02, 0.04]),
             z_range=np.array([0.05, 0.15]),
-        )
-        self.assertTrue(
-            workspace_nbv._segment_intersects_occupancy_xy(
-                np.array([0.10, 0.0]),
-                np.array([0.30, 0.0]),
-                occupancy,
-            )
-        )
-        self.assertFalse(
-            workspace_nbv._segment_intersects_occupancy_xy(
-                np.array([0.10, 0.10]),
-                np.array([0.30, 0.10]),
-                occupancy,
-            )
         )
         self.assertTrue(
             workspace_nbv._segment_shadowed_by_occupancy(
@@ -1008,6 +1472,7 @@ class WorkplaneCoverageTests(unittest.TestCase):
             unknown_cells=frozenset({0, 1, 2}),
             plane_coverage_ratio=0.0,
             accounted_coverage_ratio=0.0,
+            free_space_coverage_ratio=0.0,
             frontiers=frontiers,
             successful_distinct_views=1,
         )
@@ -1075,8 +1540,267 @@ class WorkplaneCoverageTests(unittest.TestCase):
 
         self.assertEqual(24, workspace_nbv.cfg.GLOBAL_CANDIDATE_MAX_IK)
 
+    def test_workspace_nbv_uses_deterministic_candidate_budgets(self) -> None:
+        """录像负载不得通过墙钟时间改变正常 NBV 工作量。"""
+
+        self.assertEqual(
+            workspace_nbv.cfg.GLOBAL_CANDIDATE_MAX_IK,
+            workspace_nbv.cfg.GLOBAL_VIEW_CARTESIAN_CANDIDATE_BUDGET,
+        )
+        self.assertEqual(
+            2 * workspace_nbv.cfg.GLOBAL_CANDIDATE_MAX_IK,
+            workspace_nbv.cfg.GLOBAL_VIEW_JOINT_CANDIDATE_BUDGET,
+        )
+        self.assertGreaterEqual(
+            workspace_nbv.cfg.GLOBAL_VIEW_PLANNING_WATCHDOG_SECONDS,
+            300.0,
+        )
+        self.assertFalse(hasattr(workspace_nbv.cfg, "GLOBAL_VIEW_PLANNING_TIME_BUDGET"))
+        self.assertFalse(hasattr(workspace_nbv.cfg, "GLOBAL_VIEW_CARTESIAN_BUDGET_FRACTION"))
+
+    def test_observation_joint_candidates_use_current_and_verified_anchors(self) -> None:
+        """5DOF 候选应在当前与历史安全节点周围生成。"""
+
+        frontier = workspace_nbv.WorkspaceFrontier(
+            frontier_id="frontier_00",
+            cells=frozenset({1}),
+            boundary_cells=frozenset({1}),
+            center_xy=np.array([0.24, 0.05]),
+            known_side_direction=np.array([1.0, 0.0]),
+            area=0.001,
+        )
+        state = SimpleNamespace(frontiers=(frontier,))
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-1.5, 1.5]], dtype=np.float64), (6, 1))
+        )
+        current = np.zeros(6, dtype=np.float64)
+        parent = np.array([0.4, -0.2, 0.1, 0.2, -0.3, 0.0], dtype=np.float64)
+        data = SimpleNamespace(qpos=current.copy())
+
+        with patch.object(
+            active_view_planning,
+            "camera_look_at_ik",
+            side_effect=lambda _mj, _model, _data, _camera, _look, seed, **_kwargs: (
+                np.asarray(seed, dtype=np.float64).copy(),
+                0.0,
+            ),
+        ):
+            candidates = workspace_nbv._observation_constrained_joint_candidates(
+                object(),
+                model,
+                data,
+                0,
+                state,
+                anchor_qposes=(parent,),
+            )
+
+        names = {name for name, _, _ in candidates}
+        self.assertTrue(any("_a0_" in name for name in names))
+        self.assertTrue(any("_a1_" in name for name in names))
+        self.assertTrue(any("_s3" in name for name in names))
+        self.assertTrue(any("_s4" in name for name in names))
+        self.assertTrue(
+            all(
+                np.max(
+                    np.abs(
+                        qpose[:5]
+                        - (current if "_a0_" in name else parent)[:5]
+                    )
+                )
+                <= workspace_nbv.cfg.GLOBAL_VIEW_OBSERVATION_JOINT_RADIUS + 1e-9
+                for name, _, qpose in candidates
+            )
+        )
+
+    def test_observation_joint_route_shortlist_is_bounded(self) -> None:
+        """FK 终点可以广泛采样，昂贵路线检查必须有确定上限。"""
+
+        self.assertGreater(
+            workspace_nbv.cfg.GLOBAL_VIEW_OBSERVATION_JOINT_RADIUS,
+            workspace_nbv.cfg.SAFE_ROADMAP_LOCAL_JOINT_STEP,
+        )
+        self.assertGreater(
+            workspace_nbv.cfg.GLOBAL_VIEW_OBSERVATION_JOINT_ROUTE_BUDGET,
+            0,
+        )
+        self.assertLess(
+            workspace_nbv.cfg.GLOBAL_VIEW_OBSERVATION_JOINT_ROUTE_BUDGET,
+            workspace_nbv.cfg.GLOBAL_VIEW_JOINT_CANDIDATE_BUDGET,
+        )
+
+    def test_exact_route_audit_budgets_are_smaller_than_generation_budgets(self) -> None:
+        """候选可广泛生成，整机扫掠审计必须使用更小的确定性短名单。"""
+
+        self.assertGreater(
+            workspace_nbv.cfg.GLOBAL_VIEW_CARTESIAN_ROUTE_AUDIT_BUDGET,
+            0,
+        )
+        self.assertLess(
+            workspace_nbv.cfg.GLOBAL_VIEW_CARTESIAN_ROUTE_AUDIT_BUDGET,
+            workspace_nbv.cfg.GLOBAL_VIEW_CARTESIAN_CANDIDATE_BUDGET,
+        )
+        self.assertGreater(
+            workspace_nbv.cfg.GLOBAL_VIEW_JOINT_ROUTE_AUDIT_BUDGET,
+            0,
+        )
+        self.assertLess(
+            workspace_nbv.cfg.GLOBAL_VIEW_JOINT_ROUTE_AUDIT_BUDGET,
+            workspace_nbv.cfg.GLOBAL_VIEW_JOINT_CANDIDATE_BUDGET,
+        )
+
+    def test_route_shortlist_prefers_informative_high_score_endpoints(self) -> None:
+        """短名单先选有信息收益的高分终点，且不依赖墙钟时间。"""
+
+        frontier = workspace_nbv.WorkspaceFrontier(
+            frontier_id="frontier_00",
+            cells=frozenset({1}),
+            boundary_cells=frozenset({1}),
+            center_xy=np.array([0.2, 0.0]),
+            known_side_direction=np.array([1.0, 0.0]),
+            area=0.001,
+        )
+
+        def proposal(name: str, score: float, reason: str | None):
+            return workspace_nbv._WorkspaceRouteProposal(
+                source="joint",
+                name=name,
+                frontier=frontier,
+                qpose=np.zeros(6, dtype=np.float64),
+                look_at=np.zeros(3, dtype=np.float64),
+                position_error=0.0,
+                angular_error=0.0,
+                allow_edge_continuation=False,
+                preliminary_score=score,
+                endpoint_reason=reason,
+            )
+
+        shortlist = workspace_nbv._shortlist_workspace_route_proposals(
+            (
+                proposal("invalid_high", 9.0, "optical_axis_misses_platform"),
+                proposal("valid_low", 1.0, None),
+                proposal("valid_high", 2.0, None),
+            ),
+            2,
+        )
+        self.assertEqual(["valid_high", "valid_low"], [item.name for item in shortlist])
+
+    def test_workspace_decision_serializes_deterministic_work_counts(self) -> None:
+        """审计记录必须能直接比较录像与无录像的规划工作量。"""
+
+        decision = workspace_nbv.WorkspaceViewDecision(
+            selected=None,
+            candidates=(),
+            rejected=(),
+            planning_time_s=1.0,
+            stop_reason="no_safe_dynamic_candidate",
+            cartesian_candidates_tested=24,
+            joint_candidates_tested=48,
+            cartesian_route_audits=8,
+            joint_route_audits=16,
+        )
+        payload = decision.to_json()
+        self.assertEqual(24, payload["cartesian_candidates_tested"])
+        self.assertEqual(48, payload["joint_candidates_tested"])
+        self.assertEqual(8, payload["cartesian_route_audits"])
+        self.assertEqual(16, payload["joint_route_audits"])
+
 
 class WorkspacePathSafetyTests(unittest.TestCase):
+    def test_positive_clearance_start_may_escape_to_full_margin(self) -> None:
+        """起点只欠保守余量时，只允许沿净空增大路线离开。"""
+
+        class FakeWorkspace:
+            def __init__(self, results):
+                self.results = iter(results)
+
+            def point_index_for(self, occupancy):
+                return None
+
+            def evaluate_pose(self, *args, **kwargs):
+                return next(self.results)
+
+        start = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+        goal = start.copy()
+        goal[0] += 0.002
+        occupancy = SimpleNamespace(
+            name="clutter_02",
+            voxel_points=np.zeros((1, 3), dtype=np.float64),
+            voxel_size=0.004,
+        )
+        guarded = lambda clearance: observed_path_safety.ObservedPathCheck(
+            safe=False,
+            blocker="clutter_02",
+            robot_geom="fixed_finger_col",
+            reason="observed_occupancy_collision",
+            minimum_signed_clearance=clearance,
+            safety_margin=0.006,
+        )
+        workspace = FakeWorkspace(
+            [guarded(0.00555), guarded(0.00580), observed_path_safety.ObservedPathCheck(safe=True)]
+        )
+
+        result = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (start, goal),
+            (occupancy,),
+            sample_step=0.001,
+            check_known_environment=False,
+            audit_workspace=workspace,
+            allow_start_margin_escape=True,
+            start_margin_escape_max_debt=0.001,
+        )
+
+        self.assertTrue(result.safe)
+
+    def test_start_margin_escape_requires_safe_endpoint(self) -> None:
+        """若终点仍欠安全余量，不得把单调改善冒充完整安全路线。"""
+
+        class FakeWorkspace:
+            def __init__(self, results):
+                self.results = iter(results)
+
+            def point_index_for(self, occupancy):
+                return None
+
+            def evaluate_pose(self, *args, **kwargs):
+                return next(self.results)
+
+        start = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+        goal = start.copy()
+        goal[0] += 0.002
+        occupancy = SimpleNamespace(
+            name="clutter_02",
+            voxel_points=np.zeros((1, 3), dtype=np.float64),
+            voxel_size=0.004,
+        )
+        results = [
+            observed_path_safety.ObservedPathCheck(
+                safe=False,
+                blocker="clutter_02",
+                robot_geom="fixed_finger_col",
+                reason="observed_occupancy_collision",
+                minimum_signed_clearance=value,
+                safety_margin=0.006,
+            )
+            for value in (0.00555, 0.00570, 0.00580)
+        ]
+
+        result = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (start, goal),
+            (occupancy,),
+            sample_step=0.001,
+            check_known_environment=False,
+            audit_workspace=FakeWorkspace(results),
+            allow_start_margin_escape=True,
+            start_margin_escape_max_debt=0.001,
+        )
+
+        self.assertFalse(result.safe)
+        self.assertEqual(result.sample_index, 2)
+
     @classmethod
     def setUpClass(cls) -> None:
         import mujoco
@@ -1093,8 +1817,8 @@ class WorkspacePathSafetyTests(unittest.TestCase):
         self.mujoco.mj_forward(self.model, data)
         return data
 
-    def test_default_scan_geometry_includes_fingertip_pad_proxies(self) -> None:
-        """NBV 默认整机碰撞集合必须包含两个经过标定的爪尖代理。"""
+    def test_default_scan_geometry_includes_complete_finger_proxies(self) -> None:
+        """NBV 整机碰撞集合必须包含爪根、爪指中段和爪尖。"""
 
         self.assertEqual((), workspace_nbv.cfg.GLOBAL_VIEW_IGNORED_PROXY_GEOMS)
         guarded_names = {
@@ -1105,13 +1829,83 @@ class WorkspacePathSafetyTests(unittest.TestCase):
             )
         }
         self.assertTrue(
-            {"fixed_pad_col", "moving_pad_col"}.issubset(guarded_names)
+            {
+                "fixed_root_col",
+                "fixed_finger_col",
+                "fixed_pad_col",
+                "moving_root_col",
+                "moving_finger_col",
+                "moving_pad_col",
+            }.issubset(guarded_names)
         )
         self.assertTrue(
             {"fixed_pad_col", "moving_pad_col"}.issubset(
                 set(workspace_nbv.cfg.GLOBAL_VIEW_EXPLORATORY_DESCENT_GEOMS)
             )
         )
+
+    def test_finger_shaft_proxies_bridge_root_to_pad_gaps(self) -> None:
+        """爪指中段碰撞体不得在爪根和爪垫之间留下穿透缝隙。"""
+
+        fixed_root = self.model.geom("fixed_root_col")
+        fixed_finger = self.model.geom("fixed_finger_col")
+        fixed_pad = self.model.geom("fixed_pad_col")
+        fixed_finger_z = (
+            float(fixed_finger.pos[2] - fixed_finger.size[2]),
+            float(fixed_finger.pos[2] + fixed_finger.size[2]),
+        )
+        self.assertLessEqual(
+            fixed_finger_z[0], float(fixed_pad.pos[2] + fixed_pad.size[2])
+        )
+        self.assertGreaterEqual(
+            fixed_finger_z[1], float(fixed_root.pos[2] - fixed_root.size[2])
+        )
+
+        moving_root = self.model.geom("moving_root_col")
+        moving_finger = self.model.geom("moving_finger_col")
+        moving_pad = self.model.geom("moving_pad_col")
+        moving_finger_y = (
+            float(moving_finger.pos[1] - moving_finger.size[1]),
+            float(moving_finger.pos[1] + moving_finger.size[1]),
+        )
+        self.assertLessEqual(
+            moving_finger_y[0], float(moving_pad.pos[1] + moving_pad.size[1])
+        )
+        self.assertGreaterEqual(
+            moving_finger_y[1], float(moving_root.pos[1] - moving_root.size[1])
+        )
+
+    def test_target_overlap_with_finger_shaft_triggers_runtime_guard(self) -> None:
+        """目标进入爪指中段时必须产生真实接触并被执行守卫报告。"""
+
+        target = self.model.geom("target")
+        target_body = int(self.model.geom_bodyid[target.id])
+        target_joint = int(self.model.body_jntadr[target_body])
+        target_qpos_adr = int(self.model.jnt_qposadr[target_joint])
+        target_ids = {int(target.id)}
+
+        for finger_name in ("fixed_finger_col", "moving_finger_col"):
+            data = self._home_data()
+            finger_id = int(self.model.geom(finger_name).id)
+            data.qpos[target_qpos_adr : target_qpos_adr + 3] = data.geom_xpos[
+                finger_id
+            ]
+            data.qpos[target_qpos_adr + 3 : target_qpos_adr + 7] = (
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+            )
+            self.mujoco.mj_forward(self.model, data)
+            contacts = push_execution.guarded_robot_contacts(
+                self.model,
+                data,
+                target_ids,
+            )
+            self.assertTrue(
+                any(finger_name in contact for contact in contacts),
+                (finger_name, contacts),
+            )
 
     def test_pad_only_observed_collision_rejects_scan_route(self) -> None:
         """即使其他连杆安全，仅 pad 穿过观测占用也必须拒绝扫描路线。"""
@@ -1141,6 +1935,205 @@ class WorkspacePathSafetyTests(unittest.TestCase):
             self.assertFalse(result.safe)
             self.assertEqual("observed_occupancy_collision", result.reason)
             self.assertEqual(pad_name, result.robot_geom)
+
+    def test_path_audit_workspace_reuses_fk_without_changing_result(self) -> None:
+        """同一场景与位姿的重复检查应命中缓存，且拒绝语义不变。"""
+
+        start = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+        goal = start.copy()
+        goal[0] += 1e-4
+        data = self._home_data()
+        pad_name = "fixed_pad_col"
+        occupancy = SimpleNamespace(
+            name="cached_pad_probe",
+            voxel_points=np.asarray(
+                data.geom_xpos[self.model.geom(pad_name).id],
+                dtype=np.float64,
+            ).reshape(1, 3),
+            voxel_size=0.004,
+        )
+        workspace = observed_path_safety.PathAuditWorkspace.create(
+            self.mujoco,
+            self.model,
+            scene_epoch=7,
+        )
+        first = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (start, goal),
+            (occupancy,),
+            check_known_environment=False,
+            margin=0.0,
+            audit_workspace=workspace,
+            cache_namespace=("test_scan",),
+        )
+        evaluations_after_first = workspace.fk_evaluations
+        second = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (start, goal),
+            (occupancy,),
+            check_known_environment=False,
+            margin=0.0,
+            audit_workspace=workspace,
+            cache_namespace=("test_scan",),
+        )
+
+        self.assertEqual(first, second)
+        self.assertEqual(evaluations_after_first, workspace.fk_evaluations)
+        self.assertGreater(workspace.pose_cache_hits, 0)
+        self.assertEqual(1, workspace.point_query_stats()["index_builds"])
+
+    def test_observed_obb_broad_phase_skips_far_points_and_reuses_index(self) -> None:
+        """OBB 可排除远处占用，同一决策中不得重建索引。"""
+
+        data = self._home_data()
+        occupancy = SimpleNamespace(
+            name="far_observed_blocker",
+            voxel_points=np.array(
+                [
+                    [5.0, 5.0, 5.0],
+                    [5.1, 5.0, 5.0],
+                    [5.0, 5.1, 5.1],
+                ],
+                dtype=np.float64,
+            ),
+            voxel_size=0.004,
+            obb_axes_xy=np.eye(2),
+        )
+        workspace = observed_path_safety.PathAuditWorkspace.create(
+            self.mujoco,
+            self.model,
+            scene_epoch=9,
+        )
+        first_index = workspace.point_index_for(occupancy)
+        second_index = workspace.point_index_for(occupancy)
+        result = observed_path_safety.check_robot_pose_against_points(
+            self.mujoco,
+            self.model,
+            data,
+            occupancy.name,
+            occupancy.voxel_points,
+            voxel_size=occupancy.voxel_size,
+            robot_geom_ids=[self.model.geom("fixed_pad_col").id],
+            point_index=first_index,
+        )
+
+        self.assertIs(first_index, second_index)
+        self.assertTrue(result.safe)
+        self.assertEqual(
+            {
+                "index_builds": 1,
+                "queries": 1,
+                "obb_skips": 1,
+                "points_examined": 0,
+            },
+            workspace.point_query_stats(),
+        )
+
+    def test_local_voxel_query_preserves_exact_collision_result(self) -> None:
+        """局部体素查询不得改变原精确碰撞结论。"""
+
+        data = self._home_data()
+        pad_name = "fixed_pad_col"
+        pad_id = self.model.geom(pad_name).id
+        pad_point = np.asarray(data.geom_xpos[pad_id], dtype=np.float64).reshape(1, 3)
+        far_noise = np.column_stack(
+            (
+                np.linspace(2.0, 4.0, 2000),
+                np.full(2000, 3.0),
+                np.full(2000, 2.0),
+            )
+        )
+        occupancy = SimpleNamespace(
+            name="mixed_observed_blocker",
+            voxel_points=np.vstack((far_noise, pad_point)),
+            voxel_size=0.004,
+            # Deliberately tiny robust-style metadata: the index must refit a
+            # conservative extent from all points and retain the collision.
+            obb_center_xy=np.array([3.0, 3.0]),
+            obb_axes_xy=np.eye(2),
+            obb_half_xy=np.array([0.01, 0.01]),
+        )
+        full = observed_path_safety.check_robot_pose_against_points(
+            self.mujoco,
+            self.model,
+            data,
+            occupancy.name,
+            occupancy.voxel_points,
+            voxel_size=occupancy.voxel_size,
+            robot_geom_ids=[pad_id],
+        )
+        workspace = observed_path_safety.PathAuditWorkspace.create(
+            self.mujoco,
+            self.model,
+            scene_epoch=10,
+        )
+        indexed = observed_path_safety.check_robot_pose_against_points(
+            self.mujoco,
+            self.model,
+            data,
+            occupancy.name,
+            occupancy.voxel_points,
+            voxel_size=occupancy.voxel_size,
+            robot_geom_ids=[pad_id],
+            point_index=workspace.point_index_for(occupancy),
+        )
+
+        self.assertEqual(full, indexed)
+        self.assertFalse(indexed.safe)
+        self.assertEqual(pad_name, indexed.robot_geom)
+        self.assertLess(
+            workspace.point_query_stats()["points_examined"],
+            len(occupancy.voxel_points),
+        )
+
+    def test_path_audit_cache_keeps_chain_local_progress(self) -> None:
+        """缓存的碰撞位姿必须使用当前路线的进度，不复用旧索引。"""
+
+        home = np.asarray(robot_observation.HOME, dtype=np.float64).copy()
+        shifted = home.copy()
+        shifted[0] += 1e-4
+        data = self._home_data()
+        occupancy = SimpleNamespace(
+            name="progress_probe",
+            voxel_points=np.asarray(
+                data.geom_xpos[self.model.geom("fixed_pad_col").id],
+                dtype=np.float64,
+            ).reshape(1, 3),
+            voxel_size=0.004,
+        )
+        workspace = observed_path_safety.PathAuditWorkspace.create(
+            self.mujoco,
+            self.model,
+            scene_epoch=8,
+        )
+        direct = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (home, shifted),
+            (occupancy,),
+            check_known_environment=False,
+            margin=0.0,
+            audit_workspace=workspace,
+            cache_namespace=("progress",),
+        )
+        repeated = observed_path_safety.check_observed_qpose_chain(
+            self.mujoco,
+            self.model,
+            (shifted, home, shifted),
+            (occupancy,),
+            check_known_environment=False,
+            margin=0.0,
+            audit_workspace=workspace,
+            cache_namespace=("progress",),
+        )
+
+        self.assertFalse(direct.safe)
+        self.assertFalse(repeated.safe)
+        self.assertEqual(0, direct.sample_index)
+        self.assertEqual(0, repeated.sample_index)
+        self.assertNotEqual(direct.sample_count, repeated.sample_count)
 
     def test_top_only_observation_guards_pad_against_support_prism(self) -> None:
         """只看到障碍顶面时，pad 仍不得穿过其 OBB 下方支撑体积。"""
@@ -1173,10 +2166,11 @@ class WorkspacePathSafetyTests(unittest.TestCase):
             robot_geom_ids=[self.model.geom(pad_name).id],
         )
         self.assertTrue(point_only.safe)
-        prism = observed_path_safety.check_fingertip_pads_against_occupancy(
+        prism = observed_path_safety.check_gripper_envelope_against_occupancy(
             self.model,
             data,
             occupancy,
+            geom_names=("fixed_pad_col", "moving_pad_col"),
             margin=0.0,
             robot_geom_ids=[self.model.geom(pad_name).id],
         )
@@ -1212,6 +2206,87 @@ class WorkspacePathSafetyTests(unittest.TestCase):
         )
         self.assertFalse(prism.safe)
         self.assertEqual(root_name, prism.robot_geom)
+
+    def test_rotated_gripper_box_uses_its_own_separating_axis(self) -> None:
+        """目标轴上投影重叠时，旋转爪根自身的分离轴仍应放行。"""
+
+        angle = np.pi / 4.0
+        rotation = np.array(
+            [
+                [np.cos(angle), -np.sin(angle), 0.0],
+                [np.sin(angle), np.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+
+        class FakeModel:
+            geom_size = np.array([[0.030, 0.003, 0.010]], dtype=np.float64)
+            geom_rbound = np.array([0.032], dtype=np.float64)
+
+            @staticmethod
+            def geom(key):
+                if key in (0, "fixed_root_col"):
+                    return SimpleNamespace(id=0, name="fixed_root_col")
+                raise KeyError(key)
+
+        probe = SimpleNamespace(
+            geom_xpos=np.array([[-0.025, 0.025, 0.070]], dtype=np.float64),
+            geom_xmat=rotation.reshape(1, 9),
+        )
+        occupancy = SimpleNamespace(
+            name="target",
+            voxel_size=0.004,
+            obb_center_xy=np.zeros(2, dtype=np.float64),
+            obb_axes_xy=np.eye(2, dtype=np.float64),
+            obb_half_xy=np.array([0.020, 0.020], dtype=np.float64),
+            raw_maxs=np.array([0.020, 0.020, 0.090], dtype=np.float64),
+            robust_maxs=np.array([0.020, 0.020, 0.090], dtype=np.float64),
+        )
+
+        safe = observed_path_safety.check_gripper_envelope_against_occupancy(
+            FakeModel(),
+            probe,
+            occupancy,
+            margin=0.0,
+            robot_geom_ids=[0],
+        )
+        self.assertTrue(safe.safe)
+
+        guarded = observed_path_safety.check_gripper_envelope_against_occupancy(
+            FakeModel(),
+            probe,
+            occupancy,
+            total_margin=0.0041,
+            robot_geom_ids=[0],
+        )
+        self.assertFalse(guarded.safe)
+        self.assertGreater(guarded.minimum_signed_clearance, 0.0)
+        self.assertEqual(guarded.safety_margin, 0.0041)
+
+    def test_obb_sat_still_rejects_real_rotated_box_overlap(self) -> None:
+        """完整 SAT 只消除误报，真实旋转盒重叠仍必须拒绝。"""
+
+        angle = np.pi / 4.0
+        rotation = np.array(
+            [
+                [np.cos(angle), -np.sin(angle), 0.0],
+                [np.sin(angle), np.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        nominal, guarded = observed_path_safety._obb_sat_signed_separation(
+            np.array([-0.020, 0.020, 0.070], dtype=np.float64),
+            rotation,
+            np.array([0.030, 0.003, 0.010], dtype=np.float64),
+            np.array([0.0, 0.0, 0.070], dtype=np.float64),
+            np.eye(3, dtype=np.float64),
+            np.array([0.020, 0.020, 0.020], dtype=np.float64),
+            safety_margin=0.0,
+        )
+        self.assertLessEqual(nominal, 0.0)
+        self.assertLessEqual(guarded, 0.0)
 
     def test_unknown_workplane_motion_is_a_hard_rejection(self) -> None:
         data = self._home_data()

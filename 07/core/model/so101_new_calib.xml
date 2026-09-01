@@ -123,6 +123,23 @@
                 <geom name="fixed_root_col" type="box" class="collision" pos="-0.0180 -0.0005 -0.0390" size="0.0060 0.0170 0.0250"
                       rgba="0.0 0.9 1.0 0.28"
                       friction="8.0 0.2 0.005" priority="2" solref="0.002 1" solimp="0.995 0.999 0.0001"/>
+                <!-- Fixed-finger shaft collision proxy. It bridges the physical
+                     mesh between the broad root and the calibrated tip patch;
+                     unlike the pad, this geom is never an authorized push face.
+                     固定爪指中段碰撞代理：填补爪根与标定爪垫之间的真实
+                     网格占用。它不是计划推面，与目标或障碍接触应触发安全守卫。 -->
+                <geom name="fixed_finger_col" type="box" class="collision"
+                      pos="-0.0185 -0.0002 -0.0782" size="0.0080 0.0088 0.0144"
+                      rgba="0.0 0.65 1.0 0.22"/>
+                <!-- Finger-shaft push TCP at the centre of the physical
+                     collision proxy. It lets the planner use the real finger
+                     between the broad root and compact fingertip without
+                     changing either collision body.
+                     爪指中段推动 TCP：位于真实爪指碰撞代理中心，
+                     使规划器能在宽爪根和小爪尖之间选用实体爪指，
+                     不改变任何碰撞体。 -->
+                <site name="fixed_finger_push" pos="-0.0185 -0.0002 -0.0782"
+                      size="0.004" rgba="0.2 1.0 0.4 1.0"/>
                 <!-- Root-push TCP at the centre of the broad fixed-jaw face.
                      根部推动 TCP：位于固定夹爪宽受力面的几何中心。 -->
                 <site name="fixed_root_push" pos="-0.0180 -0.0005 -0.0390"
@@ -137,7 +154,9 @@
                      fingers, but looking along the gripper's approach axis
                      (gripper -z) -- i.e. the same direction the gripper points.
                      Depth is obtained at render time (mujoco.Renderer + depth). -->
-                <camera name="wrist_cam" pos="0 0.05 0" fovy="60"/>
+                <!-- RealSense D435 depth view: nominal 87 x 58 deg. The
+                     renderer aspect ratio supplies the horizontal field. -->
+                <camera name="wrist_cam" pos="0 0.05 0" fovy="58"/>
                 <!-- Visual marker so the camera is visible to anyone watching the
                      viewer in 3rd person (body = orange box, lens = black cylinder
                      pointing along the gripper -z, i.e. the view direction).
@@ -167,6 +186,13 @@
                   <geom name="moving_root_col" type="box" class="collision" pos="0.0000 -0.0100 0.0189" size="0.0065 0.0120 0.0200"
                         rgba="1.0 0.85 0.0 0.28"
                         friction="8.0 0.2 0.005" priority="2" solref="0.002 1" solimp="0.995 0.999 0.0001"/>
+                  <!-- Moving-finger shaft collision proxy. The box follows the
+                       tapered visual mesh and closes the long root-to-tip gap.
+                       活动爪指中段碰撞代理：跟随活动爪网格，补全爪根到
+                       爪垫之间的占用，不改变原有闭合接触面标定。 -->
+                  <geom name="moving_finger_col" type="box" class="collision"
+                        pos="-0.0014 -0.0460 0.0189" size="0.0092 0.0242 0.0115"
+                        rgba="1.0 0.65 0.0 0.22"/>
                 </body>
               </body>
             </body>

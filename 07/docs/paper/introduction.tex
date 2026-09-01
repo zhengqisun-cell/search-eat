@@ -1,0 +1,67 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Developing highly autonomous robots that can understand and interact with their
+surroundings is a long-term goal in robotics. Consider a robot assisting a
+person at a cluttered workbench, where it must
+retrieve a requested tool or component from among other objects. Relying on
+externally mounted third-person cameras would tie perception to
+workspace-specific sensor placement, coverage, and calibration. To reduce this
+dependence on a particular working environment, we assume no external scene
+camera and use a wrist-mounted RGB-D camera as the robot's sole source of
+exteroceptive scene observations. Consequently, the designated target may be
+partially hidden behind nearby objects or entirely outside the current camera
+view, while the collision-free space required by the gripper may also remain
+unobserved or obstructed. The robot may therefore need to actively inspect the
+workspace, move only task-relevant obstacles, and observe the modified scene
+again before attempting the final grasp. Because both camera motion and
+physical interaction change the available scene information, the task must be
+treated as a closed-loop problem that couples perception, manipulation, and
+reobservation.
+
+Active perception and next-best-view planning select task-relevant observations
+\cite{bajcsy1988active,connolly1985determination}, grasp detectors generate
+six-degree-of-freedom candidates from RGB-D observations
+\cite{fang2020graspnet}, and interactive manipulation uses pushing or grasping
+to retrieve obstructed targets
+\cite{dogar2011pushgrasping,danielczuk2019mechanical,zeng2018synergies}.
+Existing wrist-camera systems also combine camera motion with physical
+interaction. Novkovic et al. use reinforcement learning to expose and find a
+hidden target but terminate after discovery \cite{novkovic2020object}, whereas
+Pitcher et al. use reinforcement learning to balance viewpoint changes with
+grasp-based object removal for target retrieval
+\cite{pitcher2024reinforcement}. A training-free, geometry-driven framework
+that uses pushing when grasp-based blocker removal is infeasible and continues
+to target retrieval remains less explored.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.9\linewidth]{figures/robot_intro.png}
+    \caption{Caption}
+    \label{fig:placeholder}
+\end{figure}
+
+This work presents a hierarchical closed-loop system for target retrieval using
+a five-degree-of-freedom manipulator with a wrist-mounted RGB-D camera and a
+parallel-jaw gripper. Given a natural-language target name, an external
+grounding module supplies a coarse range for its three-dimensional dimensions.
+High-level decisions use acquired RGB-D observations, robot state, calibrated
+geometry, and observation history without hidden simulator geometry. The
+system performs next-best-view scanning and maintains object-level observed
+occupancies together with a volumetric representation of free, occupied, and
+unobserved workspace. A temporal-logic specification formalizes the sequence
+of observation, clearing, grasping, and termination, while low-level planners
+select viewpoints, pushing or grasp-based clearing actions, and final grasps.
+Every physical scene change is followed by reobservation and replanning. The
+objective is to retrieve the target with few actions and low online planning
+time while satisfying the execution constraints.
+
+The main contributions of this work are twofold:
+i) a hierarchical, observation-driven framework that coordinates wrist-camera
+viewpoint selection, pushing, grasp-based blocker relocation, and target
+retrieval without training a high-level policy;
+ii) a task-relevant, low-disturbance clearing method that uses pushing when
+grasp-based blocker relocation is infeasible, subjects candidate actions to
+embodiment-level feasibility and safety checks, and requires reobservation
+after every scene-changing action. We provide initial validation of the complete
+system in randomized MuJoCo clutter scenes.

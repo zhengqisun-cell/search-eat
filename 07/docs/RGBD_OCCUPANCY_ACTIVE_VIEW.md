@@ -10,8 +10,9 @@ than a proposed architecture.
 **Current runtime status (2026-08-04):** `safe_roadmap` and `dynamic_only` are
 the sole production NBV choices. Historical `legacy`, `hybrid`, and
 `safe_hybrid` sections below are retained only as implementation history. The
-preferred survey gate is 80% coverage with three views; a clearing-only
-semantic transfer is allowed at 75% when three views explicitly attribute
+preferred survey gate is 80% observable-free-space coverage with no remaining
+unattributed target-sized unknown region; a clearing-only semantic transfer
+is allowed at 75% when three views explicitly attribute
 unresolved target-sized space to a named blocker and safe camera access is
 exhausted. See `DEV_LOG_20260804_NBV_ROUTE_SHADOW_FIX.md`.
 
@@ -21,19 +22,20 @@ exhausted. See `DEV_LOG_20260804_NBV_ROUTE_SHADOW_FIX.md`.
 
 **当前运行状态（2026-08-04）：** 主流程只接受 `safe_roadmap` 和
 `dynamic_only`。下文出现的 `legacy`/`hybrid`/`safe_hybrid` 只是历史记录。
-理想普查门槛是 80% 覆盖和三个视角；若覆盖达 75%、三个视角已将
+理想普查门槛是 80% 可扫描自由区域覆盖，且不存在未归属的目标尺寸未知区；
+若自由区域覆盖达 75%、三个视角已将
 未解释的目标尺寸空间归因到具名障碍阴影，且安全相机路线已耗尽，
 则只允许转入清障。详见 `DEV_LOG_20260804_NBV_ROUTE_SHADOW_FIX.md`。
 
 ## Runtime Information Boundary / 运行时信息边界
 
 Allowed inputs are RGB-D, segmentation, camera extrinsics, robot joint state,
-robot kinematics, platform bounds, and previous view history. MuJoCo body poses
+robot kinematics, a broad robot-reachable exploration envelope, and previous view history. Platform geom-id labels identify visible platform pixels but do not provide platform pose, shape, size, or bounds. MuJoCo body poses
 and object qpos truth are not active-view or occupancy-planning inputs. MuJoCo
 contact may still act as an execution-time emergency stop.
 
 允许的运行时输入包括 RGB-D、分割、相机外参、机器人关节状态、机器人运动学、
-平台边界和历史视角。MuJoCo 物体 body 位姿与物体 qpos 真值不会进入主动视角或
+机械臂可达的宽探索包络和历史视角。platform geom-id 只标识可见平台像素，不提供平台位姿、形状、尺寸或边界。MuJoCo 物体 body 位姿与物体 qpos 真值不会进入主动视角或
 占用规划。MuJoCo 接触信息仅可作为执行阶段的紧急安全联锁。
 
 The simulator currently provides the segmentation image used to separate
@@ -107,7 +109,7 @@ same world frame and does not need later point-cloud registration.
 
 ```text
 0.04 m < depth < 1.0 m
-world_z > platform_top - 0.01 m
+world_z > generic robot-workspace lower limit
 ```
 
 The magenta RGB mask identifies the target. Segmentation geometry ids are
@@ -115,7 +117,7 @@ mapped to stable `clutter_XX` names by `_clutter_geom_ids()` and
 `blocker_name_from_geom()`. Each object becomes one `ObjectCloud` containing
 world points, source-view metadata, and per-view bounds.
 
-`clutter_perception.perceive_current_view()` 首先滤除过近、过远和平台下方点。
+`clutter_perception.perceive_current_view()` 首先滤除过近、过远和超出通用机器人工作高度下限的点。平台顶面高度之后由 platform geom-id 点的高度分箱估计，不作为过滤先验。
 目标由洋红色 RGB 掩码识别；障碍则由 segmentation 几何体 id 通过
 `_clutter_geom_ids()` 和 `blocker_name_from_geom()` 映射为稳定的
 `clutter_XX` 名称。每个物体被封装为包含世界坐标点、来源视角和边界的
@@ -141,12 +143,40 @@ with `numpy.vstack`. It also records:
 
 - the set of contributing view names;
 - the median visible center from each source view;
-- the union of platform-grid cells covered by all camera frusta;
+- the observed platform support, outside-platform evidence, and unresolved image-edge continuation cells;
 - target RGB colors and per-object geometry ids.
 
 `merge_views()` 按稳定物体名称分组并使用 `numpy.vstack` 连接各视角点云；同时
-记录贡献视角集合、各视角可见点中位中心、所有相机视锥覆盖的平台网格并集、
+记录贡献视角集合、各视角可见点中位中心、实测平台支撑、平台外证据与未解决画面边缘延伸、
 目标颜色和物体几何体 id。
+
+### Polygon platform boundary / 多边形平台边界
+
+`observed_platform.merge_platform_views()` extracts local support-to-outside
+transition samples from the fine workplane grid. Disconnected samples that are
+collinear vote for one edge line, so an obstacle may hide the middle of an edge
+without erasing that edge evidence. Under the explicit convex-platform
+assumption, adjacent outward-facing edge lines are intersected to form a closed
+polygon. The polygon is accepted only when every fitted half-plane is mutually
+consistent and contains the observed platform support. One edge segment proves
+only one line; it never invents the remaining platform sides.
+
+`observed_platform.merge_platform_views()` 从细网格中提取局部“平台支撑到
+平台外部”转换点。被障碍隔开的共线短片段会共同投票给同一条边线，因此无需
+逐点看完整条边。在明确的凸平台假设下，相邻外法向边线求交形成闭合多边形；
+只有所有半平面互相一致且包含已观测平台支撑时才接受。一条短边只能证明一条
+直线，绝不会自动虚构剩余平台边。
+
+Before polygon closure, `workspace_nbv.build_workspace_coverage()` ranks
+frontiers away from confirmed edge lines first. Candidate scoring also records
+`confirmed_edge_revisit_ratio` and softly penalizes repeated observation along
+an already fitted edge. This changes only information-gain ordering; IK,
+whole-arm collision, pad collision, and known-free path checks remain unchanged.
+
+在多边形闭合前，`workspace_nbv.build_workspace_coverage()` 会优先排列远离
+已确认边线的 frontier。候选评分同时记录 `confirmed_edge_revisit_ratio`，
+对沿已拟合边重复观察进行软降权。它只改变信息收益排序，不改变 IK、整机碰撞、
+pad 碰撞和已知自由空间路径检查。
 
 Each successful view also preserves the robot-kinematic wrist-camera position
 and the fine 8 mm workplane cells inside that view's frustum. These fields do
@@ -188,11 +218,17 @@ may be tested only when those interpolations collide. Route length is included
 in the score.
 
 Execution follows the same checked route through `scan_motion.move_to_measured()`.
-The controller starts from measured qpos, bounds command lead to `1 mrad`, and
-does not accept a view until measured joints reach the endpoint. Contact or
+The controller starts from measured qpos and uses `1/3/5 mrad` interpolation
+targets for short, medium, and long segments. These are bookkeeping targets,
+not command jumps: every issued command remains inside the unchanged `0.8 mrad`
+measured-joint lead envelope and the `1 mrad` tracking gate. Normal lead-limited
+servo progress is counted separately and does not consume the abnormal-wait
+budget; only a hard-gate exceedance or measured lack of progress does. A view is
+not accepted until measured joints reach the endpoint. Contact or a real
 tracking timeout reverses the measured route history. Thus a slow servo cannot
-cut across a collision-checked joint-space corner. A failed safe-prefix family
-and physical endpoint are suppressed before replanning.
+cut across a collision-checked joint-space corner, while a long healthy route
+is not mistaken for a stalled route. A failed safe-prefix family and physical
+endpoint are suppressed before replanning.
 
 `dynamic_only` 把 accounted coverage 变成物理动作前的硬门槛。HOME 仍是唯一
 启动视角，也可作为安全中转点，但不得采集任何 `env_*` 预设视角。每个在线
@@ -202,19 +238,57 @@ and physical endpoint are suppressed before replanning.
 关节绕行。
 
 执行阶段通过 `scan_motion.move_to_measured()` 跟随同一条已检查路线。控制器
-从实测 qpos 开始，将指令超前量限制为 `1 mrad`，实测关节到达终点后
-才接受该视角。接触或跟踪超时后倒放实测路径历史，因此慢伺服不能
-在已检查的关节空间拐角内侧抄近路。失败的 safe-prefix 家族和物理终点
-会在重规划前被禁用。
+从实测 qpos 开始，并按短、中、长行程使用 `1/3/5 mrad` 的内部插值目标。
+这些只是调度目标，不是允许跳跃的指令：每次实际指令仍受 `0.8 mrad`
+实测关节超前包络和 `1 mrad` 跟踪门限约束。受超前限制但仍在接近目标的
+正常伺服跟随单独计数，不消耗异常等待预算；只有超过硬门限或实测无进展
+才消耗该预算。实测关节到达终点后才接受视角；接触或真实跟踪超时后
+倒放实测路径历史。因此慢伺服既不能在已检查的关节空间拐角内侧抄近路，
+健康的长路线也不会被误判为卡死。失败的 safe-prefix 家族和物理终点会在
+重规划前被禁用。
 
-The loop continues until accounted coverage is at least `0.80` and the fused
-history contains at least three distinct successful views, with at most six
-successful dynamic NBVs. Seeing the target early does not bypass this gate.
+Every RGB-D stage now uses one RealSense D435-like depth frustum: nominal
+`87 x 58 degrees`, represented in MuJoCo by `58 degrees` vertical FOV and a
+roughly 1.72:1 image. The `248 x 144` image is a runtime downsample; it changes
+point density but not the modeled field of view. `capture_view()` normalizes
+legacy per-view requests to this value, so HOME, workspace NBV, shadow search,
+geometry refinement, and post-clear revisits cannot silently use different
+lenses.
+
+现在所有 RGB-D 阶段统一使用 D435 类深度视锥：标称 `87 x 58 度`，在
+MuJoCo 中用 `58 度` 垂直视场和约 1.72:1 图像近似。`248 x 144` 是运行时
+降采样，只改变点密度，不改变模拟视野。`capture_view()` 会把旧的逐视角
+请求统一成该值，因此 HOME、工作区 NBV、阴影搜索、几何补扫和清障后重访
+不会再悄悄使用不同镜头。
+
+The same planner uses its narrow-view rank adjustment rather than a second NBV
+implementation. It rewards absolute predicted cell gain, cells on the current
+open platform boundary, and camera-position/optical-axis diversity. Consecutive
+small joint moves receive a soft penalty, and the successful-view ceiling is
+eight. All IK, swept-body, pad, observed-occupancy, and framing gates remain
+unchanged; safe-route exhaustion can therefore stop before the ceiling.
+
+系统仍使用同一套 NBV，只启用窄视场排序修正：奖励绝对新增网格、开放平台
+边界命中以及相机位置/视轴发散，并软惩罚连续小关节步长。成功视角上限为
+8。IK、整机扫掠、pad、观测占用和取景硬门保持不变，因此安全路线耗尽时
+仍可在到达上限前停止。
+
+The loop uses the RGB-D-derived polygon as the platform domain. It reports
+direct plane coverage and accounted coverage for audit, but the preferred gate
+uses free-space coverage: directly observed free platform divided by the
+inferred platform domain after reliable obstacle footprints are removed. At
+least `0.80` free-space coverage is required, and no unattributed target-sized
+unknown region may remain. Obstacle shadows stay unknown until they are
+observed or explicitly handed to shadow clearing. The wide and narrow profiles
+allow at most six and eight successful dynamic NBVs respectively.
 Exhaustion returns `dynamic_coverage_unreachable`. Each decision serializes IK,
 path, framing, expected-gain, route-mode, and rejection evidence.
 
-循环要求 accounted coverage 至少 `0.80`，融合历史至少包含 3 个不同成功视角，
-且最多执行 6 个动态 NBV。即使提前看见目标也不能跳过该门槛。
+循环以 RGB-D 推导的多边形作为平台域。直接平台覆盖和 accounted
+coverage 继续用于审计；停止门使用 free-space coverage：直接看见的
+自由台面，除以推测平台域扣除可靠障碍占地后的面积。该比例至少
+`0.80`，且不得剩下未归属的目标尺寸未知区。障碍后方阴影仍是
+未知区，直到直接观察或显式交给阴影清障。
 
 目标不可见时，系统先按已知目标最小占地尺寸过滤未知区，再将剩余位置分为
 未归因、待验证障碍阴影和已解决阴影。动态 NBV 只搜索前两类；目标出现或
@@ -321,13 +395,13 @@ For a partially visible target,
 ### Workspace continuation after HOME / HOME 后的工作区延续探索
 
 HOME is the only unconditional bootstrap view. After that frame,
-`rgbd_workplane_edge_continuation()` inspects narrow outer and inner image
+`observed_platform.observe_platform_view()` inspects narrow outer and inner image
 bands. A direction is useful only when the same image rays contain valid bare
 platform points in both bands. Invalid depth, segmented objects, or a depth
 jump from platform to background contribute no continuation evidence.
 
 HOME 是唯一无条件执行的启动视角。此后
-`rgbd_workplane_edge_continuation()` 比较图像边缘的外层与内层
+`observed_platform.observe_platform_view()` 比较图像边缘的外层与内层
 窄带：只有同一组像素射线在两层中都是有效裸露台面时，
 该方向才值得继续探索。无效深度、物体分割边缘或台面到背景的
 深度突变都不会产生探索证据。
@@ -759,7 +833,8 @@ candidate-local zero-gain suppression. The latter is stored as a
 `(blocker, face)` key in `shadow_tier_audit`, so failure on one blocker cannot
 hide the same face of another blocker.
 
-The preferred stop remains 80% accounted coverage. A semantic handoff at 75%
+The preferred stop uses 80% free-space coverage plus resolved target-sized
+unknown-space evidence. A semantic handoff at 75% free-space coverage
 requires three distinct successful views, at least one positive named blocker
 shadow, no unattributed target-sized region, and exhausted safe NBV branches.
 This handoff is explicitly recorded as `blocker_shadow_understood`; it is not
@@ -779,7 +854,8 @@ frontier 联动。安全前缀必须同时通过整机械臂、两个 pad、观�
 降级到下一障碍。零收益抑制按 `(blocker, face)` 记录到
 `shadow_tier_audit`，不会误伤另一障碍的同方向视角。
 
-理想停止仍是 80% 覆盖。75% 语义交接还必须有三个成功不同视角、
+理想停止改为 80% 自由区域覆盖，并要求目标尺寸未知空间证据闭合。
+75% 自由区域覆盖的语义交接还必须有三个成功不同视角、
 正的具名障碍阴影、不再存在未归属的目标尺寸区域，且安全 NBV 分支已耗尽。
 该状态记为 `blocker_shadow_understood`，不会冒充 80% 完整覆盖。
 

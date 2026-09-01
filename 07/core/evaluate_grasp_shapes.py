@@ -10,9 +10,18 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 import config as cfg
+import constrained_joint_planner
 import graspnet_from_mujoco as bridge
 import observed_path_safety
-import point_cloud_overlay
+from observed_occupancy import ObservedOccupancy, build_occupancy
+from offscreen_recorder import (
+    OffscreenRecorder,
+    RecordedFrameSnapshot,
+    _video_value,
+    burn_status_lines,
+    recording_frame_interval_seconds,
+    video_collision_status_lines,
+)
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -31,6 +40,12 @@ SOFT_GRIP_MARGIN = 0.0006
 SOFT_GRIP_GAP = 0.0001
 SOFT_GRIP_SOLREF = "0.006 1"
 SOFT_GRIP_SOLIMP = "0.94 0.995 0.0005"
+
+
+# A target cloud is immutable within one perception cycle. Keeping a few strong
+# references avoids refitting the same robust OBB for every GraspNet candidate.
+# 同一感知周期内目标点云不变；保留少量强引用，避免每个 GraspNet 候选重复拟合 OBB。
+_TARGET_COLLISION_OBB_CACHE: list[tuple[np.ndarray, ObservedOccupancy]] = []
 
 
 @dataclass
@@ -61,6 +76,19 @@ class CandidateRank:
     grasp_rot: float
     preclose_path_safe: bool = True
     preclose_blocking_geom: str = ""
+    preclose_blocking_obstacle: str = ""
+    preclose_blocking_segment: str = ""
+    preclose_route_mode: str = ""
+    preclose_route_cost: float = 0.0
+    preclose_route_explored_nodes: int = 0
+    preclose_path_sample: int = -1
+    preclose_path_sample_count: int = 0
+    preclose_joint_fraction: float | None = None
+    preclose_minimum_signed_clearance: float | None = None
+    preclose_nominal_clearance: float | None = None
+    preclose_safety_margin: float | None = None
+    preclose_estimated_penetration: float | None = None
+    preclose_clearance_reference: str = ""
     closure_feasible: bool = True
     closure_q: float = 0.0
     closure_aperture: float = 0.0
@@ -854,6 +882,227 @@ def _geom_support_on_axis(model, data, geom_id: int, axis: np.ndarray) -> float:
     return float(np.sum(np.abs(local_axis) * model.geom_size[geom_id, :3]))
 
 
+def _filtered_target_collision_obb(
+    target_points: np.ndarray,
+) -> ObservedOccupancy:
+    """Build or reuse the robust OBB used only for target collision checks.
+
+    对融合目标点云做体素去重和稳健分位过滤，建立或复用仅供碰撞检查的 OBB。
+    """
+
+    points = np.asarray(target_points, dtype=np.float64)
+    for cached_points, occupancy in _TARGET_COLLISION_OBB_CACHE:
+        if cached_points is points:
+            return occupancy
+    occupancy = build_occupancy(
+        "target",
+        points,
+        voxel_size=float(cfg.GRASP_PREFLIGHT_TARGET_OBB_VOXEL_SIZE),
+        min_points=8,
+        robust_low_percentile=float(
+            cfg.GRASP_PREFLIGHT_TARGET_OBB_LOW_PERCENTILE
+        ),
+        robust_high_percentile=float(
+            cfg.GRASP_PREFLIGHT_TARGET_OBB_HIGH_PERCENTILE
+        ),
+        support_plane_z=None,
+    )
+    _TARGET_COLLISION_OBB_CACHE.append((points, occupancy))
+    del _TARGET_COLLISION_OBB_CACHE[
+        : max(
+            0,
+            len(_TARGET_COLLISION_OBB_CACHE)
+            - int(cfg.GRASP_PREFLIGHT_TARGET_OBB_CACHE_SIZE),
+        )
+    ]
+    return occupancy
+
+
+def _occupancy_box_pose(
+    occupancy: ObservedOccupancy,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Convert one upright observed occupancy into a three-dimensional OBB.
+
+    将一个竖直放置的观测占用转换为三维 OBB 的中心、旋转和半尺寸。
+    """
+
+    rotation = np.eye(3, dtype=np.float64)
+    rotation[:2, :2] = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+    z_range = np.asarray(occupancy.z_range, dtype=np.float64)
+    center = np.array(
+        [
+            float(occupancy.obb_center_xy[0]),
+            float(occupancy.obb_center_xy[1]),
+            float(np.mean(z_range)),
+        ],
+        dtype=np.float64,
+    )
+    half_size = np.array(
+        [
+            float(occupancy.obb_half_xy[0]),
+            float(occupancy.obb_half_xy[1]),
+            max(float(np.ptp(z_range)) * 0.5, 0.002),
+        ],
+        dtype=np.float64,
+    )
+    return center, rotation, half_size
+
+
+def _obb_signed_clearance(
+    center_a: np.ndarray,
+    rotation_a: np.ndarray,
+    half_a: np.ndarray,
+    center_b: np.ndarray,
+    rotation_b: np.ndarray,
+    half_b: np.ndarray,
+) -> float:
+    """Return SAT signed clearance between two OBBs without simulator truth.
+
+    使用分离轴定理返回两个 OBB 的带符号净空：分离为正，穿入为负。
+    """
+
+    axes: list[np.ndarray] = [
+        np.asarray(rotation_a, dtype=np.float64)[:, index]
+        for index in range(3)
+    ]
+    axes.extend(
+        np.asarray(rotation_b, dtype=np.float64)[:, index]
+        for index in range(3)
+    )
+    axes.extend(
+        np.cross(rotation_a[:, index_a], rotation_b[:, index_b])
+        for index_a in range(3)
+        for index_b in range(3)
+    )
+    center_delta = np.asarray(center_b, dtype=np.float64) - np.asarray(
+        center_a, dtype=np.float64
+    )
+    separations: list[float] = []
+    for raw_axis in axes:
+        axis_norm = float(np.linalg.norm(raw_axis))
+        if axis_norm <= 1e-9:
+            continue
+        axis = np.asarray(raw_axis, dtype=np.float64) / axis_norm
+        radius_a = float(
+            np.sum(np.abs(rotation_a.T @ axis) * np.asarray(half_a))
+        )
+        radius_b = float(
+            np.sum(np.abs(rotation_b.T @ axis) * np.asarray(half_b))
+        )
+        separations.append(abs(float(center_delta @ axis)) - radius_a - radius_b)
+    return max(separations) if separations else float("inf")
+
+
+def _target_qpose_chain_metrics(
+    mujoco,
+    model,
+    data,
+    qposes,
+    target_points: np.ndarray | None,
+    *,
+    segment_names=(),
+) -> dict[str, object]:
+    """Check one open-gripper joint chain against the observed target cloud.
+
+    Inputs / 输入:
+        ``qposes`` is an explicit joint waypoint chain. ``segment_names`` gives
+        optional diagnostic names for its edges. ``target_points`` is the fused
+        target cloud in world coordinates.
+        ``qposes`` 是显式关节路点链；``segment_names`` 是各边的可选诊断名；
+        ``target_points`` 是世界坐标系中的融合目标点云。
+
+    Output / 输出:
+        A JSON-friendly first-hit report. This function reads only robot FK and
+        the observed cloud; it never reads target body truth.
+        返回可写入 JSON 的首个碰撞报告；只使用机器人正运动学和观测点云。
+    """
+
+    chain = tuple(np.asarray(q, dtype=np.float64) for q in qposes)
+    if (
+        not cfg.ONE_SHOT_GRASP_PREFLIGHT
+        or target_points is None
+        or len(target_points) < 3
+        or len(chain) < 2
+    ):
+        return {"safe": True, "blocking_geom": "", "sample": -1, "sample_count": 0}
+    target_occupancy = _filtered_target_collision_obb(
+        np.asarray(target_points, dtype=np.float64)
+    )
+    target_center, target_rotation, target_half = _occupancy_box_pose(
+        target_occupancy
+    )
+    samples = max(2, int(cfg.GRASP_PREFLIGHT_PATH_SAMPLES))
+    total_samples = len(chain[:-1]) * samples - max(len(chain) - 2, 0)
+    probe = mujoco.MjData(model)
+    probe.qpos[:] = data.qpos
+    probe.qvel[:] = 0.0
+    checked = 0
+    for segment_index, (start, goal) in enumerate(zip(chain, chain[1:])):
+        for local_index, fraction in enumerate(np.linspace(0.0, 1.0, samples)):
+            if segment_index and local_index == 0:
+                continue
+            q = start + (goal - start) * float(fraction)
+            q[5] = GRIP_OPEN
+            probe.qpos[:6] = q
+            mujoco.mj_forward(model, probe)
+            for geom_name in cfg.GRASP_PREFLIGHT_GEOMS:
+                try:
+                    geom_id = model.geom(geom_name).id
+                except KeyError:
+                    continue
+                signed_clearance = _obb_signed_clearance(
+                    np.asarray(probe.geom_xpos[geom_id], dtype=np.float64),
+                    np.asarray(probe.geom_xmat[geom_id], dtype=np.float64).reshape(
+                        3, 3
+                    ),
+                    np.asarray(model.geom_size[geom_id, :3], dtype=np.float64),
+                    target_center,
+                    target_rotation,
+                    target_half,
+                )
+                if signed_clearance <= float(cfg.GRASP_PREFLIGHT_PATH_MARGIN):
+                    segment = (
+                        str(segment_names[segment_index])
+                        if segment_index < len(segment_names)
+                        else f"segment_{segment_index}"
+                    )
+                    return {
+                        "safe": False,
+                        "blocking_geom": geom_name,
+                        "sample": checked,
+                        "sample_count": total_samples,
+                        "segment": segment,
+                        "joint_fraction": float(fraction),
+                        "minimum_signed_clearance": signed_clearance,
+                        "nominal_clearance": (
+                            None
+                            if signed_clearance is None
+                            else max(float(signed_clearance), 0.0)
+                        ),
+                        "safety_margin": float(cfg.GRASP_PREFLIGHT_PATH_MARGIN),
+                        "estimated_penetration": (
+                            None
+                            if signed_clearance is None
+                            else max(-float(signed_clearance), 0.0)
+                        ),
+                        "clearance_reference": "filtered_target_obb",
+                        "target_obb_center": target_center.tolist(),
+                        "target_obb_half_size": target_half.tolist(),
+                        "target_obb_points": int(len(target_occupancy.voxel_points)),
+                    }
+            checked += 1
+    return {
+        "safe": True,
+        "blocking_geom": "",
+        "sample": -1,
+        "sample_count": checked,
+        "clearance_reference": "filtered_target_obb",
+        "target_obb_center": target_center.tolist(),
+        "target_obb_half_size": target_half.tolist(),
+        "target_obb_points": int(len(target_occupancy.voxel_points)),
+    }
+
+
 def target_preclose_path_metrics(
     mujoco,
     model,
@@ -863,16 +1112,18 @@ def target_preclose_path_metrics(
     q_grasp: np.ndarray,
     target_points: np.ndarray | None,
 ) -> dict[str, object]:
-    """Check the open-gripper approach against the observed target cloud.
+    """Check the direct approach and descend against the filtered target OBB.
 
     Inputs / 输入:
         q_start, q_pre, q_grasp: current, pregrasp, and descend joint states.
-        target_points: fused target cloud in world coordinates.
-        当前、预抓取、下降关节姿态，以及世界坐标系中的融合目标点云。
+        target_points: fused target cloud used to fit one robust collision OBB.
+        当前、预抓取、下降关节姿态，以及用于拟合稳健碰撞 OBB 的融合目标点云。
 
     Outputs / 输出:
-        ``safe`` plus the first blocking gripper geometry and path sample.
-        返回安全标志、首个阻挡夹爪几何和路径采样位置。
+        ``safe`` plus the first blocking gripper geometry, signed OBB clearance,
+        and path sample. GraspNet and closure validation still use point clouds.
+        返回安全标志、首个阻挡夹爪几何、OBB 带符号净空和路径采样位置；
+        GraspNet 与闭合验证仍使用点云。
 
     The check reads robot forward kinematics and observed points only. It does
     not read target body pose or contact truth.
@@ -893,53 +1144,187 @@ def target_preclose_path_metrics(
         副作用：可能更新可变输入或运行时对象。
     """
 
-    if (
-        not cfg.ONE_SHOT_GRASP_PREFLIGHT
-        or target_points is None
-        or len(target_points) < 3
-    ):
-        return {"safe": True, "blocking_geom": "", "sample": -1, "sample_count": 0}
-    points = np.asarray(target_points, dtype=np.float64)
-    samples = max(2, int(cfg.GRASP_PREFLIGHT_PATH_SAMPLES))
-    segments = (
-        (np.asarray(q_start, dtype=np.float64), np.asarray(q_pre, dtype=np.float64)),
-        (np.asarray(q_pre, dtype=np.float64), np.asarray(q_grasp, dtype=np.float64)),
+    return _target_qpose_chain_metrics(
+        mujoco,
+        model,
+        data,
+        (q_start, q_pre, q_grasp),
+        target_points,
+        segment_names=("pregrasp", "descend"),
     )
-    probe = mujoco.MjData(model)
-    probe.qpos[:] = data.qpos
-    probe.qvel[:] = 0.0
-    checked = 0
-    for segment_index, (start, goal) in enumerate(segments):
-        for local_index, fraction in enumerate(np.linspace(0.0, 1.0, samples)):
-            if segment_index and local_index == 0:
-                continue
-            q = start + (goal - start) * float(fraction)
-            q[5] = GRIP_OPEN
-            probe.qpos[:6] = q
-            mujoco.mj_forward(model, probe)
-            for geom_name in cfg.GRASP_PREFLIGHT_GEOMS:
-                try:
-                    geom_id = model.geom(geom_name).id
-                except KeyError:
-                    continue
-                contacts, _ = _box_point_metrics(
-                    points,
-                    probe.geom_xpos[geom_id],
-                    probe.geom_xmat[geom_id].reshape(3, 3),
-                    model.geom_size[geom_id, :3],
-                    float(cfg.GRASP_PREFLIGHT_PATH_MARGIN),
-                )
-                if contacts:
-                    return {
-                        "safe": False,
-                        "blocking_geom": geom_name,
-                        "sample": checked,
-                        "sample_count": samples * 2 - 1,
-                        "segment": "pregrasp" if segment_index == 0 else "descend",
-                        "joint_fraction": float(fraction),
-                    }
-            checked += 1
-    return {"safe": True, "blocking_geom": "", "sample": -1, "sample_count": checked}
+
+
+def _observed_path_failure(check) -> dict[str, object]:
+    """Convert one occupancy audit into the shared preflight schema.
+
+    将整机观测占用检查结果转换为抓取预检的统一字段。
+    """
+
+    return {
+        "safe": False,
+        "blocking_geom": check.robot_geom or "",
+        "blocking_obstacle": check.blocker or "",
+        "sample": check.sample_index if check.sample_index is not None else -1,
+        "sample_count": check.sample_count,
+        "segment": "full_robot_observed_occupancy",
+        "joint_fraction": check.joint_fraction,
+        "minimum_signed_clearance": check.minimum_signed_clearance,
+        "nominal_clearance": check.nominal_clearance,
+        "safety_margin": check.safety_margin,
+        "estimated_penetration": check.estimated_penetration,
+        "clearance_reference": "observed_obstacle_occupancy",
+    }
+
+
+def plan_grasp_approach_route(
+    mujoco,
+    model,
+    data,
+    q_start: np.ndarray,
+    q_pre: np.ndarray,
+    q_grasp: np.ndarray,
+    target_points: np.ndarray | None,
+    obstacle_occupancies=(),
+    *,
+    allow_detour: bool = True,
+) -> dict[str, object]:
+    """Plan a checked route to pregrasp, preferring a local natural detour.
+
+    Inputs / 输入:
+        Measured start, IK pregrasp/grasp states, fused target points and
+        observation-derived obstacle occupancies. ``allow_detour`` is false for
+        candidates whose IK already fails, avoiding pointless route searches.
+        实测起点、IK 预抓取/抓取姿态、目标点云与观测障碍占用。
+        IK 本身不合格时关闭绕行搜索。
+
+    Output / 输出:
+        The normal preflight path dictionary plus ``route_qposes``,
+        ``route_mode``, cost and bounded-search diagnostics. The final
+        pregrasp-to-grasp descend is always checked as one direct segment.
+        返回预检字典以及路点、路由模式、代价和搜索诊断。
+        预抓取到抓取的下降始终是单段严格检查。
+
+    Information boundary / 信息边界:
+        Uses robot FK, observed target points, observed obstacle occupancy and
+        known platform collision geometry only; no object pose truth is read.
+        只使用机器人正运动学、观测点云与已知平台碰撞几何。
+    """
+
+    start = np.asarray(q_start, dtype=np.float64).copy()
+    pre = np.asarray(q_pre, dtype=np.float64).copy()
+    grasp = np.asarray(q_grasp, dtype=np.float64).copy()
+
+    def checked_edge(edge_start: np.ndarray, edge_goal: np.ndarray) -> dict[str, object]:
+        """Audit one route edge against target and environment observations.
+
+        使用目标点云和环境观测占用审计一条路由边。
+        """
+
+        target_check = _target_qpose_chain_metrics(
+            mujoco,
+            model,
+            data,
+            (edge_start, edge_goal),
+            target_points,
+            segment_names=("pregrasp_route",),
+        )
+        if not bool(target_check["safe"]):
+            return target_check
+        observed = observed_path_safety.check_observed_qpose_chain(
+            mujoco,
+            model,
+            (edge_start, edge_goal),
+            obstacle_occupancies,
+            margin=float(cfg.ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN),
+            total_margin=float(cfg.GRASP_APPROACH_OCCUPANCY_TOTAL_MARGIN),
+        )
+        return {"safe": True} if observed.safe else _observed_path_failure(observed)
+
+    # Contact semantics are never delegated to the RRT. The vertical/short
+    # descend must itself be safe before an approach detour is considered.
+    # 抓取接触段不交给 RRT；只有严格下降段安全时才规划接近绕行。
+    descend = checked_edge(pre, grasp)
+    if not bool(descend["safe"]):
+        return {
+            **descend,
+            "route_qposes": (),
+            "route_mode": "unavailable",
+            "route_cost": 0.0,
+            "route_explored_nodes": 0,
+        }
+
+    edge_cache: dict[tuple[float, ...], dict[str, object]] = {}
+
+    def edge_metrics(edge_start: np.ndarray, edge_goal: np.ndarray) -> dict[str, object]:
+        """Return one cached edge audit without changing its safety semantics.
+
+        返回一条已缓存的边审计结果，不改变安全判定语义。
+        """
+
+        signature = tuple(np.round(np.concatenate((edge_start[:6], edge_goal[:6])), 6))
+        if signature not in edge_cache:
+            edge_cache[signature] = checked_edge(edge_start, edge_goal)
+        return edge_cache[signature]
+
+    direct = edge_metrics(start, pre)
+    if bool(direct["safe"]):
+        return {
+            "safe": True,
+            "blocking_geom": "",
+            "sample": -1,
+            "sample_count": 0,
+            "route_qposes": (start, pre),
+            "route_mode": "direct",
+            "route_cost": float(np.linalg.norm(pre[:5] - start[:5])),
+            "route_explored_nodes": 1,
+        }
+    if allow_detour:
+        local = constrained_joint_planner.plan_bounded_joint_route(
+            model,
+            start,
+            (pre,),
+            lambda edge_start, edge_goal: bool(edge_metrics(edge_start, edge_goal)["safe"]),
+            max_nodes=int(cfg.GRASP_APPROACH_ROUTE_MAX_NODES),
+            max_step=float(cfg.GRASP_APPROACH_ROUTE_MAX_STEP),
+        )
+        if local is not None:
+            return {
+                "safe": True,
+                "blocking_geom": "",
+                "sample": -1,
+                "sample_count": 0,
+                "route_qposes": local.qposes,
+                "route_mode": "direct" if local.direct else "local_detour",
+                "route_cost": float(local.route_cost),
+                "route_explored_nodes": int(local.explored_nodes),
+            }
+
+        home = HOME.copy()
+        home[5] = start[5]
+        start_home = edge_metrics(start, home)
+        home_pre = edge_metrics(home, pre)
+        if bool(start_home["safe"]) and bool(home_pre["safe"]):
+            return {
+                "safe": True,
+                "blocking_geom": "",
+                "sample": -1,
+                "sample_count": 0,
+                "route_qposes": (start, home, pre),
+                "route_mode": "via_home",
+                "route_cost": float(
+                    np.linalg.norm(home[:5] - start[:5])
+                    + np.linalg.norm(pre[:5] - home[:5])
+                ),
+                "route_explored_nodes": int(cfg.GRASP_APPROACH_ROUTE_MAX_NODES),
+            }
+
+    return {
+        **direct,
+        "route_qposes": (),
+        "route_mode": "unavailable",
+        "route_cost": 0.0,
+        "route_explored_nodes": 0,
+    }
 
 
 def grasp_closure_preflight_metrics(
@@ -1162,8 +1547,10 @@ def grasp_preflight_metrics(
     target_points: np.ndarray | None,
     jaw_axis: np.ndarray,
     obstacle_occupancies=(),
+    *,
+    allow_approach_detour: bool = True,
 ) -> dict[str, object]:
-    """Run open-path and closure checks / 执行张开路径与闭合可夹持性预检。
+    """Plan the open approach and check closure / 规划张开接近并检查闭合。
 
     English contract / 英文契约:
         Purpose: ``grasp_preflight_metrics`` implements the grasp preflight metrics step.
@@ -1180,31 +1567,17 @@ def grasp_preflight_metrics(
         副作用：未检测到直接外部状态写入。
     """
 
-    path = target_preclose_path_metrics(
-        mujoco, model, data, q_start, q_pre, q_grasp, target_points
+    path = plan_grasp_approach_route(
+        mujoco,
+        model,
+        data,
+        q_start,
+        q_pre,
+        q_grasp,
+        target_points,
+        obstacle_occupancies,
+        allow_detour=allow_approach_detour,
     )
-    if bool(path["safe"]):
-        obstacle_path = observed_path_safety.check_observed_qpose_chain(
-            mujoco,
-            model,
-            (q_start, q_pre, q_grasp),
-            obstacle_occupancies,
-            margin=float(cfg.ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN),
-        )
-        if not obstacle_path.safe:
-            path = {
-                "safe": False,
-                "blocking_geom": obstacle_path.robot_geom or "",
-                "blocking_obstacle": obstacle_path.blocker or "",
-                "sample": (
-                    obstacle_path.sample_index
-                    if obstacle_path.sample_index is not None
-                    else -1
-                ),
-                "sample_count": obstacle_path.sample_count,
-                "segment": "full_robot_observed_occupancy",
-                "joint_fraction": obstacle_path.joint_fraction,
-            }
     return {
         "path": path,
         "closure": grasp_closure_preflight_metrics(
@@ -1279,6 +1652,12 @@ def score_candidate_for_stability(
                 mujoco, model, data, fixed_site_id, gripper_body_id, engage, jaw, GRIP_OPEN,
                 q_pre,
             )
+        ik_feasible = bool(
+            pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
+            and pre_rot <= 0.40
+            and grasp_err <= cfg.GEOMETRIC_GRASP_MAX_ERR
+            and grasp_rot <= 0.40
+        )
         preflight = grasp_preflight_metrics(
             mujoco,
             model,
@@ -1289,14 +1668,12 @@ def score_candidate_for_stability(
             target_points,
             jaw,
             obstacle_occupancies,
+            allow_approach_detour=ik_feasible,
         )
         path_metrics = preflight["path"]
         closure_metrics = preflight["closure"]
         feasible = (
-            pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
-            and pre_rot <= 0.40
-            and grasp_err <= cfg.GEOMETRIC_GRASP_MAX_ERR
-            and grasp_rot <= 0.40
+            ik_feasible
             and bool(path_metrics["safe"])
             and bool(closure_metrics["closure_feasible"])
         )
@@ -1336,6 +1713,43 @@ def score_candidate_for_stability(
             grasp_rot=float(grasp_rot),
             preclose_path_safe=bool(path_metrics["safe"]),
             preclose_blocking_geom=str(path_metrics.get("blocking_geom", "")),
+            preclose_blocking_obstacle=str(path_metrics.get("blocking_obstacle", "")),
+            preclose_blocking_segment=str(path_metrics.get("segment", "")),
+            preclose_route_mode=str(path_metrics.get("route_mode", "")),
+            preclose_route_cost=float(path_metrics.get("route_cost", 0.0)),
+            preclose_route_explored_nodes=int(
+                path_metrics.get("route_explored_nodes", 0)
+            ),
+            preclose_path_sample=int(path_metrics.get("sample", -1)),
+            preclose_path_sample_count=int(path_metrics.get("sample_count", 0)),
+            preclose_joint_fraction=(
+                None
+                if path_metrics.get("joint_fraction") is None
+                else float(path_metrics["joint_fraction"])
+            ),
+            preclose_minimum_signed_clearance=(
+                None
+                if path_metrics.get("minimum_signed_clearance") is None
+                else float(path_metrics["minimum_signed_clearance"])
+            ),
+            preclose_nominal_clearance=(
+                None
+                if path_metrics.get("nominal_clearance") is None
+                else float(path_metrics["nominal_clearance"])
+            ),
+            preclose_safety_margin=(
+                None
+                if path_metrics.get("safety_margin") is None
+                else float(path_metrics["safety_margin"])
+            ),
+            preclose_estimated_penetration=(
+                None
+                if path_metrics.get("estimated_penetration") is None
+                else float(path_metrics["estimated_penetration"])
+            ),
+            preclose_clearance_reference=str(
+                path_metrics.get("clearance_reference", "")
+            ),
             closure_feasible=bool(closure_metrics["closure_feasible"]),
             closure_q=float(closure_metrics["closure_q"]),
             closure_aperture=float(closure_metrics["closure_aperture"]),
@@ -2052,635 +2466,6 @@ def draw_scene_overlay(mujoco, viewer, overlay, reset: bool = True) -> None:
     _add_capsule(mujoco, scene, beacon, beacon + np.array([0.0, 0.0, cfg.STAGE_BEACON_HEIGHT]), 0.003, stage_rgba)
 
 
-def burn_status_lines(frame: np.ndarray, overlay) -> np.ndarray:
-    """Burn recorder status text into one RGB frame.
-
-    Inputs:
-        frame: RGB uint8 image returned by MuJoCo.
-        overlay: Overlay dictionary containing optional ``status_lines``.
-
-    Output:
-        A new RGB uint8 image. Live viewer rendering is unchanged; this helper
-        only affects recorded GIF/MP4 frames.
-
-    English contract / 英文契约:
-        Purpose: ``burn_status_lines`` implements the burn status lines step.
-        Inputs: ``frame``, ``overlay``.
-        Output: Returns ``np.ndarray``.
-        Flow: directly calls ``str``, ``_overlay_dict(overlay).get``, ``_overlay_dict``, ``Image.fromarray``, ``np.asarray``, ``ImageDraw.Draw``; contains 4 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``burn_status_lines`` 实现`burn``status``lines`步骤。
-        输入：``frame``、``overlay``。
-        输出：返回 ``np.ndarray``。
-        流程：直接调用 ``str``、``_overlay_dict(overlay).get``、``_overlay_dict``、``Image.fromarray``、``np.asarray``、``ImageDraw.Draw``；包含 4 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-
-    if overlay is None:
-        return frame
-    lines = [
-        str(line)[:72]
-        for line in _overlay_dict(overlay).get("status_lines", [])
-        if str(line)
-    ][:18]
-    if not lines:
-        return frame
-
-    from PIL import Image, ImageDraw, ImageFont
-
-    image = Image.fromarray(np.asarray(frame, dtype=np.uint8), mode="RGB")
-    draw = ImageDraw.Draw(image, "RGBA")
-    try:
-        font = ImageFont.truetype("DejaVuSansMono.ttf", 14)
-    except OSError:
-        font = ImageFont.load_default()
-
-    margin = 10
-    padding = 8
-    line_gap = 4
-    boxes = [draw.textbbox((0, 0), line, font=font) for line in lines]
-    line_heights = [box[3] - box[1] for box in boxes]
-    panel_width = min(
-        image.width - 2 * margin,
-        max((box[2] - box[0] for box in boxes), default=0) + 2 * padding,
-    )
-    panel_height = sum(line_heights) + line_gap * max(len(lines) - 1, 0) + 2 * padding
-    draw.rectangle(
-        (margin, margin, margin + panel_width, margin + panel_height),
-        fill=(8, 12, 16, 205),
-        outline=(220, 230, 235, 220),
-        width=1,
-    )
-    y = margin + padding
-    for index, (line, line_height) in enumerate(zip(lines, line_heights)):
-        upper = line.upper()
-        if "SIM COLLISION: NONE" in upper:
-            color = (116, 224, 170, 255)
-        elif "SIM COLLISION:" in upper:
-            color = (255, 132, 112, 255)
-        elif index == 0:
-            color = (116, 196, 255, 255)
-        else:
-            color = (245, 247, 248, 255)
-        draw.text((margin + padding, y), line, fill=color, font=font)
-        y += line_height + line_gap
-    # Recorder frames outlive this temporary PIL image. Keep an owned copy so
-    # later font-cache or image-buffer reuse cannot corrupt queued video data.
-    return np.asarray(image, dtype=np.uint8).copy()
-
-
-def _video_value(value: object, limit: int = 56) -> str:
-    """Return one compact, stable value for the recorded status board.
-
-    English contract / 英文契约:
-        Purpose: format arrays, lists, and long messages as one bounded line.
-        Inputs: arbitrary display value and maximum character count.
-        Output: compact string no longer than ``limit``.
-        Side effects: none; the source value is not modified.
-
-    中文契约：
-        用途：把数组、列表和长错误信息压缩成有界单行文本。
-        输入：任意显示值和最大字符数。
-        输出：长度不超过 ``limit`` 的字符串。
-        副作用：无，不修改原始值。
-    """
-
-    if isinstance(value, float):
-        text = f"{value:.4f}"
-    elif isinstance(value, np.ndarray):
-        text = np.array2string(value, precision=3, separator=",", suppress_small=True)
-    else:
-        text = str(value)
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: max(limit - 3, 0)] + "..."
-
-
-def _robot_body_ids_for_video(model) -> set[int]:
-    """Infer robot bodies from actuated joints for display-only contact audit.
-
-    English contract / 英文契约:
-        Purpose: identify the robot body tree without scene-specific names.
-        Inputs: loaded MuJoCo model.
-        Output: body ids belonging to actuated joints, their ancestors, and
-            fixed descendants; unactuated object free joints remain excluded.
-        Side effects: none.
-
-    中文契约：
-        用途：不依赖场景专用名称识别机器人 body 树。
-        输入：已加载的 MuJoCo 模型。
-        输出：受驱动关节、其祖先和固定子节点的 body id；不包含无执行器的
-            物体自由关节。
-        副作用：无。
-    """
-
-    body_ids: set[int] = set()
-    actuator_trnid = np.asarray(model.actuator_trnid)
-    for joint_id in actuator_trnid[:, 0] if actuator_trnid.ndim == 2 else ():
-        if int(joint_id) < 0:
-            continue
-        body_id = int(model.jnt_bodyid[int(joint_id)])
-        while body_id > 0:
-            body_ids.add(body_id)
-            body_id = int(model.body_parentid[body_id])
-    # Include fixed child bodies such as finger collision proxies.
-    changed = True
-    while changed:
-        changed = False
-        for body_id in range(1, int(model.nbody)):
-            if body_id in body_ids:
-                continue
-            if int(model.body_parentid[body_id]) in body_ids:
-                body_ids.add(body_id)
-                changed = True
-    return body_ids
-
-
-def _geom_name(model, geom_id: int) -> str:
-    """Return a readable MuJoCo geom name for video diagnostics.
-
-    English contract / 英文契约:
-        Purpose: produce a stable contact label for one geometry.
-        Inputs: MuJoCo model and geometry id.
-        Output: declared geom name or ``geom_<id>`` fallback.
-        Side effects: none.
-
-    中文契约：
-        用途：为接触录像生成稳定几何体标签。
-        输入：MuJoCo 模型和 geom id。
-        输出：已有 geom 名称，匿名时返回 ``geom_<id>``。
-        副作用：无。
-    """
-
-    try:
-        name = str(model.geom(int(geom_id)).name or "")
-    except Exception:
-        name = ""
-    return name or f"geom_{int(geom_id)}"
-
-
-def video_collision_status_lines(model, data, robot_body_ids: set[int]) -> list[str]:
-    """Describe current penetrating robot contacts for the video only.
-
-    English contract / 英文契约:
-        Purpose: summarize current penetrating robot contacts for offline video.
-        Inputs: MuJoCo model/data and robot body-id set.
-        Output: one ``SIM COLLISION`` status line with up to two contact pairs.
-        Side effects: none. MuJoCo truth is not returned to planning, guards,
-            or control. Positive-distance margin contacts are omitted.
-
-    中文契约：
-        用途：为离线录像汇总当前机器人穿透接触。
-        输入：MuJoCo 模型、data 和机器人 body id 集合。
-        输出：一行 ``SIM COLLISION`` 状态，最多列出两组接触。
-        副作用：无；接触真值不反馈给规划、守卫或控制，正距离 margin
-            接触不会显示。
-    """
-
-    contacts: list[str] = []
-    for index in range(int(data.ncon)):
-        contact = data.contact[index]
-        if float(contact.dist) > 0.0:
-            continue
-        geom1 = int(contact.geom1)
-        geom2 = int(contact.geom2)
-        body1 = int(model.geom_bodyid[geom1])
-        body2 = int(model.geom_bodyid[geom2])
-        if body1 not in robot_body_ids and body2 not in robot_body_ids:
-            continue
-        penetration_mm = max(-1000.0 * float(contact.dist), 0.0)
-        contacts.append(
-            f"{_geom_name(model, geom1)}<->{_geom_name(model, geom2)}"
-            f" ({penetration_mm:.2f} mm)"
-        )
-    if not contacts:
-        return ["SIM COLLISION: NONE"]
-    summary = "; ".join(contacts[:2])
-    if len(contacts) > 2:
-        summary += f"; +{len(contacts) - 2} more"
-    return [f"SIM COLLISION: {len(contacts)} | {summary}"]
-
-
-def recording_frame_interval_seconds(
-    model_timestep: float,
-    every: int,
-    synchronize_sim_time: bool,
-) -> float:
-    """Return encoded seconds represented by one recorded frame.
-
-    English contract:
-        Inputs: MuJoCo timestep, capture decimation, and synchronization mode.
-        Output: positive frame interval in seconds. Simulation-time mode uses
-        ``timestep * every``; legacy mode remains exactly 60 ms.
-        Side effects: none.
-
-    中文契约：
-        输入：MuJoCo 仿真步长、录像抽帧间隔和是否启用仿真时间同步。
-        输出：每帧代表的正数秒数；同步模式使用 ``timestep * every``，
-        旧模式保持原来的 60 ms。
-        副作用：无。
-    """
-
-    if not synchronize_sim_time:
-        return 0.060
-    return max(float(model_timestep), 1e-9) * max(int(every), 1)
-
-
-class OffscreenRecorder:
-    """Capture MuJoCo frames and write GIF or H.264 MP4 by file suffix.
-
-    Inputs are a MuJoCo model, output path, render dimensions, and capture
-    decimation. The output is an animated GIF for ``.gif`` or an H.264,
-    yuv420p MP4 for ``.mp4``. MP4 output requires the system ``ffmpeg`` binary.
-    """
-
-    def __init__(
-        self,
-        mujoco,
-        model,
-        path: Path,
-        width: int = 480,
-        height: int = 360,
-        every: int = 40,
-        show_collision: bool = False,
-        show_point_cloud: bool = False,
-        synchronize_sim_time: bool = False,
-    ):
-        """Implement the module's init operation.
-
-        实现本模块的`init`功能。
-
-        English contract / 英文契约:
-            Purpose: ``OffscreenRecorder.__init__`` implements the init step.
-            Inputs: ``self``, ``mujoco``, ``model``, ``path``, ``width``, ``height``, ``every``, ``show_collision``, ``show_point_cloud``.
-            Output: Returns ``None``.
-            Flow: directly calls ``Path``, ``max``, ``int``, ``mujoco.Renderer``, ``mujoco.MjvCamera``, ``mujoco.MjvOption``; contains 1 decision/iteration nodes.
-            Side effects: may update mutable inputs or runtime objects.
-
-        中文契约：
-            用途：``OffscreenRecorder.__init__`` 实现`init`步骤。
-            输入：``self``、``mujoco``、``model``、``path``、``width``、``height``、``every``、``show_collision``、``show_point_cloud``。
-            输出：返回 ``None``。
-            流程：直接调用 ``Path``、``max``、``int``、``mujoco.Renderer``、``mujoco.MjvCamera``、``mujoco.MjvOption``；包含 1 个判断或循环节点。
-            副作用：可能更新可变输入或运行时对象。
-        """
-        self.mujoco = mujoco
-        self.model = model
-        self.path = Path(path)
-        self.every = max(int(every), 1)
-        self.step = 0
-        self.frames = []
-        self.width = int(width)
-        self.height = int(height)
-        self.synchronize_sim_time = bool(synchronize_sim_time)
-        self.frame_interval_seconds = recording_frame_interval_seconds(
-            float(model.opt.timestep),
-            self.every,
-            self.synchronize_sim_time,
-        )
-        self.frame_duration_ms = 1000.0 * self.frame_interval_seconds
-        self.simulation_time_origin: float | None = None
-        self.started_at = time.perf_counter()
-        self.latest_stage = "initializing"
-        self.latest_stage_fields: dict[str, object] = {}
-        self.sticky_fields: dict[str, object] = {}
-        self.last_data = None
-        # Decision-only holds make labels readable but invent video duration
-        # without advancing MuJoCo. Simulation-time recordings therefore keep
-        # stage state for the next physical frame and append no synthetic hold.
-        # 纯决策静帧便于阅读文字，却会在 MuJoCo 未前进时增加视频时长；仿真
-        # 时间同步模式只保存阶段状态，等待下一张真实物理帧再显示。
-        self.stage_snapshot_repeats = 0 if self.synchronize_sim_time else 4
-        self.show_point_cloud = bool(show_point_cloud)
-        self.point_cloud_panel: np.ndarray | None = None
-        self.point_cloud_panel_width = max(190, min(280, int(self.width * 0.44)))
-        self.point_cloud_panel_height = max(145, min(210, int(self.height * 0.44)))
-        self.robot_body_ids = _robot_body_ids_for_video(model)
-        self.renderer = mujoco.Renderer(model, height, width)
-        self.camera = mujoco.MjvCamera()
-        self.camera.type = mujoco.mjtCamera.mjCAMERA_FREE
-        self.camera.lookat[:] = cfg.GUI_VIEWER_LOOKAT
-        self.camera.distance = cfg.GUI_VIEWER_DISTANCE
-        self.camera.azimuth = cfg.GUI_VIEWER_AZIMUTH
-        self.camera.elevation = cfg.GUI_VIEWER_ELEVATION
-        self.opt = mujoco.MjvOption()
-        if show_collision:
-            self.opt.geomgroup[3] = 1
-
-    def update_stage(self, stage: str, fields: dict[str, object] | None = None) -> None:
-        """Persist the latest workflow event for all subsequent video frames.
-
-        English contract / 英文契约:
-            Purpose: retain the latest workflow event and preserve an otherwise
-                motionless decision stage as a short video snapshot.
-            Inputs: stage label and optional terminal-log fields.
-            Output: ``None``.
-            Side effects: updates recorder-local text state and may append
-                display-only hold frames after recording has started.
-
-        中文契约：
-            用途：保存最新工作流事件，并把无后续运动的决策阶段保留为短静帧。
-            输入：阶段名称及可选终端日志字段。
-            输出：``None``。
-            副作用：更新录像器内部文字状态；录像开始后可能追加只读静帧。
-        """
-
-        self.latest_stage = str(stage)
-        self.latest_stage_fields = dict(fields or {})
-        for key in ("case", "cycle", "attempt", "candidate", "blocker"):
-            if key in self.latest_stage_fields:
-                self.sticky_fields[key] = self.latest_stage_fields[key]
-        # A decision-only stage may have no following simulation step. Preserve
-        # a short readable snapshot so stages such as final exposure audit do
-        # not disappear between two motion sequences.
-        # 纯决策阶段后面可能没有仿真步；保留短暂静帧，避免“暴露成功”等
-        # 阶段在两段运动之间一闪而过或完全没有进入录像。
-        if self.last_data is not None and self.stage_snapshot_repeats > 0:
-            self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
-
-    def update_point_cloud(
-        self,
-        scan: dict[str, object],
-        *,
-        view_name: str = "",
-        view_count: int = 0,
-    ) -> None:
-        """Refresh the cached observed-environment panel after one RGB-D scan.
-
-        English contract / 英文契约:
-            Purpose: rebuild the lightweight panel only when perception changes.
-            Inputs: merged observation dictionary and latest view metadata.
-            Output: ``None``.
-            Side effects: replaces the recorder-local panel and may append a
-                short frame snapshot; it does not change planning state.
-
-        中文契约：
-            用途：仅在感知结果变化时重建轻量点云面板。
-            输入：融合观测字典和最新视角元数据。
-            输出：``None``。
-            副作用：替换录像器内部面板并可追加短静帧，不改变规划状态。
-        """
-
-        if not self.show_point_cloud:
-            return
-        self.point_cloud_panel = point_cloud_overlay.build_observed_cloud_panel(
-            scan,
-            width=self.point_cloud_panel_width,
-            height=self.point_cloud_panel_height,
-            view_name=view_name,
-            view_count=view_count,
-        )
-        if self.last_data is not None and self.stage_snapshot_repeats > 0:
-            self._append_frame(self.last_data, None, repeat=self.stage_snapshot_repeats)
-
-    def _status_overlay(self, data, overlay=None) -> dict[str, object]:
-        """Merge global episode state with an existing scan/push/grasp overlay.
-
-        English contract / 英文契约:
-            Purpose: merge whole-episode stage context and per-frame collision
-                audit with an existing scan, push, or grasp overlay.
-            Inputs: current MuJoCo data and optional existing overlay.
-            Output: a new overlay dictionary capped to 18 readable status lines.
-            Side effects: none; the input overlay is not modified.
-
-        中文契约：
-            用途：在保留扫描、清障或抓取叠加层的同时，加入整回合阶段上下文
-                和逐帧碰撞审计。
-            输入：当前 MuJoCo data 和可选既有 overlay。
-            输出：最多包含 18 行可读状态的新 overlay 字典。
-            副作用：无，不修改输入 overlay。
-        """
-
-        # ``_overlay_dict(None)`` intentionally returns the historical
-        # pregrasp overlay for old call sites. A recorder stage snapshot has no
-        # geometry overlay, so treating None as an empty dictionary prevents
-        # that compatibility default from overwriting the real workflow stage.
-        # 旧调用中 ``None`` 会兼容性地变成 pregrasp；录像阶段静帧没有几何
-        # overlay，必须按空字典处理，避免错误覆盖真实阶段名称。
-        info = {} if overlay is None else dict(_overlay_dict(overlay))
-        active_stage = str(info.get("stage") or self.latest_stage)
-        lines = [f"STAGE | {active_stage.upper()}"]
-        if self.sticky_fields:
-            context = "  ".join(
-                f"{key}={_video_value(value, 24)}"
-                for key, value in self.sticky_fields.items()
-            )
-            lines.append(context)
-        if bool(getattr(self, "synchronize_sim_time", False)):
-            frame_interval = float(getattr(self, "frame_interval_seconds", 0.060))
-            video_time = (len(self.frames) + 1) * frame_interval
-            origin = getattr(self, "simulation_time_origin", None)
-            sim_elapsed = (
-                video_time
-                if origin is None
-                else max(float(data.time) - float(origin), 0.0)
-            )
-            lines.append(
-                f"time: sim={sim_elapsed:.2f}s"
-                f"  video={video_time:.2f}s  frame={len(self.frames) + 1}"
-            )
-        else:
-            lines.append(
-                f"time: wall={time.perf_counter() - self.started_at:.1f}s"
-                f"  sim={float(data.time):.2f}s  frame={len(self.frames) + 1}"
-            )
-        lines.extend(video_collision_status_lines(self.model, data, self.robot_body_ids))
-        if self.latest_stage != active_stage:
-            lines.append(f"event: {self.latest_stage}")
-        for key, value in list(self.latest_stage_fields.items())[:6]:
-            if key in self.sticky_fields and self.sticky_fields[key] == value:
-                continue
-            lines.append(f"{key}: {_video_value(value)}")
-
-        existing = [str(line) for line in info.get("status_lines", []) if str(line)]
-        for line in existing:
-            if line not in lines:
-                lines.append(line)
-        info["stage"] = active_stage
-        info["status_lines"] = lines[:18]
-        return info
-
-    def _append_frame(self, data, overlay=None, repeat: int = 1) -> None:
-        """Render one owned frame and append optional hold-frame copies.
-
-        English contract / 英文契约:
-            Purpose: render one annotated RGB frame and optional readable holds.
-            Inputs: current MuJoCo data, optional overlay, and repeat count.
-            Output: ``None``.
-            Side effects: renders the scene and appends owned RGB copies to the
-                recorder queue.
-
-        中文契约：
-            用途：渲染一帧带注释 RGB 图像，并按需复制为可读停留帧。
-            输入：当前 MuJoCo data、可选 overlay 和重复帧数。
-            输出：``None``。
-            副作用：渲染场景并把独立 RGB 帧加入录像队列。
-        """
-
-        status_overlay = self._status_overlay(data, overlay)
-        self.renderer.update_scene(data, camera=self.camera, scene_option=self.opt)
-        draw_scene_overlay(self.mujoco, self, status_overlay, reset=False)
-        frame = point_cloud_overlay.composite_observed_cloud_panel(
-            self.renderer.render().copy(),
-            self.point_cloud_panel if self.show_point_cloud else None,
-        )
-        frame = burn_status_lines(frame, status_overlay)
-        self.frames.append(frame)
-        for _ in range(max(int(repeat), 1) - 1):
-            self.frames.append(frame.copy())
-
-    @property
-    def user_scn(self):
-        """Implement the module's user scn operation.
-
-        实现本模块的`user``scn`功能。
-
-        English contract / 英文契约:
-            Purpose: ``OffscreenRecorder.user_scn`` implements the user scn step.
-            Inputs: ``self``.
-            Output: Returns explicit-path values shaped as: computed value.
-            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
-            Side effects: no direct external-state write was detected.
-
-        中文契约：
-            用途：``OffscreenRecorder.user_scn`` 实现`user``scn`步骤。
-            输入：``self``。
-            输出：返回显式路径产生的值，形式为：计算值。
-            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
-            副作用：未检测到直接外部状态写入。
-        """
-        return self.renderer.scene
-
-    def is_running(self) -> bool:
-        """Implement the module's is running operation.
-
-        实现本模块的`is``running`功能。
-
-        English contract / 英文契约:
-            Purpose: ``OffscreenRecorder.is_running`` implements the is running step.
-            Inputs: ``self``.
-            Output: Returns ``bool``.
-            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
-            Side effects: no direct external-state write was detected.
-
-        中文契约：
-            用途：``OffscreenRecorder.is_running`` 实现`is``running`步骤。
-            输入：``self``。
-            输出：返回 ``bool``。
-            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
-            副作用：未检测到直接外部状态写入。
-        """
-        return True
-
-    def capture(self, data, overlay=None) -> bool:
-        """Implement the module's capture operation.
-
-        实现本模块的`capture`功能。
-
-        English contract / 英文契约:
-            Purpose: ``OffscreenRecorder.capture`` implements the capture step.
-            Inputs: ``self``, ``data``, ``overlay``.
-            Output: Returns ``bool``.
-            Flow: directly calls ``self.renderer.update_scene``, ``draw_scene_overlay``, ``self.renderer.render().copy``, ``self.renderer.render``, ``self.frames.append``, ``burn_status_lines``; contains 2 decision/iteration nodes.
-            Side effects: may update mutable inputs or runtime objects.
-
-        中文契约：
-            用途：``OffscreenRecorder.capture`` 实现`capture`步骤。
-            输入：``self``、``data``、``overlay``。
-            输出：返回 ``bool``。
-            流程：直接调用 ``self.renderer.update_scene``、``draw_scene_overlay``、``self.renderer.render().copy``、``self.renderer.render``、``self.frames.append``、``burn_status_lines``；包含 2 个判断或循环节点。
-            副作用：可能更新可变输入或运行时对象。
-        """
-        self.last_data = data
-        self.step += 1
-        if self.step % self.every:
-            return True
-        if self.synchronize_sim_time and self.simulation_time_origin is None:
-            # The first captured frame follows ``every`` physical steps. Make
-            # its elapsed simulation time equal one encoded frame interval.
-            # 第一张录像帧已经经过 ``every`` 个物理步，因此把时间原点设在
-            # 该区间之前，使首帧的 sim 与 video 都从一个帧间隔开始。
-            self.simulation_time_origin = (
-                float(data.time) - self.frame_interval_seconds
-            )
-        self._append_frame(data, overlay)
-        return True
-
-    def close(self) -> None:
-        """Implement the module's close operation.
-
-        实现本模块的闭合功能。
-
-        English contract / 英文契约:
-            Purpose: ``OffscreenRecorder.close`` implements the close step.
-            Inputs: ``self``.
-            Output: Returns ``None``.
-            Flow: directly calls ``self.path.parent.mkdir``, ``self.path.suffix.lower``, ``str``, ``subprocess.Popen``, ``process.stdin.write``, ``np.asarray(frame, dtype=np.uint8).tobytes``; contains 4 decision/iteration nodes.
-            Side effects: may perform file or serialization I/O.
-
-        中文契约：
-            用途：``OffscreenRecorder.close`` 实现闭合步骤。
-            输入：``self``。
-            输出：返回 ``None``。
-            流程：直接调用 ``self.path.parent.mkdir``、``self.path.suffix.lower``、``str``、``subprocess.Popen``、``process.stdin.write``、``np.asarray(frame, dtype=np.uint8).tobytes``；包含 4 个判断或循环节点。
-            副作用：可能执行文件或序列化 I/O。
-        """
-        if not self.frames:
-            return
-
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.suffix.lower() == ".mp4":
-            import subprocess
-
-            command = [
-                "ffmpeg",
-                "-y",
-                "-loglevel",
-                "error",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgb24",
-                "-s:v",
-                f"{self.width}x{self.height}",
-                "-r",
-                f"{1.0 / self.frame_interval_seconds:.6f}",
-                "-i",
-                "-",
-                "-an",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                str(self.path),
-            ]
-            process = subprocess.Popen(command, stdin=subprocess.PIPE)
-            assert process.stdin is not None
-            for frame in self.frames:
-                process.stdin.write(np.asarray(frame, dtype=np.uint8).tobytes())
-            process.stdin.close()
-            if process.wait() != 0:
-                raise RuntimeError(f"ffmpeg failed to write {self.path}")
-            self.renderer.close()
-            return
-
-        from PIL import Image
-
-        imgs = [Image.fromarray(frame) for frame in self.frames]
-        imgs[0].save(
-            self.path,
-            save_all=True,
-            append_images=imgs[1:],
-            duration=self.frame_duration_ms,
-            loop=0,
-            optimize=True,
-        )
-        self.renderer.close()
-
-
 def sync_viewer(viewer, mujoco=None, overlay=None, data=None) -> bool:
     """Implement the module's sync viewer operation.
 
@@ -2924,6 +2709,7 @@ def _select_live_grasp_option(
     preferred_jaw: np.ndarray | None,
     fixed_site_id: int,
     gripper_body_id: int,
+    obstacle_occupancies=(),
 ) -> tuple[_LiveGraspOption | None, dict[str, object] | None]:
     """Choose and validate one jaw/IK option without moving the live robot.
 
@@ -3007,6 +2793,13 @@ def _select_live_grasp_option(
             q_grasp,
             target_points,
             jaw,
+            obstacle_occupancies,
+            allow_approach_detour=bool(
+                pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
+                and pre_rot <= 0.40
+                and grasp_err <= cfg.GEOMETRIC_GRASP_MAX_ERR
+                and grasp_rot <= 0.40
+            ),
         )
         option_feasible = bool(
             pre_err <= cfg.GEOMETRIC_PREGRASP_MAX_ERR
@@ -3354,6 +3147,7 @@ def _attempt_candidate_live(
     latch_grasp: bool = False,
     preclose_extra_geom_ids: set[int] | list[int] | None = None,
     preclose_extra_max_penetration: float = 0.0,
+    obstacle_occupancies=(),
 ) -> tuple[bool, dict[str, object]]:
     """Implement the module's attempt candidate live operation.
 
@@ -3447,6 +3241,7 @@ def _attempt_candidate_live(
         preferred_jaw=preferred_jaw,
         fixed_site_id=fixed_site_id,
         gripper_body_id=gripper_body_id,
+        obstacle_occupancies=obstacle_occupancies,
     )
     if failure is not None:
         return False, failure
@@ -3466,6 +3261,10 @@ def _attempt_candidate_live(
     emit(
         "grasp preflight",
         path_safe=True,
+        route_mode=str(preflight["path"].get("route_mode", "direct")),
+        route_waypoints=max(len(preflight["path"].get("route_qposes", ())) - 1, 1),
+        route_cost=float(preflight["path"].get("route_cost", 0.0)),
+        route_explored_nodes=int(preflight["path"].get("route_explored_nodes", 0)),
         bilateral=True,
         closure_q=float(preflight["closure"]["closure_q"]),
         closure_aperture=float(preflight["closure"]["closure_aperture"]),
@@ -3492,13 +3291,28 @@ def _attempt_candidate_live(
         emit=emit,
     )
 
-    emit("pregrasp", pre_err=pre_err, grasp_err=grasp_err)
-    contacts = move_to(
-        mujoco, model, data, q_pre, viewer=viewer, overlay=overlay,
-        guard=lambda: audit.guard("pregrasp"),
-    )
-    if contacts:
-        return audit.failure("pregrasp", contacts)
+    route_qposes = tuple(preflight["path"].get("route_qposes", ()))
+    route_targets = route_qposes[1:] if len(route_qposes) >= 2 else (q_pre,)
+    route_mode = str(preflight["path"].get("route_mode", "direct"))
+    for route_index, route_target in enumerate(route_targets, start=1):
+        emit(
+            "pregrasp",
+            pre_err=pre_err,
+            grasp_err=grasp_err,
+            route_mode=route_mode,
+            route_waypoint=f"{route_index}/{len(route_targets)}",
+        )
+        contacts = move_to(
+            mujoco,
+            model,
+            data,
+            route_target,
+            viewer=viewer,
+            overlay=overlay,
+            guard=lambda: audit.guard("pregrasp"),
+        )
+        if contacts:
+            return audit.failure("pregrasp", contacts)
     contacts = settle(
         mujoco, model, data, 80, viewer=viewer, overlay=overlay,
         guard=lambda: audit.guard("pregrasp_settle"),
@@ -3658,6 +3472,12 @@ def _attempt_candidate_live(
         "required_lift": required_lift,
         "observed_target_height": observed_target_height,
         "preflight_path_safe": True,
+        "preflight_route_mode": route_mode,
+        "preflight_route_waypoints": len(route_targets),
+        "preflight_route_cost": float(preflight["path"].get("route_cost", 0.0)),
+        "preflight_route_explored_nodes": int(
+            preflight["path"].get("route_explored_nodes", 0)
+        ),
         "preflight_closure_feasible": True,
         "preflight_closure_q": float(preflight["closure"]["closure_q"]),
         "preflight_closure_aperture": float(preflight["closure"]["closure_aperture"]),

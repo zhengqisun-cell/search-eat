@@ -20,6 +20,7 @@ import numpy as np
 import config as cfg
 import clutter_perception
 import robot_observation
+from observed_occupancy import build_occupancy
 
 
 FACE_SPECS = (
@@ -1104,6 +1105,130 @@ def known_target_vantage_specs(
     ]
 
 
+def unobstructed_target_completion_specs(
+    target_center: np.ndarray,
+    camera_position: np.ndarray,
+) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """Generate distinct target views after surrounding clutter is cleared.
+
+    Inputs / 输入:
+        Target centre from fused RGB-D points and the current wrist-camera
+        position from robot kinematics. No object pose truth is accepted.
+        由 RGB-D 融合点估计的目标中心，以及机器人运动学给出的
+        当前腕部相机位置。
+
+    Outputs / 输出:
+        Three ``(name, camera_position, look_at)`` candidates around the
+        observed target. The shared IK and route guards decide executability.
+        返回三个目标周围的候选视角；是否可执行仍由共享 IK 和
+        整臂路线安全检查决定。
+    """
+
+    target = np.asarray(target_center, dtype=np.float64)
+    camera = np.asarray(camera_position, dtype=np.float64)
+    if target.shape != (3,) or camera.shape != (3,):
+        return []
+    radial = camera[:2] - target[:2]
+    distance = float(np.linalg.norm(radial))
+    if distance <= 1e-6:
+        radial = np.array([-1.0, 0.0], dtype=np.float64)
+        distance = 0.12
+    else:
+        radial /= distance
+    tangent = np.array([-radial[1], radial[0]], dtype=np.float64)
+    radius = float(np.clip(distance, 0.10, 0.18))
+    side_offset = 0.045
+    side_z = max(float(target[2]) + 0.105, 0.185)
+    over_z = max(float(target[2]) + 0.145, 0.220)
+    base_xy = target[:2] + radial * radius
+    look_at = target.copy()
+    return [
+        (
+            "completion_left",
+            np.array(
+                [
+                    base_xy[0] + tangent[0] * side_offset,
+                    base_xy[1] + tangent[1] * side_offset,
+                    side_z,
+                ],
+                dtype=np.float64,
+            ),
+            look_at,
+        ),
+        (
+            "completion_right",
+            np.array(
+                [
+                    base_xy[0] - tangent[0] * side_offset,
+                    base_xy[1] - tangent[1] * side_offset,
+                    side_z,
+                ],
+                dtype=np.float64,
+            ),
+            look_at,
+        ),
+        (
+            "completion_over",
+            np.array(
+                [
+                    target[0] + radial[0] * 0.045,
+                    target[1] + radial[1] * 0.045,
+                    over_z,
+                ],
+                dtype=np.float64,
+            ),
+            look_at,
+        ),
+    ]
+
+
+def _blocker_shadow_reference_camera(
+    scan: dict[str, object],
+    blocker_name: str,
+    fallback_camera_position: np.ndarray,
+) -> tuple[np.ndarray, str]:
+    """Return the stable RGB-D view that first established one blocker.
+
+    Inputs / 输入:
+        A fused scan, one public segmentation-derived blocker name, and a
+        fallback wrist-camera position for legacy scans without view records.
+        融合扫描、由分割得到的障碍名称，以及旧扫描缺少逐视角记录时使用的
+        回退相机位置。
+
+    Outputs / 输出:
+        ``(camera_position, source_view_name)``. The reference depends on
+        retained RGB-D provenance, not on where the robot happens to stop after
+        the survey. / 返回相机位置和来源视角名；参考方向来自 RGB-D 历史，
+        不依赖普查结束时机械臂恰好停留的位置。
+    """
+
+    blocker_name = str(blocker_name)
+    raw_views = tuple(scan.get("_raw_view_outputs", ()) or ())
+    for index, view in enumerate(raw_views):
+        camera = np.asarray(view.get("camera_position", np.empty(0)), dtype=np.float64)
+        if camera.shape != (3,) or not np.all(np.isfinite(camera)):
+            continue
+        for blocker in view.get("clutter", ()) or ():
+            if str(getattr(blocker, "name", "")) == blocker_name:
+                return camera.copy(), str(
+                    view.get("source_view_name", view.get("name", f"view_{index}"))
+                )
+
+    for index, view in enumerate(scan.get("views", ()) or ()):
+        if blocker_name not in {str(name) for name in view.get("clutter_names", ())}:
+            continue
+        camera = np.asarray(view.get("camera_position", np.empty(0)), dtype=np.float64)
+        if camera.shape == (3,) and np.all(np.isfinite(camera)):
+            return camera.copy(), str(
+                view.get("source_view_name", view.get("name", f"view_{index}"))
+            )
+
+    fallback = np.asarray(fallback_camera_position, dtype=np.float64).reshape(-1)
+    if len(fallback) < 3 or not np.all(np.isfinite(fallback[:3])):
+        raise ValueError("target-search fallback camera must contain three finite values")
+    return fallback[:3].copy(), "current_camera_fallback"
+
+
 def target_search_hypotheses(
     scan: dict[str, object],
     camera_position: np.ndarray,
@@ -1136,7 +1261,6 @@ def target_search_hypotheses(
         副作用：可能更新可变输入或运行时对象。
     """
 
-    camera = np.asarray(camera_position, dtype=np.float64)
     records: list[dict[str, object]] = []
     platform_top = float(getattr(cfg, "PLAT_TOP", 0.05))
     for blocker in scan.get("clutter", []) or []:
@@ -1145,6 +1269,12 @@ def target_search_hypotheses(
         if mins.shape != (3,) or maxs.shape != (3,):
             continue
         center = (mins + maxs) / 2.0
+        blocker_name = str(getattr(blocker, "name", "unknown"))
+        camera, reference_view_name = _blocker_shadow_reference_camera(
+            scan,
+            blocker_name,
+            camera_position,
+        )
         away = center[:2] - camera[:2]
         norm = float(np.linalg.norm(away))
         if norm <= 1e-9:
@@ -1159,8 +1289,6 @@ def target_search_hypotheses(
         lateral_span = tangent_half + 0.030
         depth_center = 0.5 * (shadow_near + shadow_far)
         depth_half = 0.5 * (shadow_far - shadow_near)
-        blocker_name = str(getattr(blocker, "name", "unknown"))
-
         # Overlapping cells avoid committing to one privileged target center.
         # Their union is the full geometric shadow behind the observed blocker.
         for side_name, side_fraction in (("left", -0.62), ("center", 0.0), ("right", 0.62)):
@@ -1199,6 +1327,8 @@ def target_search_hypotheses(
                     "viewpoint_side": float(np.sign(side_fraction)),
                     "shadow_near": float(shadow_near),
                     "shadow_far": float(shadow_far),
+                    "reference_camera_position": camera.copy(),
+                    "reference_view_name": reference_view_name,
                 }
             )
     return records
@@ -1416,6 +1546,552 @@ def camera_pose_ik(
     return q, position_error, angular_error
 
 
+def _blocker_view_geometry_records(
+    scan: dict[str, object],
+    blocker_name: str,
+) -> list[dict[str, object]]:
+    """Summarize one blocker's geometry independently in every RGB-D view.
+
+    Inputs / 输入:
+        The merged scan and a segmentation-derived blocker name. Raw view
+        points remain in world coordinates and no simulator body pose is read.
+        融合扫描与分割得到的障碍名称；只读世界坐标观测点，
+        不读取仿真物体位姿真值。
+
+    Outputs / 输出:
+        One robust center, sorted XY footprint extent, vertical extent, major
+        XY axis, and aspect ratio per source view. Sparse views are omitted.
+        每个有效视角的稳健中心、XY 尺寸、高度、长轴和长宽比；
+        过于稀疏的视角不参与一致性判断。
+    """
+
+    records: list[dict[str, object]] = []
+    for view_index, view in enumerate(scan.get("_raw_view_outputs", []) or []):
+        if not isinstance(view, dict):
+            continue
+        source_name = str(
+            view.get("source_view_name", view.get("name", f"view_{view_index}"))
+        )
+        for item in view.get("clutter", []) or []:
+            item_name = (
+                str(item.get("name", ""))
+                if isinstance(item, dict)
+                else str(getattr(item, "name", ""))
+            )
+            if item_name != str(blocker_name):
+                continue
+            raw_points = (
+                item.get("points", np.empty((0, 3)))
+                if isinstance(item, dict)
+                else getattr(item, "points", np.empty((0, 3)))
+            )
+            points = np.asarray(raw_points, dtype=np.float64).reshape(-1, 3)
+            points = points[np.all(np.isfinite(points), axis=1)]
+            if len(points) < 8:
+                continue
+
+            center = np.median(points, axis=0)
+            centered_xy = points[:, :2] - center[:2]
+            covariance = centered_xy.T @ centered_xy / max(len(points) - 1, 1)
+            eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+            order = np.argsort(eigenvalues)[::-1]
+            axes = eigenvectors[:, order]
+            if float(np.linalg.det(axes)) < 0.0:
+                axes[:, 1] *= -1.0
+            local_xy = centered_xy @ axes
+            low_xy, high_xy = np.percentile(local_xy, [2.0, 98.0], axis=0)
+            extent_xy = np.maximum(
+                high_xy - low_xy,
+                float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004)),
+            )
+            if extent_xy[1] > extent_xy[0]:
+                extent_xy = extent_xy[::-1]
+                axes = axes[:, [1, 0]]
+                axes[:, 1] *= -1.0
+            low_z, high_z = np.percentile(points[:, 2], [2.0, 98.0])
+            records.append(
+                {
+                    "source_view_name": source_name,
+                    "center": center,
+                    "extent_xy": np.asarray(extent_xy, dtype=np.float64),
+                    "extent_z": max(
+                        float(high_z - low_z),
+                        float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004)),
+                    ),
+                    "major_axis_xy": np.asarray(axes[:, 0], dtype=np.float64),
+                    "aspect_ratio": float(
+                        extent_xy[0] / max(float(extent_xy[1]), 1e-9)
+                    ),
+                    "point_count": int(len(points)),
+                    "points": points,
+                }
+            )
+    return records
+
+
+def _voxel_component_summary(occupancy) -> dict[str, object]:
+    """Measure disconnected regions in one suspicious fused voxel cloud.
+
+    The check uses a two-voxel Chebyshev neighborhood. It is intentionally
+    called only after a cross-view span disagreement, so ordinary visibility
+    gaps on a valid object do not add cost or reject geometry by themselves.
+    检查使用两个体素的 Chebyshev 邻域，且只在跨视角跨度异常
+    时执行；正常遮挡造成的表面空洞不会单独触发拒绝。
+    """
+
+    indices = np.asarray(occupancy.voxel_indices, dtype=np.int64).reshape(-1, 3)
+    count = int(len(indices))
+    if count == 0:
+        return {
+            "component_check_performed": True,
+            "voxel_component_count": 0,
+            "significant_component_count": 0,
+            "largest_component_ratio": 0.0,
+        }
+
+    parent = list(range(count))
+
+    def find(index: int) -> int:
+        """Return the component root with path compression. / 返回连通分量根节点并压缩路径。"""
+
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(first: int, second: int) -> None:
+        """Merge two voxel components. / 合并两个体素连通分量。"""
+
+        first_root, second_root = find(first), find(second)
+        if first_root != second_root:
+            parent[second_root] = first_root
+
+    by_key = {tuple(int(value) for value in key): index for index, key in enumerate(indices)}
+    offsets = [
+        (dx, dy, dz)
+        for dx in range(-2, 3)
+        for dy in range(-2, 3)
+        for dz in range(-2, 3)
+        if (dx, dy, dz) != (0, 0, 0)
+    ]
+    for index, key_array in enumerate(indices):
+        key = tuple(int(value) for value in key_array)
+        for offset in offsets:
+            neighbor = by_key.get(
+                (key[0] + offset[0], key[1] + offset[1], key[2] + offset[2])
+            )
+            if neighbor is not None and neighbor > index:
+                union(index, neighbor)
+
+    sizes: dict[int, int] = {}
+    for index in range(count):
+        root = find(index)
+        sizes[root] = sizes.get(root, 0) + 1
+    ordered_sizes = sorted(sizes.values(), reverse=True)
+    significant_minimum = max(3, int(np.ceil(0.05 * count)))
+    significant_count = sum(size >= significant_minimum for size in ordered_sizes)
+    return {
+        "component_check_performed": True,
+        "voxel_component_count": int(len(ordered_sizes)),
+        "significant_component_count": int(significant_count),
+        "largest_component_ratio": float(ordered_sizes[0] / count),
+    }
+
+
+def _cumulative_obb_convergence(
+    occupancy,
+    view_records: Sequence[dict[str, object]],
+) -> dict[str, object]:
+    """Compare the fused OBB before and after the newest distinct observation.
+
+    Inputs / 输入:
+        Final observation-only occupancy and ordered per-view point records.
+        最终纯观测占用和按拍摄顺序排列的逐视角点云。
+    Outputs / 输出:
+        Center, size, and identifiable-yaw changes caused by the newest view.
+        返回最新视角加入前后 OBB 的中心、尺寸和可辨识方向变化。
+
+    Repeated captures with the same source name replace older evidence. The
+    comparison uses no fixed view-count target and no object truth.
+    同名重拍只保留最新证据；判断不要求固定视角数，也不读取物体真值。
+    """
+
+    distinct: dict[str, dict[str, object]] = {}
+    for record in view_records:
+        distinct[str(record["source_view_name"])] = record
+    records = list(distinct.values())
+    base = {
+        "obb_convergence_available": len(records) >= 2,
+        "obb_converged": False,
+        "obb_center_shift_m": None,
+        "obb_center_shift_ratio": None,
+        "obb_size_change_ratio": None,
+        "obb_yaw_change_deg": None,
+        "obb_yaw_change_observable": False,
+    }
+    if len(records) < 2:
+        return base
+
+    previous_points = np.vstack(
+        [np.asarray(record["points"], dtype=np.float64) for record in records[:-1]]
+    )
+    previous = build_occupancy(
+        str(occupancy.name),
+        previous_points,
+        source_views=[str(record["source_view_name"]) for record in records[:-1]],
+        voxel_size=float(occupancy.voxel_size),
+        min_points=8,
+        support_plane_z=float(occupancy.z_range[0]),
+    )
+    current_center = np.asarray(occupancy.center, dtype=np.float64)
+    previous_center = np.asarray(previous.center, dtype=np.float64)
+    center_shift = float(np.linalg.norm(current_center - previous_center))
+    footprint_radius = max(
+        float(np.linalg.norm(np.asarray(occupancy.obb_half_xy, dtype=np.float64))),
+        float(occupancy.voxel_size),
+    )
+    center_shift_ratio = center_shift / footprint_radius
+
+    current_size = np.array(
+        [
+            2.0 * float(occupancy.obb_half_xy[0]),
+            2.0 * float(occupancy.obb_half_xy[1]),
+            float(np.ptp(occupancy.z_range)),
+        ],
+        dtype=np.float64,
+    )
+    previous_size = np.array(
+        [
+            2.0 * float(previous.obb_half_xy[0]),
+            2.0 * float(previous.obb_half_xy[1]),
+            float(np.ptp(previous.z_range)),
+        ],
+        dtype=np.float64,
+    )
+    size_change_ratio = float(
+        np.max(
+            np.abs(current_size - previous_size)
+            / np.maximum(current_size, float(occupancy.voxel_size))
+        )
+    )
+
+    minimum_axis_aspect = float(cfg.PREPUSH_BLOCKER_MIN_AXIS_ASPECT_RATIO)
+    current_aspect = float(
+        occupancy.obb_half_xy[0] / max(float(occupancy.obb_half_xy[1]), 1e-9)
+    )
+    previous_aspect = float(
+        previous.obb_half_xy[0] / max(float(previous.obb_half_xy[1]), 1e-9)
+    )
+    yaw_observable = bool(
+        current_aspect >= minimum_axis_aspect
+        and previous_aspect >= minimum_axis_aspect
+    )
+    yaw_change = 0.0
+    if yaw_observable:
+        current_axis = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)[:, 0]
+        previous_axis = np.asarray(previous.obb_axes_xy, dtype=np.float64)[:, 0]
+        cosine = float(np.clip(abs(np.dot(current_axis, previous_axis)), 0.0, 1.0))
+        yaw_change = float(np.rad2deg(np.arccos(cosine)))
+
+    converged = bool(
+        center_shift_ratio <= float(cfg.PREPUSH_OBB_MAX_CENTER_SHIFT_RATIO)
+        and size_change_ratio <= float(cfg.PREPUSH_OBB_MAX_SIZE_CHANGE_RATIO)
+        and (
+            not yaw_observable
+            or yaw_change <= float(cfg.PREPUSH_OBB_MAX_YAW_CHANGE_DEG)
+        )
+    )
+    return {
+        **base,
+        "obb_converged": converged,
+        "obb_center_shift_m": center_shift,
+        "obb_center_shift_ratio": float(center_shift_ratio),
+        "obb_size_change_ratio": size_change_ratio,
+        "obb_yaw_change_deg": yaw_change,
+        "obb_yaw_change_observable": yaw_observable,
+    }
+
+
+def _obb_surface_fit(occupancy) -> dict[str, object]:
+    """Measure how closely observed voxels lie on the six fitted OBB faces.
+
+    Inputs / 输入:
+        Fused occupancy voxels and its observation-derived OBB.
+        融合占用体素及其纯观测 OBB。
+    Outputs / 输出:
+        Median/P90 nearest-face residual and supported-point ratio.
+        返回点到最近盒面的中位/P90 残差及受表面支持的点比例。
+    """
+
+    points = np.asarray(occupancy.voxel_points, dtype=np.float64).reshape(-1, 3)
+    base = {
+        "obb_surface_fit_available": len(points) >= 8,
+        "obb_surface_fit": False,
+        "obb_surface_residual_median_m": None,
+        "obb_surface_residual_p90_m": None,
+        "obb_surface_support_ratio": 0.0,
+    }
+    if len(points) < 8:
+        return base
+
+    local_xy = (
+        points[:, :2] - np.asarray(occupancy.obb_center_xy, dtype=np.float64)
+    ) @ np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+    half_xy = np.asarray(occupancy.obb_half_xy, dtype=np.float64)
+    z_min, z_max = (float(value) for value in occupancy.z_range)
+    distances = np.column_stack(
+        [
+            np.abs(local_xy[:, 0] + half_xy[0]),
+            np.abs(local_xy[:, 0] - half_xy[0]),
+            np.abs(local_xy[:, 1] + half_xy[1]),
+            np.abs(local_xy[:, 1] - half_xy[1]),
+            np.abs(points[:, 2] - z_min),
+            np.abs(points[:, 2] - z_max),
+        ]
+    )
+    residual = np.min(distances, axis=1)
+    median = float(np.median(residual))
+    p90 = float(np.percentile(residual, 90.0))
+    voxel = max(float(occupancy.voxel_size), 1e-6)
+    support_band = float(cfg.PREPUSH_OBB_SURFACE_BAND_VOXELS) * voxel
+    support_ratio = float(np.mean(residual <= support_band))
+    fitted = bool(
+        p90 <= float(cfg.PREPUSH_OBB_MAX_SURFACE_P90_VOXELS) * voxel
+        and support_ratio >= float(cfg.PREPUSH_OBB_MIN_SURFACE_SUPPORT_RATIO)
+    )
+    return {
+        **base,
+        "obb_surface_fit": fitted,
+        "obb_surface_residual_median_m": median,
+        "obb_surface_residual_p90_m": p90,
+        "obb_surface_support_ratio": support_ratio,
+    }
+
+
+def _obb_expansion_support(occupancy) -> dict[str, object]:
+    """Check whether measured face segments constrain all six OBB directions.
+
+    A face is supported only when several boundary voxels span a meaningful
+    part of a tangential dimension. Isolated extrema therefore cannot close an
+    otherwise unseen side. / 只有多个边界体素覆盖足够长的切向范围时，
+    才认为该方向已被表面约束；孤立极值点不能关闭未观测方向。
+    """
+
+    points = np.asarray(occupancy.voxel_points, dtype=np.float64).reshape(-1, 3)
+    base = {
+        "obb_expansion_support_available": len(points) >= 8,
+        "obb_expansion_constrained": False,
+        "obb_unconstrained_directions": [],
+        "obb_face_support": {},
+    }
+    if len(points) < 8:
+        return base
+
+    local_xy = (
+        points[:, :2] - np.asarray(occupancy.obb_center_xy, dtype=np.float64)
+    ) @ np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+    half_xy = np.asarray(occupancy.obb_half_xy, dtype=np.float64)
+    z = points[:, 2]
+    z_min, z_max = (float(value) for value in occupancy.z_range)
+    z_extent = max(z_max - z_min, float(occupancy.voxel_size))
+    voxel = max(float(occupancy.voxel_size), 1e-6)
+    band = float(cfg.PREPUSH_OBB_SURFACE_BAND_VOXELS) * voxel
+    minimum_points = int(cfg.PREPUSH_OBB_MIN_FACE_SUPPORT_POINTS)
+    minimum_span = float(cfg.PREPUSH_OBB_MIN_FACE_SPAN_RATIO)
+
+    support: dict[str, dict[str, object]] = {}
+    for axis in (0, 1):
+        tangent = 1 - axis
+        tangent_extent = max(2.0 * float(half_xy[tangent]), voxel)
+        opposing_faces_distinct = bool(2.0 * float(half_xy[axis]) > 2.0 * band)
+        for sign, suffix in ((-1.0, "min"), (1.0, "max")):
+            boundary = sign * float(half_xy[axis])
+            mask = np.abs(local_xy[:, axis] - boundary) <= band
+            count = int(np.count_nonzero(mask))
+            tangent_ratio = (
+                float(np.ptp(local_xy[mask, tangent])) / tangent_extent
+                if count >= 2
+                else 0.0
+            )
+            vertical_ratio = (
+                float(np.ptp(z[mask])) / z_extent if count >= 2 else 0.0
+            )
+            name = f"axis_{axis}_{suffix}"
+            support[name] = {
+                "points": count,
+                "tangent_span_ratio": tangent_ratio,
+                "vertical_span_ratio": vertical_ratio,
+                "opposing_faces_distinct": opposing_faces_distinct,
+                "supported": bool(
+                    opposing_faces_distinct
+                    and count >= minimum_points
+                    and max(tangent_ratio, vertical_ratio) >= minimum_span
+                ),
+            }
+
+    # Raw segmented surface samples retain the support-edge points that robust
+    # percentile clipping may remove by floating-point roundoff. They are used
+    # only to prove a fitted Z face, never to refit or enlarge the OBB.
+    # 原始分割表面保留稳健分位裁剪可能因浮点误差删除的支撑边缘点；
+    # 此处只用于证明既有 Z 盒面，不会据此重新拟合或扩大 OBB。
+    vertical_points = np.asarray(
+        occupancy.raw_points,
+        dtype=np.float64,
+    ).reshape(-1, 3)
+    vertical_local_xy = (
+        vertical_points[:, :2]
+        - np.asarray(occupancy.obb_center_xy, dtype=np.float64)
+    ) @ np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+    for boundary, name in ((z_min, "z_min"), (z_max, "z_max")):
+        mask = np.abs(vertical_points[:, 2] - boundary) <= band
+        count = int(np.count_nonzero(mask))
+        span_ratios = [
+            (
+                float(np.ptp(vertical_local_xy[mask, axis]))
+                / max(2.0 * float(half_xy[axis]), voxel)
+                if count >= 2
+                else 0.0
+            )
+            for axis in (0, 1)
+        ]
+        support[name] = {
+            "points": count,
+            "span_ratio_axis_0": span_ratios[0],
+            "span_ratio_axis_1": span_ratios[1],
+            "supported": bool(
+                count >= minimum_points and max(span_ratios) >= minimum_span
+            ),
+        }
+
+    unconstrained = [
+        name for name, evidence in support.items() if not bool(evidence["supported"])
+    ]
+    return {
+        **base,
+        "obb_expansion_constrained": not unconstrained,
+        "obb_unconstrained_directions": unconstrained,
+        "obb_face_support": support,
+    }
+
+
+def _cross_view_geometry_consistency(
+    occupancy,
+    view_records: Sequence[dict[str, object]],
+) -> dict[str, object]:
+    """Compare fused OBB geometry with independently measured source views.
+
+    A view count below two is reported as unavailable and is left to the
+    existing source-view and angular-diversity gates. All ratios are normalized
+    by observed object size; no object-category or simulator-size prior is used.
+    少于两个有效视角时，由现有视角数和角度门控处理。所有比值
+    都用观测到的物体尺寸归一化，不使用物体类别或仿真尺寸先验。
+    """
+
+    base = {
+        "view_geometry_available": len(view_records) >= 2,
+        "view_geometry_count": int(len(view_records)),
+        "view_center_spread_m": 0.0,
+        "view_center_spread_ratio": 0.0,
+        "fused_to_view_extent_ratio": 1.0,
+        "max_view_axis_deviation_deg": 0.0,
+        "axis_consistency_views": 0,
+        "component_check_performed": False,
+        "voxel_component_count": None,
+        "significant_component_count": None,
+        "largest_component_ratio": None,
+        "geometry_anomalous": False,
+        "failed_gates": [],
+        "diagnostic_warnings": [],
+    }
+    if len(view_records) < 2:
+        return base
+
+    centers = np.asarray([record["center"] for record in view_records], dtype=np.float64)
+    median_center = np.median(centers, axis=0)
+    center_spread = float(
+        np.max(np.linalg.norm(centers[:, :2] - median_center[:2], axis=1))
+    )
+    view_extents_xy = np.asarray(
+        [record["extent_xy"] for record in view_records], dtype=np.float64
+    )
+    view_radii = np.linalg.norm(view_extents_xy * 0.5, axis=1)
+    median_radius = max(
+        float(np.median(view_radii)),
+        float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004)),
+    )
+    center_spread_ratio = center_spread / median_radius
+
+    fused_xy = np.sort(2.0 * np.asarray(occupancy.obb_half_xy, dtype=np.float64))[::-1]
+    largest_view_xy = np.maximum(
+        np.max(view_extents_xy, axis=0),
+        float(occupancy.voxel_size),
+    )
+    fused_z = max(float(np.ptp(occupancy.z_range)), float(occupancy.voxel_size))
+    largest_view_z = max(
+        max(float(record["extent_z"]) for record in view_records),
+        float(occupancy.voxel_size),
+    )
+    fused_to_view_extent_ratio = float(
+        max(np.max(fused_xy / largest_view_xy), fused_z / largest_view_z)
+    )
+
+    fused_aspect = float(fused_xy[0] / max(float(fused_xy[1]), 1e-9))
+    minimum_axis_aspect = float(cfg.PREPUSH_BLOCKER_MIN_AXIS_ASPECT_RATIO)
+    fused_axis = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)[:, 0]
+    axis_deviations = []
+    if fused_aspect >= minimum_axis_aspect:
+        for record in view_records:
+            if float(record["aspect_ratio"]) < minimum_axis_aspect:
+                continue
+            axis = np.asarray(record["major_axis_xy"], dtype=np.float64)
+            cosine = float(np.clip(abs(np.dot(fused_axis, axis)), 0.0, 1.0))
+            axis_deviations.append(float(np.rad2deg(np.arccos(cosine))))
+    max_axis_deviation = max(axis_deviations, default=0.0)
+
+    center_consistent = center_spread_ratio <= float(
+        cfg.PREPUSH_BLOCKER_MAX_VIEW_CENTER_SPREAD_RATIO
+    )
+    extent_consistent = fused_to_view_extent_ratio <= float(
+        cfg.PREPUSH_BLOCKER_MAX_FUSED_VIEW_EXTENT_RATIO
+    )
+    axis_consistent = (
+        len(axis_deviations) < 2
+        or max_axis_deviation
+        <= float(cfg.PREPUSH_BLOCKER_MAX_VIEW_AXIS_DEVIATION_DEG)
+    )
+
+    diagnostic_warnings: list[str] = []
+    if not center_consistent:
+        diagnostic_warnings.append("view_center_disagreement")
+    component_summary = {
+        "component_check_performed": False,
+        "voxel_component_count": None,
+        "significant_component_count": None,
+        "largest_component_ratio": None,
+    }
+    if not extent_consistent:
+        diagnostic_warnings.append("fused_view_extent_disagreement")
+        component_summary = _voxel_component_summary(occupancy)
+    failed_gates: list[str] = []
+    if int(component_summary["significant_component_count"] or 0) > 1:
+        failed_gates.append("disconnected_observed_geometry")
+    if not axis_consistent:
+        diagnostic_warnings.append("view_axis_disagreement")
+
+    return {
+        **base,
+        "view_center_spread_m": center_spread,
+        "view_center_spread_ratio": float(center_spread_ratio),
+        "fused_to_view_extent_ratio": fused_to_view_extent_ratio,
+        "max_view_axis_deviation_deg": float(max_axis_deviation),
+        "axis_consistency_views": int(len(axis_deviations)),
+        **component_summary,
+        "geometry_anomalous": bool(failed_gates),
+        "failed_gates": failed_gates,
+        "diagnostic_warnings": diagnostic_warnings,
+    }
+
+
 def blocker_geometry_evidence(
     scan: dict[str, object],
     blocker_name: str,
@@ -1430,11 +2106,13 @@ def blocker_geometry_evidence(
         来自拍摄时的机器人正运动学，不读取物体真值。
 
     Outputs / 输出:
-        Source-view count, largest XY bearing separation, raw/robust extent
-        discrepancy, and a single ``sufficient`` gate used only to decide
-        whether an on-demand pre-push rescan is worthwhile.
-        返回来源视角数、XY 方位最大差异、原始/稳健尺寸差异和
-        ``sufficient`` 门控，它只决定是否值得在推动前补扫。
+        Source-view count, view diversity, cross-view center/extent/axis
+        consistency, and an on-demand connected-component audit when the fused
+        span is suspicious. ``geometry_anomalous`` is a hard pre-push signal:
+        callers must refine or reject instead of planning with that OBB.
+        返回来源视角数、视角多样性、跨视角中心/尺寸/主轴一致性，
+        并在融合跨度异常时执行连通区检查。``geometry_anomalous`` 是
+        推动前硬信号：调用方必须先补扫或拒绝，不得直接使用该 OBB。
     """
 
     occupancy = dict(scan.get("occupancies", {}) or {}).get(str(blocker_name))
@@ -1484,6 +2162,14 @@ def blocker_geometry_evidence(
         float(occupancy.voxel_size),
     )
     extent_ratio = float(np.max(raw_extent / robust_extent))
+    view_records = _blocker_view_geometry_records(scan, blocker_name)
+    view_consistency = _cross_view_geometry_consistency(
+        occupancy,
+        view_records,
+    )
+    convergence = _cumulative_obb_convergence(occupancy, view_records)
+    surface_fit = _obb_surface_fit(occupancy)
+    expansion_support = _obb_expansion_support(occupancy)
     enough_views = len(source_names) >= int(cfg.PREPUSH_BLOCKER_MIN_SOURCE_VIEWS)
     enough_angle = angular_span >= np.deg2rad(
         float(cfg.PREPUSH_BLOCKER_MIN_ANGULAR_SPAN_DEG)
@@ -1491,18 +2177,57 @@ def blocker_geometry_evidence(
     stable_extent = extent_ratio <= float(
         cfg.PREPUSH_BLOCKER_MAX_RAW_ROBUST_EXTENT_RATIO
     )
-    sufficient = bool(
-        enough_views and enough_angle and stable_extent and not occupancy.uncertain
+    geometry_anomalous = bool(view_consistency["geometry_anomalous"])
+    geometry_evidence_available = bool(
+        convergence["obb_convergence_available"]
+        and surface_fit["obb_surface_fit_available"]
+        and expansion_support["obb_expansion_support_available"]
     )
-    failed_gates = []
+    geometry_sufficient = bool(
+        geometry_evidence_available
+        and convergence["obb_converged"]
+        and surface_fit["obb_surface_fit"]
+        and expansion_support["obb_expansion_constrained"]
+    )
+    legacy_geometry_sufficient = bool(
+        enough_views and enough_angle and not occupancy.uncertain
+    )
+    sufficient = bool(
+        stable_extent
+        and not geometry_anomalous
+        and (
+            geometry_sufficient
+            if geometry_evidence_available
+            else legacy_geometry_sufficient
+        )
+    )
+    failed_gates: list[str] = []
+    diagnostic_warnings: list[str] = []
     if not enough_views:
-        failed_gates.append("too_few_source_views")
+        diagnostic_warnings.append("too_few_source_views")
     if not enough_angle:
-        failed_gates.append("insufficient_angular_diversity")
+        diagnostic_warnings.append("insufficient_angular_diversity")
     if not stable_extent:
         failed_gates.append("raw_robust_extent_disagreement")
-    if occupancy.uncertain:
-        failed_gates.append("occupancy_uncertain")
+    if geometry_evidence_available:
+        if not convergence["obb_converged"]:
+            failed_gates.append("obb_not_converged")
+        if not surface_fit["obb_surface_fit"]:
+            failed_gates.append("obb_surface_fit_insufficient")
+        if not expansion_support["obb_expansion_constrained"]:
+            directions = "+".join(
+                str(item)
+                for item in expansion_support["obb_unconstrained_directions"]
+            )
+            failed_gates.append(f"obb_unconstrained_expansion:{directions}")
+    else:
+        if not enough_views:
+            failed_gates.append("too_few_source_views")
+        if not enough_angle:
+            failed_gates.append("insufficient_angular_diversity")
+        if occupancy.uncertain:
+            failed_gates.append("occupancy_uncertain")
+    failed_gates.extend(str(item) for item in view_consistency["failed_gates"])
     return {
         "blocker": str(blocker_name),
         "available": True,
@@ -1515,6 +2240,23 @@ def blocker_geometry_evidence(
         "raw_robust_extent_ratio": extent_ratio,
         "occupancy_confidence": float(occupancy.confidence),
         "occupancy_uncertain": bool(occupancy.uncertain),
+        "occupancy_uncertainty_overridden": bool(
+            occupancy.uncertain and geometry_sufficient
+        ),
+        "geometry_evidence_available": geometry_evidence_available,
+        "geometry_sufficient": geometry_sufficient,
+        "view_count_and_angle_diagnostic_only": geometry_evidence_available,
+        **view_consistency,
+        **convergence,
+        **surface_fit,
+        **expansion_support,
+        "diagnostic_warnings": [
+            *diagnostic_warnings,
+            *(
+                str(item)
+                for item in view_consistency.get("diagnostic_warnings", [])
+            ),
+        ],
     }
 
 
@@ -2039,23 +2781,25 @@ def target_search_candidate_tiers(
     )
 
 
-def target_search_endpoint_reason(
+def target_search_endpoint_metrics(
     mujoco,
     model,
     data,
     scan: dict[str, object],
     blocker_name: str,
     qpose: np.ndarray,
-) -> str | None:
-    """Validate that a routed endpoint still observes the selected shadow.
+) -> dict[str, object]:
+    """Measure the selected shadow at the route's actual endpoint.
 
     Inputs / 输入:
         Fused RGB-D scan, the blocker selected by shadow priority, and the
         route endpoint qpose. / 融合 RGB-D、按阴影收益选中的障碍及路由终点。
     Outputs / 输出:
-        ``None`` when the endpoint frames a nonzero visible part of that
-        observation-derived shadow; otherwise a stable rejection reason.
-        终点确实看到该障碍的观测阴影时返回 ``None``，否则返回拒绝原因。
+        JSON-safe metrics containing ``reason``, frustum/line-of-sight/visible
+        ratios, and ``score``. Safe-prefix endpoints are measured directly;
+        they never inherit the full candidate endpoint's optimistic score.
+        返回可序列化的拒绝原因、视锥/视线/可见比例和分数；安全前缀按真实
+        截断终点重新测量，不继承完整候选终点的乐观分数。
 
     The helper uses only observed blocker geometry and robot FK. It is used
     after safe-prefix routing because a collision-free shortened route may no
@@ -2065,14 +2809,26 @@ def target_search_endpoint_reason(
     blocker_name = str(blocker_name).strip()
     camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
     if camera_id < 0:
-        return "wrist_camera_missing"
+        return {
+            "reason": "wrist_camera_missing",
+            "frustum_ratio": 0.0,
+            "line_of_sight_ratio": 0.0,
+            "visible_ratio": 0.0,
+            "score": 0.0,
+        }
     hypotheses = [
         item
         for item in target_search_hypotheses(scan, data.cam_xpos[camera_id])
         if str(item["blocker"]) == blocker_name
     ]
     if not hypotheses:
-        return "selected_shadow_missing"
+        return {
+            "reason": "selected_shadow_missing",
+            "frustum_ratio": 0.0,
+            "line_of_sight_ratio": 0.0,
+            "visible_ratio": 0.0,
+            "score": 0.0,
+        }
     samples = np.unique(
         np.round(
             np.vstack(
@@ -2095,11 +2851,49 @@ def target_search_endpoint_reason(
         blockers,
         voxel_grid,
     )
-    if frustum_ratio <= 0.0:
-        return "selected_shadow_outside_frustum"
-    if visible_ratio <= 0.0 or line_of_sight <= 0.0:
-        return "selected_shadow_not_visible"
-    return None
+    min_frustum = float(cfg.ACTIVE_VIEW_MIN_SURFACE_FRUSTUM_RATIO)
+    min_line_of_sight = float(cfg.ACTIVE_VIEW_MIN_LINE_OF_SIGHT_RATIO)
+    reason = None
+    if frustum_ratio < min_frustum:
+        reason = "selected_shadow_outside_frustum"
+    elif visible_ratio < min_frustum or line_of_sight < min_line_of_sight:
+        reason = "selected_shadow_not_visible"
+    return {
+        "reason": reason,
+        "frustum_ratio": float(frustum_ratio),
+        "line_of_sight_ratio": float(line_of_sight),
+        "visible_ratio": float(visible_ratio),
+        "score": float(visible_ratio if reason is None else 0.0),
+    }
+
+
+def target_search_endpoint_reason(
+    mujoco,
+    model,
+    data,
+    scan: dict[str, object],
+    blocker_name: str,
+    qpose: np.ndarray,
+) -> str | None:
+    """Return the stable endpoint rejection reason used by route planning.
+
+    Inputs / 输入:
+        The shared MuJoCo robot state, fused RGB-D scan, selected blocker name,
+        and actual route endpoint qpose. / 共享机器人状态、融合 RGB-D、
+        所选障碍名称以及路线真实终点关节姿态。
+    Outputs / 输出:
+        ``None`` for a useful visible endpoint, otherwise a stable reason code.
+        终点可见且有用时返回 ``None``，否则返回稳定的拒绝原因码。
+    """
+
+    return target_search_endpoint_metrics(
+        mujoco,
+        model,
+        data,
+        scan,
+        blocker_name,
+        qpose,
+    )["reason"]
 
 
 def rank_active_view_candidates(
@@ -2343,6 +3137,49 @@ def rank_active_view_candidates(
             for label, direction, weight in occlusion_template_directions:
                 for name, q, face, face_weight in _qposes_from_direction(model, label, direction, weight):
                     append_candidate(name, q, face, face_weight, reason="occlusion_joint_template_fallback")
+
+        completion_minimum = max(
+            reliable_minimum,
+            int(getattr(cfg, "CLUTTER_GRASP_READY_TARGET_POINTS", reliable_minimum)),
+        )
+        if not nearby_blockers and len(target_points) < completion_minimum:
+            current_camera_position = np.asarray(
+                data.cam_xpos[camera_id],
+                dtype=np.float64,
+            ).copy()
+            for suffix, camera_position, look_at in unobstructed_target_completion_specs(
+                target_center,
+                current_camera_position,
+            ):
+                seeds = (
+                    np.asarray(data.qpos[:6], dtype=np.float64),
+                    np.asarray(robot_observation.HOME, dtype=np.float64),
+                )
+                solutions = [
+                    camera_pose_ik(
+                        mujoco,
+                        model,
+                        data,
+                        camera_id,
+                        camera_position,
+                        look_at,
+                        seed,
+                    )
+                    for seed in seeds
+                ]
+                q, position_error, angular_error = min(
+                    solutions,
+                    key=lambda item: float(item[1]) + 0.08 * float(item[2]),
+                )
+                if position_error > 0.030 or angular_error > 0.22:
+                    continue
+                append_candidate(
+                    f"nbv_target_{suffix}",
+                    q,
+                    f"target_{suffix}",
+                    0.30,
+                    reason="target_point_completion",
+                )
 
     ranked.sort(key=lambda item: item.score, reverse=True)
     return ranked, uncertainty

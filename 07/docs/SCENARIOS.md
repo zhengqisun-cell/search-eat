@@ -27,7 +27,10 @@ Build benchmark cases that use one shared method:
 - `partial_occlusion`: pick up a cube partially occluded by a larger cube;
   expected behavior is to seek a better view before pushing.
 - `x_partial_occlusion` and `y_partial_occlusion`: orientation variants of the
-  one-blocker partial-occlusion task.
+  one-blocker partial-occlusion task. The Y variant keeps the robot-side table
+  edge at `x=0.13 m` but extends its far edge to `x=0.45 m`, preventing the
+  platform boundary from artificially eliminating otherwise valid straight
+  pushes. Target and blocker poses are unchanged.
 - `full_occlusion`: pick up a cube fully occluded by a larger cube; expected
   behavior is minimal disturbance cleanup before grasping.
 - `separated_dual_full_occlusion`: two obstacles are spatially separated; only
@@ -179,8 +182,10 @@ Inputs:
   the observation-limited benchmark method.
 - `--blocker-axis-weight`: soft ranking penalty for closing the gripper along
   the target-to-blocker direction.
-- `--blocker-axis-hard-threshold`: quick-reject threshold for jaw axes that are
-  nearly parallel to a nearby blocker direction.
+- `--blocker-axis-hard-threshold`: compatibility name for the audit threshold
+  that marks jaw axes nearly parallel to a nearby blocker direction. Alignment
+  remains a ranking penalty; checked route geometry and the observed closure
+  corridor own hard collision rejection.
 - `--side-grasp-gap-candidates`: extra side-grasp clearance values used by
   physical/oracle retries after the normal `--grasp-gap`.
 - `--side-grasp-z-bias-candidates`: extra side-grasp height biases used by

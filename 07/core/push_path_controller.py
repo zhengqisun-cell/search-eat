@@ -54,6 +54,68 @@ from push_execution import (
 )
 
 
+def limit_synchronized_path_tracking_lead(
+    measured_q: np.ndarray,
+    path_start_q: np.ndarray,
+    path_target_q: np.ndarray,
+    desired_q: np.ndarray,
+    max_lead: float,
+) -> np.ndarray:
+    """Limit endpoint tracking while staying on the planned joint segment.
+
+    Inputs / 输入:
+        Measured joints, the current planned segment endpoints, its desired
+        command, and the maximum arm-joint lead. / 实测关节、当前规划线段
+        起终点、期望命令及允许的最大关节超前量。
+    Output / 输出:
+        A command whose first five joints share one scalar path progress. The
+        gripper command is copied unchanged. / 前五个关节共用同一轨迹进度、
+        夹爪命令保持不变的新命令。
+    Responsibility / 职责:
+        Prevent the endpoint loop from alternating between a pulled-back
+        command and the full target. Unlike independent joint clipping, this
+        helper cannot bend the planner-audited joint segment. / 防止终点追赶在
+        收回命令和完整目标之间振荡；不同于逐关节裁剪，它不会掰弯已审计线段。
+    """
+
+    measured = np.asarray(measured_q, dtype=float)
+    start = np.asarray(path_start_q, dtype=float)
+    target = np.asarray(path_target_q, dtype=float)
+    desired = np.asarray(desired_q, dtype=float)
+    result = desired.copy()
+    arm_size = min(5, len(measured), len(start), len(target), len(desired))
+    if arm_size <= 0:
+        return result
+
+    delta = target[:arm_size] - start[:arm_size]
+    active = np.abs(delta) > 1e-12
+    if not np.any(active):
+        return result
+
+    desired_progress = float(
+        np.median(
+            (desired[:arm_size][active] - start[:arm_size][active])
+            / delta[active]
+        )
+    )
+    desired_progress = float(np.clip(desired_progress, 0.0, 1.0))
+    lead = max(float(max_lead), 0.0)
+    directional_limit = (
+        measured[:arm_size][active]
+        + np.sign(delta[active]) * lead
+        - start[:arm_size][active]
+    ) / delta[active]
+    safe_progress = float(
+        np.clip(
+            min(desired_progress, float(np.min(directional_limit))),
+            0.0,
+            desired_progress,
+        )
+    )
+    result[:arm_size] = start[:arm_size] + delta * safe_progress
+    return result
+
+
 @dataclass
 class PushEndpointWatchdog:
     """Bound terminal convergence by task-space progress.
@@ -203,6 +265,138 @@ def phase_tracking_error_limit(
     return None if base_limit is None else max(float(base_limit), 0.0)
 
 
+def next_path_tracking_timeout_streak(
+    previous_streak: int,
+    tracking_error: float,
+    hard_error_limit: float | None,
+) -> int:
+    """Count only consecutive samples above the hard tracking gate.
+
+    The recovery hysteresis band still pauses path progress, but a sample that
+    has already returned below the hard gate resets the hard-timeout streak.
+    This prevents a few microradians above the lower resume gate from being
+    misclassified as a persistent loss of joint tracking.
+
+    只统计连续高于硬跟踪门限的采样。恢复滞回区仍会暂停路径，
+    但误差一旦回到硬门限以内，就重置硬超时连续计数，避免因
+    仅比较低的恢复门限高几个微弧度而被误判为持续失跟。
+
+    Inputs / 输入:
+        Previous consecutive hard-failure count, current maximum joint error,
+        and the hard gate. / 上一次硬失败连续计数、当前最大关节
+        误差与硬门限。
+    Output / 输出:
+        Updated consecutive hard-failure count. / 更新后的硬失败连续计数。
+    Side effects / 副作用:
+        None. / 无。
+    """
+
+    if hard_error_limit is None:
+        return 0
+    if float(tracking_error) > max(float(hard_error_limit), 0.0):
+        return max(int(previous_streak), 0) + 1
+    return 0
+
+
+def step_with_arm_gravity_compensation(
+    mujoco,
+    model,
+    data,
+    *,
+    enabled: bool,
+    ratio: float,
+    viewer=None,
+    overlay=None,
+    telemetry: PushExecutionTelemetry | None = None,
+    phase: str = "path",
+) -> tuple[bool, np.ndarray]:
+    """Advance one step with temporary arm gravity feed-forward.
+
+    Inputs / 输入:
+        MuJoCo handles, the current model/data, enable switch, compensation
+        ratio, and the normal viewer/telemetry arguments. / MuJoCo 句柄、
+        当前 model/data、启用开关、补偿比例及常规可视化与遥测参数。
+    Outputs / 输出:
+        ``(viewer_open, applied_torque)``. The torque vector follows the first
+        five arm actuators. / 返回视窗是否继续及前五个机械臂
+        执行器本步施加的补偿力矩。
+    Side effects / 副作用:
+        Adds the current bias force to ``qfrc_applied`` only while
+        ``_step_with_viewer`` runs, then restores every touched DOF even if
+        stepping raises. It never changes ``ctrl`` or the planned path. /
+        仅在当前仿真步内向 ``qfrc_applied`` 叠加当前偏置力，
+        步进结束或异常时都恢复原值；不修改 ``ctrl`` 或规划路径。
+
+    MuJoCo's ``qfrc_bias`` also contains velocity-dependent terms. Push paths
+    are intentionally slow, so this is a gravity-dominated feed-forward rather
+    than a replacement for a calibrated real-arm torque model.
+    MuJoCo 的 ``qfrc_bias`` 还包含速度相关项；由于推动路径刻意低速，
+    这里是以重力为主的前馈，不冒充真机标定力矩模型。
+    """
+
+    actuator_count = min(5, int(getattr(model, "nu", 0)))
+    applied = np.zeros(actuator_count, dtype=float)
+    if not enabled or actuator_count <= 0 or float(ratio) == 0.0:
+        return (
+            _step_with_viewer(
+                mujoco,
+                model,
+                data,
+                viewer=viewer,
+                overlay=overlay,
+                telemetry=telemetry,
+                phase=phase,
+            ),
+            applied,
+        )
+
+    dof_ids: list[int] = []
+    actuator_indices: list[int] = []
+    for actuator_id in range(actuator_count):
+        joint_id = int(model.actuator_trnid[actuator_id, 0])
+        if joint_id < 0:
+            continue
+        dof_id = int(model.jnt_dofadr[joint_id])
+        if dof_id < 0 or dof_id >= int(model.nv) or dof_id in dof_ids:
+            continue
+        dof_ids.append(dof_id)
+        actuator_indices.append(actuator_id)
+    if not dof_ids:
+        return (
+            _step_with_viewer(
+                mujoco,
+                model,
+                data,
+                viewer=viewer,
+                overlay=overlay,
+                telemetry=telemetry,
+                phase=phase,
+            ),
+            applied,
+        )
+
+    saved = np.asarray(data.qfrc_applied[dof_ids], dtype=float).copy()
+    compensation = float(ratio) * np.asarray(
+        data.qfrc_bias[dof_ids],
+        dtype=float,
+    )
+    applied[np.asarray(actuator_indices, dtype=int)] = compensation
+    data.qfrc_applied[dof_ids] = saved + compensation
+    try:
+        viewer_open = _step_with_viewer(
+            mujoco,
+            model,
+            data,
+            viewer=viewer,
+            overlay=overlay,
+            telemetry=telemetry,
+            phase=phase,
+        )
+    finally:
+        data.qfrc_applied[dof_ids] = saved
+    return viewer_open, applied
+
+
 def run_joint_path(
     mujoco,
     model,
@@ -219,6 +413,7 @@ def run_joint_path(
     allowed_robot_contact_geom_ids: set[int] | list[int] | None = None,
     tolerated_robot_contact_geom_ids: set[int] | list[int] | None = None,
     tolerated_robot_contact_penetrations: dict[int, float] | None = None,
+    tolerated_contact_pair_penetrations: dict[tuple[int, int], float] | None = None,
     stop_direction: np.ndarray | None = None,
     stop_projection: float | None = None,
     stop_site_name: str = "gripperframe",
@@ -266,14 +461,18 @@ def run_joint_path(
     relax_tracking_error: bool = False,
     tracking_recovery_lead_ratio: float = cfg.PATH_TRACKING_RECOVERY_LEAD_RATIO,
     tracking_resume_ratio: float = cfg.PATH_TRACKING_RESUME_RATIO,
+    gravity_compensation: bool = cfg.ARM_PATH_GRAVITY_COMPENSATION_ENABLED,
+    gravity_compensation_ratio: float = cfg.ARM_PATH_GRAVITY_COMPENSATION_RATIO,
     phase: str = "path",
     viewer=None,
     overlay=None,
     telemetry: PushExecutionTelemetry | None = None,
     enforce_motion_envelope: bool = True,
+    record_tolerated_contacts: bool = False,
     stop_on_selected_contact_release: bool = False,
     contact_release_robot_geom_ids: set[int] | list[int] | None = None,
     contact_release_settle_steps: int = 5,
+    contact_release_tail_joint_distance: float = 0.0,
 ) -> dict[str, object]:
     """Implement the module's run joint path operation.
 
@@ -287,7 +486,9 @@ def run_joint_path(
         geometry can confirm contact only together with selected-blocker motion.
         Output: Returns ``dict[str, object]``. ``enforce_motion_envelope`` may
         be disabled only for a guarded retreat; telemetry still records every
-        violation while the arm exits contact.
+        violation while the arm exits contact. ``record_tolerated_contacts``
+        audits bounded shallow contacts without using simulator-truth object
+        displacement to stop the online path.
         Flow: directly calls ``telemetry.begin_phase``, ``model.site``, ``np.asarray``, ``np.linalg.norm``, ``EffortMotionObserver``, ``float``; contains 39 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
@@ -298,6 +499,8 @@ def run_joint_path(
         几何只有在当前障碍已确认移动时才能确认接触。
         输出：返回 ``dict[str, object]``。``enforce_motion_envelope`` 仅可在
         受守卫回撤中关闭；机械臂脱离接触时的所有越界仍会记入遥测。
+        ``record_tolerated_contacts`` 会审计有界浅接触，但不使用
+        仿真真值物体位移中止在线路径。
         流程：直接调用 ``telemetry.begin_phase``、``model.site``、``np.asarray``、``np.linalg.norm``、``EffortMotionObserver``、``float``；包含 39 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
     """
@@ -307,6 +510,7 @@ def run_joint_path(
     path_tracking_wait_total = 0
     path_tracking_wait_consecutive = 0
     path_tracking_recovery_active = False
+    gravity_compensation_peak = 0.0
     recovery_ratio = float(np.clip(tracking_recovery_lead_ratio, 0.0, 1.0))
     resume_ratio = float(
         np.clip(tracking_resume_ratio, recovery_ratio, 1.0)
@@ -317,6 +521,30 @@ def run_joint_path(
         if synchronize_start
         else 0.0
     )
+
+    def step_simulation() -> bool:
+        """Step once and retain only aggregate gravity-feed-forward evidence.
+
+        执行一个仿真步，并且只保留重力前馈峰值这项汇总证据。
+        """
+
+        nonlocal gravity_compensation_peak
+        viewer_open, applied = step_with_arm_gravity_compensation(
+            mujoco,
+            model,
+            data,
+            enabled=gravity_compensation,
+            ratio=gravity_compensation_ratio,
+            viewer=viewer,
+            overlay=overlay,
+            telemetry=telemetry,
+            phase=phase,
+        )
+        gravity_compensation_peak = max(
+            gravity_compensation_peak,
+            float(np.max(np.abs(applied), initial=0.0)),
+        )
+        return viewer_open
     privileged_feedback = bool(
         track_effort and selected_feedback_mode == "privileged_simulator"
     )
@@ -350,16 +578,13 @@ def run_joint_path(
         telemetry.blocker_started_moving if telemetry is not None else False
     )
     release_contact_ids = set(contact_release_robot_geom_ids or ())
-    release_contact_seen = bool(
-        stop_on_selected_contact_release
-        and simulator_planned_contact(
-            model,
-            data,
-            blocker_geom_id,
-            release_contact_ids,
-        )
-    )
+    release_contact_seen = bool(stop_on_selected_contact_release)
     release_clear_steps = 0
+    release_settled_q: np.ndarray | None = None
+    release_tail_required = max(
+        float(contact_release_tail_joint_distance),
+        0.0,
+    )
     if (
         observable_feedback
         and effort_feedback
@@ -640,6 +865,61 @@ def run_joint_path(
             ),
         }
 
+    def contact_guard_abort() -> dict[str, object] | None:
+        """Apply one shared hard guard and audit tolerated shallow contacts.
+
+        The first query preserves the caller's normal policy. If it passes, an
+        audit-only query exposes contacts hidden only by the tolerance. This
+        records simulator-truth displacement for offline evaluation only; it
+        never branches online execution on measured object motion.
+
+        先按调用方的正常接触策略执行硬守卫。通过后再用只审计查询
+        记录仅因容差被忽略的浅接触。物体真值位移只供离线验收，
+        不得改变在线执行。
+        """
+
+        if guard_geom_ids is None:
+            return None
+        hard_contacts = guarded_robot_contacts(
+            model,
+            data,
+            guard_geom_ids,
+            allowed_contact_geom_ids,
+            tolerated_contact_geom_ids,
+            max_tolerated_penetration,
+            allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
+            tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
+            tolerated_robot_geom_penetrations=tolerated_robot_contact_penetrations,
+            tolerated_pair_penetrations=tolerated_contact_pair_penetrations,
+        )
+        if hard_contacts:
+            return safety_abort(hard_contacts)
+        if (
+            not record_tolerated_contacts
+            or telemetry is None
+            or not (
+                tolerated_contact_geom_ids
+                or tolerated_contact_pair_penetrations
+            )
+        ):
+            return None
+
+        # The hard query already ruled out every non-tolerated pair. Removing
+        # only the tolerance exposes the current shallow pairs for audit.
+        # 硬查询已排除所有非容差接触；此处只移除容差以审计浅接触。
+        shallow_contacts = guarded_robot_contacts(
+            model,
+            data,
+            guard_geom_ids,
+            allowed_contact_geom_ids,
+            tolerated_geom_ids=None,
+            max_tolerated_penetration=0.0,
+            allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
+        )
+        if shallow_contacts:
+            telemetry.record_unplanned_contacts(shallow_contacts, phase)
+        return None
+
     def planned_contact_transition() -> dict[str, object] | None:
         """Finish this path when its declared pusher first reaches the blocker.
 
@@ -807,35 +1087,16 @@ def run_joint_path(
             if effort_now > effort_target:
                 data.ctrl[:5] = data.qpos[:5] + blend * (data.ctrl[:5] - data.qpos[:5])
                 stable = 0
-            if not _step_with_viewer(
-                mujoco,
-                model,
-                data,
-                viewer=viewer,
-                overlay=overlay,
-                telemetry=telemetry,
-                phase=phase,
-            ):
+            if not step_simulation():
                 return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
             motion_abort = motion_envelope_abort()
             if motion_abort is not None:
                 return motion_abort
             force = audit_force()
             fmax = max(fmax, force)
-            if guard_geom_ids is not None:
-                contacts = guarded_robot_contacts(
-                    model,
-                    data,
-                    guard_geom_ids,
-                    allowed_contact_geom_ids,
-                    tolerated_contact_geom_ids,
-                    max_tolerated_penetration,
-                    allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                    tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                    tolerated_robot_geom_penetrations=tolerated_robot_contact_penetrations,
-                )
-                if contacts:
-                    return safety_abort(contacts)
+            guard_abort = contact_guard_abort()
+            if guard_abort is not None:
+                return guard_abort
             projection = float(
                 push_contact_position(model, data, stop_site_name)[:2] @ stop_dir
             )
@@ -967,15 +1228,7 @@ def run_joint_path(
                     data.ctrl[:5] - data.qpos[:5]
                 )
                 stable = 0
-            if not _step_with_viewer(
-                mujoco,
-                model,
-                data,
-                viewer=viewer,
-                overlay=overlay,
-                telemetry=telemetry,
-                phase=phase,
-            ):
+            if not step_simulation():
                 return {
                     "status": "viewer_closed",
                     "force": fmax,
@@ -987,20 +1240,9 @@ def run_joint_path(
                 return motion_abort
             force_now = audit_force()
             fmax = max(fmax, force_now)
-            if guard_geom_ids is not None:
-                contacts = guarded_robot_contacts(
-                    model,
-                    data,
-                    guard_geom_ids,
-                    allowed_contact_geom_ids,
-                    tolerated_contact_geom_ids,
-                    max_tolerated_penetration,
-                    allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                    tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                    tolerated_robot_geom_penetrations=tolerated_robot_contact_penetrations,
-                )
-                if contacts:
-                    return safety_abort(contacts)
+            guard_abort = contact_guard_abort()
+            if guard_abort is not None:
+                return guard_abort
             force_abort = privileged_force_abort(force_now)
             if force_abort is not None:
                 return force_abort
@@ -1262,14 +1504,22 @@ def run_joint_path(
                         contact_advance,
                     )
                     advance = min(advance, startup_cap, active_ceiling)
+            # Capture the pre-recovery command error. The recovery limiter may
+            # immediately shorten ``data.ctrl`` below, so reading it only at
+            # timeout would hide the command that actually triggered the gate.
+            # 先保存回收指令前的跟踪误差。下方的恢复限制器会立即
+            # 缩短 ``data.ctrl``，若超时时才读取就会丢失真正触发门控的指令。
+            tracking_target_q = np.asarray(
+                data.ctrl[:5],
+                dtype=float,
+            ).copy()
+            tracking_actual_q = np.asarray(
+                data.qpos[:5],
+                dtype=float,
+            ).copy()
+            tracking_errors = tracking_target_q - tracking_actual_q
             tracking_now = float(
-                np.max(
-                    np.abs(
-                        np.asarray(data.ctrl[:5], dtype=float)
-                        - np.asarray(data.qpos[:5], dtype=float)
-                    ),
-                    initial=0.0,
-                )
+                np.max(np.abs(tracking_errors), initial=0.0)
             )
             path_tracking_peak = max(path_tracking_peak, tracking_now)
             speed_scale = 1.0
@@ -1282,23 +1532,49 @@ def run_joint_path(
             if tracking_gate is not None and tracking_now > tracking_gate:
                 path_tracking_recovery_active = True
             tracking_blocked = bool(
-                tracking_gate is not None
-                and path_tracking_recovery_active
+                path_tracking_recovery_active
+                and tracking_gate is not None
                 and tracking_now > tracking_gate * resume_ratio
             )
             if tracking_blocked:
                 path_tracking_wait_total += 1
-                path_tracking_wait_consecutive += 1
-                if relax_tracking_error and max_path_tracking_error is not None:
-                    data.ctrl[:] = limit_joint_command_tracking_lead(
-                        data.qpos,
-                        data.ctrl,
-                        tracking_gate * recovery_ratio,
+                path_tracking_wait_consecutive = (
+                    next_path_tracking_timeout_streak(
+                        path_tracking_wait_consecutive,
+                        tracking_now,
+                        tracking_gate,
                     )
+                )
+                if relax_tracking_error and max_path_tracking_error is not None:
+                    if i >= n:
+                        data.ctrl[:] = limit_synchronized_path_tracking_lead(
+                            data.qpos,
+                            cur,
+                            tgt,
+                            tgt,
+                            tracking_gate * recovery_ratio,
+                        )
+                    else:
+                        data.ctrl[:] = limit_joint_command_tracking_lead(
+                            data.qpos,
+                            data.ctrl,
+                            tracking_gate * recovery_ratio,
+                        )
                 if path_tracking_wait_consecutive > max(
                     int(path_tracking_wait_limit),
                     0,
                 ):
+                    tracking_joint_index = int(
+                        np.argmax(np.abs(tracking_errors))
+                    )
+                    try:
+                        tracking_actuator_name = str(
+                            model.actuator(tracking_joint_index).name
+                        )
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        tracking_actuator_name = (
+                            f"actuator_{tracking_joint_index}"
+                        )
                     return {
                         "status": "path_tracking_timeout",
                         "force": fmax,
@@ -1308,7 +1584,57 @@ def run_joint_path(
                         "stop_reason": "measured_joint_path_not_tracking",
                         "path_tracking_peak": path_tracking_peak,
                         "path_tracking_wait_steps": path_tracking_wait_total,
+                        "path_tracking_wait_consecutive": (
+                            path_tracking_wait_consecutive
+                        ),
+                        "path_tracking_wait_limit": int(
+                            path_tracking_wait_limit
+                        ),
                         "path_tracking_error": tracking_now,
+                        "path_tracking_gate": float(tracking_gate),
+                        "path_tracking_resume_gate": float(
+                            tracking_gate * resume_ratio
+                        ),
+                        "path_tracking_joint_index": tracking_joint_index,
+                        "path_tracking_actuator_name": (
+                            tracking_actuator_name
+                        ),
+                        "path_tracking_error_vector": (
+                            tracking_errors.tolist()
+                        ),
+                        "path_tracking_command_q": (
+                            tracking_target_q.tolist()
+                        ),
+                        "path_tracking_actual_q": tracking_actual_q.tolist(),
+                        "path_tracking_actuator_force": np.asarray(
+                            data.actuator_force[:5],
+                            dtype=float,
+                        ).tolist(),
+                        "gravity_compensation_enabled": bool(
+                            gravity_compensation
+                        ),
+                        "gravity_compensation_ratio": float(
+                            gravity_compensation_ratio
+                        ),
+                        "gravity_compensation_peak": float(
+                            gravity_compensation_peak
+                        ),
+                        "path_tracking_waypoint_index": int(waypoint_index),
+                        "path_tracking_waypoint_count": int(len(waypoints)),
+                        "path_tracking_segment_index": float(i),
+                        "path_tracking_segment_steps": int(n),
+                        "path_tracking_segment_progress": float(
+                            np.clip(i / max(float(n), 1.0), 0.0, 1.0)
+                        ),
+                        "path_tracking_segment_start_q": np.asarray(
+                            cur[:5],
+                            dtype=float,
+                        ).tolist(),
+                        "path_tracking_segment_target_q": np.asarray(
+                            tgt[:5],
+                            dtype=float,
+                        ).tolist(),
+                        "path_tracking_sim_time": float(data.time),
                         "planned_contact_confirmed": planned_contact_confirmed,
                         "planned_contact_confirmation_source": (
                             planned_contact_confirmation_source
@@ -1384,6 +1710,19 @@ def run_joint_path(
                 # ``speed_scale`` 只限制本仿真步控制指令追随参考点的幅度，
                 # 不能再次缩慢参考轨迹索引，否则会重复限速并造成推动近乎停滞。
                 # 上面的 ``command_target_pending()`` 负责保证终点不会被跳过。
+                if (
+                    relax_tracking_error
+                    and tracking_gate is not None
+                    and next_i >= n
+                    and command_target_pending()
+                ):
+                    desired_ctrl = limit_synchronized_path_tracking_lead(
+                        data.qpos,
+                        cur,
+                        tgt,
+                        desired_ctrl,
+                        tracking_gate * recovery_ratio,
+                    )
                 i = next_i
             if phase == "push" and total_loop_steps % 5000 == 0:
                 diagnostic_projection = (
@@ -1405,15 +1744,7 @@ def run_joint_path(
                     f" loop_steps={total_loop_steps}",
                     flush=True,
                 )
-            if not _step_with_viewer(
-                mujoco,
-                model,
-                data,
-                viewer=viewer,
-                overlay=overlay,
-                telemetry=telemetry,
-                phase=phase,
-            ):
+            if not step_simulation():
                 return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
             if stop_on_selected_contact_release and release_contact_ids:
                 release_contact_now = simulator_planned_contact(
@@ -1425,12 +1756,29 @@ def run_joint_path(
                 if release_contact_now:
                     release_contact_seen = True
                     release_clear_steps = 0
+                    release_settled_q = None
                 elif release_contact_seen:
                     release_clear_steps += 1
                     if release_clear_steps >= max(
                         int(contact_release_settle_steps),
                         1,
                     ):
+                        if release_settled_q is None:
+                            release_settled_q = np.asarray(
+                                data.qpos[:5],
+                                dtype=np.float64,
+                            ).copy()
+                        release_tail_progress = float(
+                            np.max(
+                                np.abs(
+                                    np.asarray(data.qpos[:5], dtype=np.float64)
+                                    - release_settled_q
+                                ),
+                                initial=0.0,
+                            )
+                        )
+                        if release_tail_progress + 1e-12 < release_tail_required:
+                            continue
                         data.ctrl[:5] = data.qpos[:5]
                         return {
                             "status": "ok",
@@ -1441,6 +1789,18 @@ def run_joint_path(
                             "stop_reason": "selected_contact_released",
                             "release_confirmed": True,
                             "release_clear_steps": release_clear_steps,
+                            "release_tail_joint_distance": release_tail_progress,
+                            # The release may be confirmed midway through one
+                            # reverse waypoint.  The caller needs this cursor
+                            # to continue the unconsumed measured path instead
+                            # of interpolating directly to an older phase.
+                            #
+                            # 脱离可能在某个反向路点的中途确认。上层需要
+                            # 这个游标继续尚未回放的实测路径，避免直接
+                            # 插值到更早阶段而产生捷径。
+                            "path_waypoint_index": int(waypoint_index),
+                            "path_waypoint_count": int(len(waypoints)),
+                            "path_segment_progress": float(i / max(n, 1)),
                             "planned_contact_confirmed": (
                                 planned_contact_confirmed
                             ),
@@ -1527,20 +1887,9 @@ def run_joint_path(
                     "effort_residual_peak": effort_residual_peak,
                     "effort_baseline_samples": len(effort_monitor.states),
                 }
-            if guard_geom_ids is not None:
-                contacts = guarded_robot_contacts(
-                    model,
-                    data,
-                    guard_geom_ids,
-                    allowed_contact_geom_ids,
-                    tolerated_contact_geom_ids,
-                    max_tolerated_penetration,
-                    allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                    tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                    tolerated_robot_geom_penetrations=tolerated_robot_contact_penetrations,
-                )
-                if contacts:
-                    return safety_abort(contacts)
+            guard_abort = contact_guard_abort()
+            if guard_abort is not None:
+                return guard_abort
             contact_transition = planned_contact_transition()
             if contact_transition is not None:
                 return contact_transition
@@ -2010,12 +2359,16 @@ def run_joint_path(
                         "termination_source": "task_space_tolerance",
                     }
                 if endpoint_state in {"no_progress", "step_limit"}:
-                    # Release stored position error before the caller performs
-                    # its existing guarded unload and retreat. A failed endpoint
-                    # is never converted into success merely because the joint
-                    # command is close to its target.
-                    # 在调用方执行既有守卫卸力和回撤前，先释放累积位置误差。
-                    # 关节命令接近目标不能把任务空间终点不足冒充成成功。
+                    # Preserve the current command preload for the caller's
+                    # guarded, small-step unload. Snapping ``ctrl`` directly to
+                    # measured qpos here releases contact force in one simulator
+                    # step and can make a laterally loaded blocker rebound. A
+                    # failed endpoint is still reported as failure; only the
+                    # release transition is delegated to the existing unload.
+                    # 保留当前控制指令的预载，交给调用方现有的受守卫小步卸力。
+                    # 若在此处把 ``ctrl`` 瞬间改为实测 qpos，接触力会在一个
+                    # 仿真步内释放，已有横向载荷的障碍可能回弹。终点不足
+                    # 仍然按失败返回，只是让既有卸力器平滑处理释放过程。
                     command_target_error = float(
                         np.max(
                             np.abs(
@@ -2025,7 +2378,6 @@ def run_joint_path(
                             initial=0.0,
                         )
                     )
-                    data.ctrl[:5] = data.qpos[:5]
                     return {
                         "status": "push_endpoint_shortfall",
                         "force": fmax,
@@ -2108,15 +2460,7 @@ def run_joint_path(
     settled_count = 0
     settled = settle_tracking_max is None
     for _ in range(hold):
-        if not _step_with_viewer(
-            mujoco,
-            model,
-            data,
-            viewer=viewer,
-            overlay=overlay,
-            telemetry=telemetry,
-            phase=phase,
-        ):
+        if not step_simulation():
             return {"status": "viewer_closed", "force": fmax, "contacts": [], "phase": phase}
         motion_abort = motion_envelope_abort()
         if motion_abort is not None:
@@ -2147,20 +2491,9 @@ def run_joint_path(
                 "effort_residual_peak": effort_residual_peak,
                 "effort_baseline_samples": len(effort_monitor.states),
             }
-        if guard_geom_ids is not None:
-            contacts = guarded_robot_contacts(
-                model,
-                data,
-                guard_geom_ids,
-                allowed_contact_geom_ids,
-                tolerated_contact_geom_ids,
-                max_tolerated_penetration,
-                allowed_robot_geom_ids=allowed_robot_contact_geom_ids,
-                tolerated_robot_geom_ids=tolerated_robot_contact_geom_ids,
-                tolerated_robot_geom_penetrations=tolerated_robot_contact_penetrations,
-            )
-            if contacts:
-                return safety_abort(contacts)
+        guard_abort = contact_guard_abort()
+        if guard_abort is not None:
+            return guard_abort
         contact_transition = planned_contact_transition()
         if contact_transition is not None:
             return contact_transition
@@ -2211,8 +2544,14 @@ def run_joint_path(
         "effort_residual_peak": effort_residual_peak,
         "path_tracking_peak": path_tracking_peak,
         "path_tracking_wait_steps": path_tracking_wait_total,
+        "gravity_compensation_enabled": bool(gravity_compensation),
+        "gravity_compensation_ratio": float(gravity_compensation_ratio),
+        "gravity_compensation_peak": float(gravity_compensation_peak),
         "effort_baseline_samples": (
             len(effort_monitor.states) if effort_monitor is not None else 0
         ),
         "feedback_mode": selected_feedback_mode,
+        "path_waypoint_index": int(len(waypoints)),
+        "path_waypoint_count": int(len(waypoints)),
+        "path_segment_progress": 1.0,
     }

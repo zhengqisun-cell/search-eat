@@ -8,6 +8,7 @@ import numpy as np
 
 import config as cfg
 from geometry_cloud import point_cloud
+import observed_platform
 from observed_occupancy import ObservedOccupancy, build_observed_occupancy, voxel_downsample, point_sets_distance_xy
 from rgbd_perception import camera_points, magenta_target_mask
 
@@ -244,11 +245,12 @@ def workspace_grid(
         副作用：未检测到直接外部状态写入。
     """
 
-    # Resolve defaults at call time because each MJCF scene may expose a
-    # different platform size. / 在调用时解析默认值，因为每个
-    # MJCF 场景可以使用不同的平台大小。
-    x_range = cfg.PLATFORM_X_RANGE if x_range is None else x_range
-    y_range = cfg.PLATFORM_Y_RANGE if y_range is None else y_range
+    # The fixed lattice is only a calibrated robot-reachable exploration
+    # envelope. Platform support inside it is discovered online from RGB-D.
+    # 固定网格只是机械臂可达的探索包络；其中哪些网格真属于
+    # 平台，必须由 RGB-D 在线发现。
+    x_range = cfg.WORKPLANE_DISCOVERY_X_RANGE if x_range is None else x_range
+    y_range = cfg.WORKPLANE_DISCOVERY_Y_RANGE if y_range is None else y_range
     xs = np.arange(x_range[0] + resolution * 0.5, x_range[1], resolution, dtype=np.float64)
     ys = np.arange(y_range[0] + resolution * 0.5, y_range[1], resolution, dtype=np.float64)
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="xy")
@@ -285,11 +287,17 @@ def workplane_cells_from_points(
     points: np.ndarray,
     *,
     min_points: int = cfg.WORKPLANE_CELL_MIN_POINTS,
+    x_range: tuple[float, float] | None = None,
+    y_range: tuple[float, float] | None = None,
 ) -> set[int]:
     """Convert measured platform-plane samples into supported fine-grid cells.
 
     输入 / Input:
         World-space RGB-D points already filtered to the platform height band.
+        Optional X/Y ranges select the cell lattice; omitted ranges preserve
+        the historical manipulation-grid contract.
+        世界坐标 RGB-D 点，以及可选的 XY 网格范围；省略范围时保留历史
+        操作网格语义。
 
     输出 / Output:
         Cell ids supported by at least ``min_points`` independent pixels.
@@ -310,12 +318,23 @@ def workplane_cells_from_points(
     """
 
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    _, (rows, cols) = workplane_grid()
+    quantize_x = cfg.PLATFORM_X_RANGE if x_range is None else x_range
+    quantize_y = cfg.PLATFORM_Y_RANGE if y_range is None else y_range
+    _, (rows, cols) = workspace_grid(
+        x_range=quantize_x,
+        y_range=quantize_y,
+        resolution=float(cfg.WORKPLANE_GRID_RESOLUTION),
+    )
     if len(pts) == 0 or rows == 0 or cols == 0:
         return set()
     resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
-    ix = np.floor((pts[:, 0] - float(cfg.PLATFORM_X_RANGE[0])) / resolution).astype(np.int64)
-    iy = np.floor((pts[:, 1] - float(cfg.PLATFORM_Y_RANGE[0])) / resolution).astype(np.int64)
+    # Legacy helper callers interpret cell 0 relative to the currently
+    # published manipulation bounds. Production platform discovery quantizes
+    # through ``observed_platform`` against the fixed exploration lattice.
+    # 旧调用者以当前已发布操作边界为网格原点；生产平台探索
+    # 由 ``observed_platform`` 直接在固定探索网格上量化。
+    ix = np.floor((pts[:, 0] - float(quantize_x[0])) / resolution).astype(np.int64)
+    iy = np.floor((pts[:, 1] - float(quantize_y[0])) / resolution).astype(np.int64)
     inside = (ix >= 0) & (ix < cols) & (iy >= 0) & (iy < rows)
     if not np.any(inside):
         return set()
@@ -356,6 +375,58 @@ def _dilate_pixel_mask(mask: np.ndarray, iterations: int) -> np.ndarray:
             ]
         )
     return result
+
+
+def _erode_pixel_mask(mask: np.ndarray, iterations: int) -> np.ndarray:
+    """Keep pixels whose complete local neighborhood belongs to the mask.
+
+    English contract:
+        Input is one binary image and a non-negative erosion radius in pixels.
+        Output is a new binary image. A retained pixel and every pixel in its
+        3x3 neighborhood must be true for each iteration. Image borders are
+        treated as outside the mask. The input array is never modified.
+
+    中文契约：
+        输入为二值图像和非负腐蚀像素数。每轮只保留自身及 3x3 邻域
+        全部为真的像素；图像边界外按假处理。返回新数组，不修改输入。
+    """
+
+    result = np.asarray(mask, dtype=bool).copy()
+    for _ in range(max(0, int(iterations))):
+        padded = np.pad(result, 1, mode="constant", constant_values=False)
+        result = np.logical_and.reduce(
+            [
+                padded[1 + dy : 1 + dy + result.shape[0], 1 + dx : 1 + dx + result.shape[1]]
+                for dy in (-1, 0, 1)
+                for dx in (-1, 0, 1)
+            ]
+        )
+    return result
+
+
+def segmentation_interior_mask(
+    segmentation_geom_ids: np.ndarray,
+    geom_id: int,
+    erosion_pixels: int = cfg.RGBD_GEOM_INTERIOR_EROSION_PIXELS,
+) -> np.ndarray:
+    """Return depth-safe interior pixels for one segmentation geom ID.
+
+    English contract:
+        Inputs are MuJoCo's per-pixel geom-ID image, one desired geom ID, and
+        an erosion radius. The output excludes silhouette pixels where a
+        neighboring surface can supply a mismatched depth sample. No object
+        pose, dimensions, or simulator contact truth is consulted.
+
+    中文契约：
+        输入为 MuJoCo 的逐像素 geom ID、目标 geom ID 和腐蚀半径。
+        输出剔除容易混入相邻表面深度的轮廓像素；不读取物体位姿、
+        尺寸或接触真值。
+    """
+
+    geom_ids = np.asarray(segmentation_geom_ids, dtype=np.int64)
+    if geom_ids.ndim != 2:
+        raise ValueError("segmentation geom IDs must be a two-dimensional image")
+    return _erode_pixel_mask(geom_ids == int(geom_id), int(erosion_pixels))
 
 
 def extract_workplane_points(
@@ -400,140 +471,6 @@ def extract_workplane_points(
     )
     near_plane = np.abs(points[..., 2] - float(PLAT_TOP)) <= float(cfg.WORKPLANE_Z_TOLERANCE)
     return points[valid & inside_xy & near_plane & ~objects]
-
-
-def rgbd_workplane_edge_continuation(
-    world: np.ndarray,
-    valid_depth: np.ndarray,
-    object_mask: np.ndarray,
-) -> dict[str, set[int]]:
-    """Find image edges where measured platform depth continues out of view.
-
-    English contract:
-        Inputs: one world-coordinate RGB-D image, valid-depth mask, and the
-        segmented target/clutter mask.
-        Output: workplane cell IDs immediately beyond continuous platform
-        pixels at each image edge (``top``, ``bottom``, ``left``, ``right``).
-        Failure semantics: background, invalid depth, object boundaries, and
-        platform-to-air depth discontinuities return no evidence for that edge.
-        Side effects: none.
-
-    中文契约：
-        输入：单帧世界坐标 RGB-D、有效深度掩码和目标/障碍分割掩码。
-        输出：沿图像上、下、左、右边缘的连续台面向画面外
-        外推后，紧邻画面外的待探索台面网格编号。
-        失败语义：背景、无效深度、物体边界以及台面到空气的深度突变都不会
-        为对应方向提供证据。副作用：无。
-
-    Continuity requires a plane pixel in both the outer border band and its
-    adjacent inner band along the same image ray. This prevents one isolated
-    noisy pixel from claiming that useful workspace continues beyond the frame.
-
-    连续性要求同一图像射线在外边带和相邻内边带中都含有台面点，避免单个
-    噪声像素错误声称画面外仍有值得探索的工作区。
-    """
-
-    points = np.asarray(world, dtype=np.float64)
-    valid = np.asarray(valid_depth, dtype=bool)
-    objects = _dilate_pixel_mask(object_mask, int(cfg.WORKPLANE_OBJECT_MASK_DILATION))
-    inside_xy = (
-        (points[..., 0] >= float(cfg.PLATFORM_X_RANGE[0]))
-        & (points[..., 0] < float(cfg.PLATFORM_X_RANGE[1]))
-        & (points[..., 1] >= float(cfg.PLATFORM_Y_RANGE[0]))
-        & (points[..., 1] < float(cfg.PLATFORM_Y_RANGE[1]))
-    )
-    plane = (
-        valid
-        & inside_xy
-        & (np.abs(points[..., 2] - float(PLAT_TOP)) <= float(cfg.WORKPLANE_Z_TOLERANCE))
-        & ~objects
-    )
-    height, width = plane.shape
-    band = max(1, int(cfg.WORKPLANE_EDGE_BAND_PIXELS))
-    band = min(band, max(1, height // 2), max(1, width // 2))
-    minimum_rays = max(1, int(cfg.WORKPLANE_EDGE_MIN_CONTINUOUS_RAYS))
-
-    resolution = float(cfg.WORKPLANE_GRID_RESOLUTION)
-
-    def extrapolated_cells(
-        outer_points: np.ndarray,
-        inner_points: np.ndarray,
-    ) -> list[np.ndarray]:
-        """Project one continuous image ray just beyond the current frame.
-
-        将一条连续的图像射线沿平台方向外推到当前画面之外。
-        """
-
-        outer_center = np.mean(outer_points[:, :2], axis=0)
-        inner_center = np.mean(inner_points[:, :2], axis=0)
-        direction = outer_center - inner_center
-        norm = float(np.linalg.norm(direction))
-        if norm < 0.25 * resolution:
-            return []
-        direction /= norm
-        return [
-            np.array(
-                [
-                    *(outer_center + direction * resolution * step),
-                    float(PLAT_TOP),
-                ],
-                dtype=np.float64,
-            )
-            for step in (1.0, 2.0, 3.0)
-        ]
-
-    def horizontal(outer_slice: slice, inner_slice: slice) -> set[int]:
-        """Project continuous horizontal-border rays to workplane cells.
-
-        将水平图像边界上连续的平台射线外推为工作面网格。
-        """
-
-        outer = plane[outer_slice, :]
-        inner = plane[inner_slice, :]
-        continuous = np.any(outer, axis=0) & np.any(inner, axis=0)
-        if int(np.count_nonzero(continuous)) < minimum_rays:
-            return set()
-        projected: list[np.ndarray] = []
-        for column in np.flatnonzero(continuous):
-            projected.extend(
-                extrapolated_cells(
-                    points[outer_slice, column][outer[:, column]],
-                    points[inner_slice, column][inner[:, column]],
-                )
-            )
-        if not projected:
-            return set()
-        return workplane_cells_from_points(np.vstack(projected), min_points=1)
-
-    def vertical(outer_slice: slice, inner_slice: slice) -> set[int]:
-        """Project continuous vertical-border rays to workplane cells.
-
-        将垂直图像边界上连续的平台射线外推为工作面网格。
-        """
-
-        outer = plane[:, outer_slice]
-        inner = plane[:, inner_slice]
-        continuous = np.any(outer, axis=1) & np.any(inner, axis=1)
-        if int(np.count_nonzero(continuous)) < minimum_rays:
-            return set()
-        projected: list[np.ndarray] = []
-        for row in np.flatnonzero(continuous):
-            projected.extend(
-                extrapolated_cells(
-                    points[row, outer_slice][outer[row, :]],
-                    points[row, inner_slice][inner[row, :]],
-                )
-            )
-        if not projected:
-            return set()
-        return workplane_cells_from_points(np.vstack(projected), min_points=1)
-
-    return {
-        "top": horizontal(slice(0, band), slice(band, 2 * band)),
-        "bottom": horizontal(slice(height - band, height), slice(height - 2 * band, height - band)),
-        "left": vertical(slice(0, band), slice(band, 2 * band)),
-        "right": vertical(slice(width - band, width), slice(width - 2 * band, width - band)),
-    }
 
 
 def _points_in_polygon(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
@@ -755,7 +692,7 @@ def perceive_current_view(
     camera_name: str = "wrist_cam",
     width: int = cfg.RGBD_WIDTH,
     height: int = cfg.RGBD_HEIGHT,
-    min_z: float = PLAT_TOP - 0.01,
+    min_z: float = -0.10,
 ) -> dict[str, object]:
     """Implement the module's perceive current view operation.
 
@@ -777,18 +714,26 @@ def perceive_current_view(
     """
     rgb, depth, seg = render_wrist_rgbd_segmentation(mujoco, model, data, camera_name, width, height)
     world = camera_points(mujoco, model, data, rgb, depth, camera_name)
-    valid = (depth > 0.04) & (depth < 1.0) & (world[:, :, 2] > min_z)
+    depth_valid = (depth > 0.04) & (depth < 1.0)
+    valid = depth_valid & (world[:, :, 2] > min_z)
 
-    target_mask = magenta_target_mask(rgb) & valid
-    target_points = world[target_mask]
-    target_colors = rgb[target_mask].astype(np.float64) / 255.0
-    target_geom_pixels = np.asarray(seg[..., 0][target_mask], dtype=np.int64)
+    segmentation_geom_ids = np.asarray(seg[..., 0], dtype=np.int64)
+    target_color_mask = magenta_target_mask(rgb) & valid
+    target_geom_pixels = np.asarray(segmentation_geom_ids[target_color_mask], dtype=np.int64)
     target_geom_pixels = target_geom_pixels[target_geom_pixels >= 0]
     target_geom_id = (
         int(np.bincount(target_geom_pixels).argmax())
         if len(target_geom_pixels)
         else None
     )
+    target_mask = target_color_mask.copy()
+    if target_geom_id is not None:
+        target_mask &= segmentation_interior_mask(
+            segmentation_geom_ids,
+            target_geom_id,
+        )
+    target_points = world[target_mask]
+    target_colors = rgb[target_mask].astype(np.float64) / 255.0
     try:
         workplane_geom_id = int(model.geom("platform").id)
     except KeyError:
@@ -806,10 +751,21 @@ def perceive_current_view(
 
     by_blocker: dict[str, list[np.ndarray]] = {}
     blocker_geom_id: dict[str, int] = {}
+    blocker_filter_counts: dict[str, dict[str, int]] = {}
     object_pixel_mask = target_mask.copy()
     for geom_id, blocker_name in _clutter_geom_ids(model).items():
-        mask = valid & (seg[..., 0] == geom_id)
+        raw_geom_mask = valid & (segmentation_geom_ids == geom_id)
+        mask = valid & segmentation_interior_mask(
+            segmentation_geom_ids,
+            geom_id,
+        )
         object_pixel_mask |= mask
+        counts = blocker_filter_counts.setdefault(
+            blocker_name,
+            {"raw_pixels": 0, "interior_pixels": 0},
+        )
+        counts["raw_pixels"] += int(raw_geom_mask.sum())
+        counts["interior_pixels"] += int(mask.sum())
         if int(mask.sum()) < cfg.CLUTTER_MIN_BLOCKER_POINTS:
             continue
         by_blocker.setdefault(blocker_name, []).append(world[mask])
@@ -831,17 +787,76 @@ def perceive_current_view(
         if cloud is not None:
             object_clouds.append(cloud)
 
-    workplane_points = extract_workplane_points(world, valid, object_pixel_mask)
-    workplane_edge_continuation = rgbd_workplane_edge_continuation(
-        world,
-        valid,
-        object_pixel_mask,
+    platform_evidence = None
+    if bool(cfg.PLATFORM_BOUNDARY_DISCOVERY_ENABLED) and workplane_geom_id is not None:
+        cam_id = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name
+        )
+        if cam_id >= 0:
+            fine_centers, fine_shape = workplane_grid()
+            platform_evidence = observed_platform.observe_platform_view(
+                world=world,
+                valid_depth=depth_valid,
+                segmentation_geom_ids=np.asarray(seg[..., 0], dtype=np.int64),
+                platform_geom_id=workplane_geom_id,
+                camera_position=np.asarray(data.cam_xpos[cam_id], dtype=np.float64),
+                camera_matrix=np.asarray(data.cam_xmat[cam_id], dtype=np.float64).reshape(3, 3),
+                fovy_degrees=float(model.cam_fovy[cam_id]),
+                grid_centers_xy=fine_centers,
+                grid_shape=fine_shape,
+                grid_resolution=float(cfg.WORKPLANE_GRID_RESOLUTION),
+                grid_origin_xy=(
+                    float(cfg.WORKPLANE_DISCOVERY_X_RANGE[0]),
+                    float(cfg.WORKPLANE_DISCOVERY_Y_RANGE[0]),
+                ),
+                plane_bin_size=float(cfg.PLATFORM_PLANE_BIN_SIZE),
+                plane_tolerance=float(cfg.WORKPLANE_Z_TOLERANCE),
+                projection_depth_tolerance=float(
+                    cfg.PLATFORM_PROJECTION_DEPTH_TOLERANCE
+                ),
+                edge_band_pixels=int(cfg.WORKPLANE_EDGE_BAND_PIXELS),
+                minimum_edge_rays=int(
+                    cfg.WORKPLANE_EDGE_MIN_CONTINUOUS_RAYS
+                ),
+                minimum_platform_points=int(cfg.PLATFORM_BOUNDARY_MIN_POINTS),
+            )
+    workplane_points = (
+        np.asarray(platform_evidence.platform_points, dtype=np.float64)
+        if platform_evidence is not None
+        else np.empty((0, 3), dtype=np.float64)
     )
+    observed_cells = (
+        set(platform_evidence.observed_cells)
+        if platform_evidence is not None
+        else set()
+    )
+    open_cells = (
+        set(platform_evidence.open_cells)
+        if platform_evidence is not None
+        else set()
+    )
+    plane_z = (
+        float(platform_evidence.plane_z)
+        if platform_evidence is not None
+        else float(cfg.PLAT_TOP)
+    )
+    if platform_evidence is not None:
+        # Publish only the measured support-plane height. This replaces the
+        # bootstrap placeholder before any online NBV candidate is generated.
+        # 只发布实测支撑平面高度；在生成任何 NBV 候选前，
+        # 它会取代启动阶段的占位值。
+        cfg.PLAT_TOP = plane_z
     return {
         "target_points": target_points,
         "target_colors": target_colors,
         "target_geom_id": target_geom_id,
         "target_mask": target_mask,
+        "segmentation_interior_filter": {
+            "erosion_pixels": int(cfg.RGBD_GEOM_INTERIOR_EROSION_PIXELS),
+            "target_raw_pixels": int(target_color_mask.sum()),
+            "target_interior_pixels": int(target_mask.sum()),
+            "blockers": blocker_filter_counts,
+        },
         "rgb": rgb,
         "depth": depth,
         "segmentation": seg,
@@ -849,12 +864,25 @@ def perceive_current_view(
         "object_clouds": object_clouds,
         "workplane_points": workplane_points,
         "workplane_geom_id": workplane_geom_id,
-        "observed_plane_cells": workplane_cells_from_points(workplane_points),
-        "open_workplane_boundary_cells": set().union(
-            *workplane_edge_continuation.values()
+        "platform_view_evidence": platform_evidence,
+        "platform_plane_z": (
+            None if platform_evidence is None else float(platform_evidence.plane_z)
         ),
-        "workplane_edge_continuation": workplane_edge_continuation,
-        "workspace_cells": camera_workspace_cells(mujoco, model, data, camera_name, width, height),
+        "observed_plane_cells": observed_cells,
+        "outside_platform_cells": (
+            set(platform_evidence.outside_cells)
+            if platform_evidence is not None
+            else set()
+        ),
+        "resolved_workplane_cells": (
+            set(platform_evidence.resolved_cells)
+            if platform_evidence is not None
+            else set()
+        ),
+        "open_workplane_boundary_cells": open_cells,
+        "workspace_cells": camera_workspace_cells(
+            mujoco, model, data, camera_name, width, height, plane_z=plane_z
+        ),
         "visible_workplane_cells": camera_workplane_cells(
             mujoco,
             model,
@@ -862,6 +890,7 @@ def perceive_current_view(
             camera_name,
             width,
             height,
+            plane_z=plane_z,
         ),
     }
 
@@ -885,8 +914,26 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         流程：直接调用 ``np.asarray``、``any``、``len``、``np.vstack``、``np.empty``、``set``；包含 11 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
     """
-    target_chunks = [np.asarray(view["target_points"], dtype=np.float64) for view in view_outputs]
-    color_chunks = [np.asarray(view["target_colors"], dtype=np.float64) for view in view_outputs]
+    # A revisit may deliberately capture the same camera direction again to
+    # verify state after a push.  Count that frame as replacement evidence,
+    # not as a second independent target surface observation.  Distinct source
+    # views are still fused normally.
+    # 清障后可能重新拍摄同一相机方向以验证状态；这种重拍只替换
+    # 该视角的旧证据，不得把相同像素再计一遍来虚增目标点数。
+    target_views: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for index, view in enumerate(view_outputs):
+        source_name = str(
+            view.get(
+                "source_view_name",
+                view.get("name", f"view_{index}"),
+            )
+        )
+        target_views[source_name] = (
+            np.asarray(view["target_points"], dtype=np.float64),
+            np.asarray(view["target_colors"], dtype=np.float64),
+        )
+    target_chunks = [points for points, _ in target_views.values()]
+    color_chunks = [colors for _, colors in target_views.values()]
     target_points = np.vstack([pts for pts in target_chunks if len(pts)]) if any(len(pts) for pts in target_chunks) else np.empty((0, 3), dtype=np.float64)
     target_colors = np.vstack([cols for cols in color_chunks if len(cols)]) if any(len(cols) for cols in color_chunks) else np.empty((0, 3), dtype=np.float64)
 
@@ -904,8 +951,17 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
     workplane_chunks: list[np.ndarray] = []
     workplane_geom_ids: list[int] = []
     coverage_source_views: dict[int, set[str]] = {}
+    platform_view_records: list[
+        tuple[str, observed_platform.PlatformViewEvidence]
+    ] = []
+    platform_evidence_declared = any(
+        "platform_view_evidence" in view for view in view_outputs
+    )
     for view in view_outputs:
         view_name = str(view.get("name", "unknown"))
+        platform_evidence = view.get("platform_view_evidence")
+        if isinstance(platform_evidence, observed_platform.PlatformViewEvidence):
+            platform_view_records.append((view_name, platform_evidence))
         workspace_cells.update(int(cell) for cell in view.get("workspace_cells", set()))
         view_plane_cells = {int(cell) for cell in view.get("observed_plane_cells", set())}
         observed_plane_cells.update(view_plane_cells)
@@ -955,6 +1011,11 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         if cloud is not None:
             object_clouds.append(cloud)
 
+    observed_plane_z = (
+        float(np.median([item.plane_z for _, item in platform_view_records]))
+        if platform_view_records
+        else float(cfg.PLAT_TOP)
+    )
     occupancies = build_observed_occupancy(
         object_clouds,
         voxel_size=cfg.OCCUPANCY_VOXEL_SIZE,
@@ -962,16 +1023,113 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         center_spread_relative_limit=cfg.OCCUPANCY_CENTER_SPREAD_RELATIVE_LIMIT,
         robust_low_percentile=cfg.OCCUPANCY_VOXEL_LOW_PERCENTILE,
         robust_high_percentile=cfg.OCCUPANCY_VOXEL_HIGH_PERCENTILE,
-        support_plane_z=PLAT_TOP,
+        support_plane_z=observed_plane_z,
         support_anchor_voxels=cfg.OCCUPANCY_SUPPORT_ANCHOR_VOXELS,
     )
     for object_cloud in object_clouds:
         object_cloud.occupancy = occupancies.get(object_cloud.name)
 
     obstacle_footprint_cells = observed_obstacle_footprint_cells(occupancies)
-    total_workplane_cells = max(1, len(workplane_grid()[0]))
-    accounted_workspace_cells = observed_plane_cells | obstacle_footprint_cells
-    unknown_workspace_cells = set(range(total_workplane_cells)) - accounted_workspace_cells
+    fine_centers, _ = workplane_grid()
+    platform_map = observed_platform.merge_platform_views(
+        platform_view_records,
+        grid_centers_xy=fine_centers,
+        support_cells=obstacle_footprint_cells,
+        minimum_views=int(cfg.PLATFORM_BOUNDARY_MIN_VIEWS),
+        inference_enabled=bool(cfg.PLATFORM_BOUNDARY_INFERENCE_ENABLED),
+        inference_minimum_views=int(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_MIN_VIEWS
+        ),
+        inference_minimum_edge_cells=int(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_MIN_EDGE_CELLS
+        ),
+        inference_minimum_confidence=float(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_MIN_CONFIDENCE
+        ),
+        inference_near_complete_minimum_views=int(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_NEAR_COMPLETE_MIN_VIEWS
+        ),
+        inference_near_complete_max_open_ratio=float(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_NEAR_COMPLETE_MAX_OPEN_RATIO
+        ),
+    )
+    if platform_view_records:
+        observed_plane_cells = set(platform_map.observed_cells)
+        open_workplane_boundary_cells = set(platform_map.pending_open_cells)
+        platform_domain_cells = set(platform_map.domain_cells)
+        platform_boundary_complete = bool(platform_map.boundary_complete)
+        platform_boundary_inferred = bool(platform_map.boundary_inferred)
+        platform_boundary_inference_confidence = float(
+            platform_map.boundary_inference_confidence
+        )
+        outside_platform_cells = set(platform_map.outside_cells)
+        observed_platform_bounds_xy = platform_map.bounds_xy
+        inferred_platform_bounds_xy = platform_map.inferred_bounds_xy
+        observed_platform_edge_sides = platform_map.observed_edge_sides
+        inferred_platform_polygon_xy = platform_map.inferred_polygon_xy
+        observed_platform_edge_lines = tuple(
+            line.to_json() for line in platform_map.observed_edge_lines
+        )
+        platform_boundary_missing_ratio = float(
+            platform_map.boundary_missing_ratio
+        )
+        platform_boundary_inference_reason = str(
+            platform_map.boundary_inference_reason
+        )
+        platform_plane_z = platform_map.plane_z
+    elif not platform_evidence_declared:
+        # Compatibility for synthetic/unit callers predating per-view platform
+        # evidence. Production camera frames always include the key, even when
+        # its value is ``None``.
+        # 兼容旧的合成单测试输入；真实相机帧总会显式携带
+        # ``platform_view_evidence`` 字段。
+        observed_plane_cells = {
+            int(cell)
+            for view in view_outputs
+            for cell in view.get("observed_plane_cells", set())
+        }
+        open_workplane_boundary_cells = {
+            int(cell)
+            for view in view_outputs
+            for cell in view.get("open_workplane_boundary_cells", set())
+        }
+        platform_domain_cells = set(range(len(fine_centers)))
+        platform_boundary_complete = True
+        platform_boundary_inferred = False
+        platform_boundary_inference_confidence = 0.0
+        outside_platform_cells = set()
+        observed_platform_bounds_xy = None
+        inferred_platform_bounds_xy = None
+        observed_platform_edge_sides = ()
+        inferred_platform_polygon_xy = None
+        observed_platform_edge_lines = ()
+        platform_boundary_missing_ratio = 0.0
+        platform_boundary_inference_reason = "legacy_compatibility"
+        platform_plane_z = observed_plane_z
+    else:
+        observed_plane_cells = set()
+        open_workplane_boundary_cells = set()
+        platform_domain_cells = set()
+        platform_boundary_complete = False
+        platform_boundary_inferred = False
+        platform_boundary_inference_confidence = 0.0
+        outside_platform_cells = set()
+        observed_platform_bounds_xy = None
+        inferred_platform_bounds_xy = None
+        observed_platform_edge_sides = ()
+        inferred_platform_polygon_xy = None
+        observed_platform_edge_lines = ()
+        platform_boundary_missing_ratio = 1.0
+        platform_boundary_inference_reason = "platform_evidence_unavailable"
+        platform_plane_z = None
+    obstacle_footprint_cells.intersection_update(platform_domain_cells)
+    total_workplane_cells = max(1, len(platform_domain_cells))
+    free_workplane_cells = platform_domain_cells - obstacle_footprint_cells
+    observed_free_cells = observed_plane_cells & free_workplane_cells
+    accounted_workspace_cells = (
+        observed_plane_cells | obstacle_footprint_cells
+    ) & platform_domain_cells
+    unknown_workspace_cells = platform_domain_cells - accounted_workspace_cells
     workplane_points = (
         np.vstack(workplane_chunks)
         if workplane_chunks
@@ -1021,11 +1179,34 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
         ),
         "observed_plane_cells": observed_plane_cells,
         "open_workplane_boundary_cells": open_workplane_boundary_cells,
+        "outside_platform_cells": outside_platform_cells,
+        "platform_domain_cells": platform_domain_cells,
+        "platform_boundary_complete": platform_boundary_complete,
+        "platform_boundary_inferred": platform_boundary_inferred,
+        "platform_boundary_inference_confidence": (
+            platform_boundary_inference_confidence
+        ),
+        "observed_platform_bounds_xy": observed_platform_bounds_xy,
+        "inferred_platform_bounds_xy": inferred_platform_bounds_xy,
+        "observed_platform_edge_sides": observed_platform_edge_sides,
+        "inferred_platform_polygon_xy": inferred_platform_polygon_xy,
+        "observed_platform_edge_lines": observed_platform_edge_lines,
+        "platform_boundary_missing_ratio": platform_boundary_missing_ratio,
+        "platform_boundary_inference_reason": (
+            platform_boundary_inference_reason
+        ),
+        "platform_plane_z": platform_plane_z,
+        "platform_map": platform_map,
         "confident_obstacle_footprint_cells": obstacle_footprint_cells,
         "accounted_workspace_cells": accounted_workspace_cells,
         "unknown_workspace_cells": unknown_workspace_cells,
         "plane_coverage_ratio": float(len(observed_plane_cells) / total_workplane_cells),
         "accounted_coverage_ratio": float(len(accounted_workspace_cells) / total_workplane_cells),
+        "free_space_coverage_ratio": (
+            1.0
+            if not free_workplane_cells
+            else float(len(observed_free_cells) / len(free_workplane_cells))
+        ),
         "coverage_source_views": {
             str(cell): tuple(sorted(names))
             for cell, names in sorted(coverage_source_views.items())

@@ -9,6 +9,11 @@ build inputs and outputs, writing boundaries, and rollback.
 - `main.tex`: the single two-column compilation entry point. It defines the
   document class, shared macros, title, and abstract, and includes the current
   sections.
+- `introduction.tex`: motivates observation-driven target grasping under
+  occlusion, identifies the gap between active perception, grasp generation,
+  and interactive clearing, and summarizes the proposed closed-loop
+  architecture and methodological contributions without premature performance
+  claims.
 - `problem_statement.tex`: a compact statement of available information,
   assumptions, admissible actions, and the target problem. It deliberately
   excludes execution details, research questions, and claim-management notes.
@@ -18,6 +23,9 @@ build inputs and outputs, writing boundaries, and rollback.
   the workflow as a single-column TikZ overview compatible with two-column
   paper templates and is fixed after the Method introduction so it cannot float
   above the section heading.
+- `experimental_setup.tex`: describes the MuJoCo platform, implemented Easy
+  and Medium occlusion benchmarks, reproducible scene randomization, and the
+  metrics produced by the current end-to-end evaluator.
 - `related_work.tex`: the manuscript's background and related-work section,
   covering active perception, observed geometry, grasp generation, and
   interactive manipulation in clutter.
@@ -36,9 +44,9 @@ and included only from `main.tex`. Do not add another compilation entry point.
 - BibTeX and the verified `references.bib` database in this directory.
 
 The manuscript must remain English-only, including titles, captions, table
-headings, figure labels, appendices, and supplementary text. English `.tex`
-sources are kept free of explanatory comments; file contracts and build notes
-belong in this README.
+headings, figure labels, appendices, and supplementary text. Source-only review
+comments may be retained when explicitly requested; general file contracts and
+build notes belong in this README.
 
 ## Output
 
@@ -79,10 +87,10 @@ pdflatex -interaction=nonstopmode -halt-on-error main.tex
 
 ## Verified Build
 
-On 2026-08-04, the current source was built with `latexmk 4.83`, pdfTeX from
-TeX Live 2023, and BibTeX. The result is a 5-page two-column A4 PDF with all 10
+On 2026-08-10, the current source was built with `latexmk 4.83`, pdfTeX from
+TeX Live 2023, and BibTeX. The result is a 7-page two-column A4 PDF with all 10
 bibliography entries resolved. The final log contains no LaTeX errors,
-undefined citations, overfull boxes, or underfull boxes.
+undefined citations, or overfull boxes; non-fatal underfull-box warnings remain.
 
 ## Writing Boundary
 
@@ -115,6 +123,11 @@ undefined citations, overfull boxes, or underfull boxes.
   protocol have stabilized.
 
 ## Rollback
+
+To remove the rewritten Introduction without affecting the other manuscript
+sections, delete `introduction.tex` and remove `\input{introduction}` from
+`main.tex`. Apply the corresponding two changes in `../paper_zh_backup/` to
+keep the English and Chinese structures aligned.
 
 The previous Chinese LaTeX revision is preserved under:
 

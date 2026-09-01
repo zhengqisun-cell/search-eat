@@ -1073,12 +1073,9 @@ IK 失败数
 
 ## 19. 回滚策略
 
-在完成全部验收前，保留配置：
-
-```python
-GLOBAL_COVERAGE_NBV_ENABLED = False
-GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED = True
-```
+该早期回退开关已在动态 NBV 验收后退役。当前入口只接受
+`--workspace-scan-policy dynamic_only`，不再保留一个未被生产代码
+读取的隐藏布尔开关。
 
 运行时支持三种模式：
 

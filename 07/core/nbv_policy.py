@@ -222,18 +222,29 @@ class SafeRoadmapNBVBackend:
 class WorkspaceSurveyGate:
     """Explain why scanning may stop or transfer control to shadow clearing.
 
-    ``full_coverage_met`` means the preferred geometric coverage target was
-    reached. ``semantic_shadow_ready`` is deliberately narrower: safe camera
-    access is exhausted and RGB-D evidence attributes unresolved target-sized
-    space to a named blocker shadow. It permits clearing, not grasping.
+    ``full_coverage_met`` means the preferred observable-free-space coverage
+    target was reached, the platform boundary is understood, and no remaining
+    unknown region can contain the target unless it has already been assigned
+    to a blocker shadow. ``semantic_target_ready`` records the
+    lower-coverage handoff where the observed platform boundary is closed and
+    RGB-D already provides sufficient target evidence. ``semantic_shadow_ready``
+    is deliberately narrower: safe camera access is exhausted and RGB-D
+    evidence attributes unresolved target-sized space to a named blocker
+    shadow. Both semantic paths permit the workflow to continue; later target
+    and workspace checks still decide whether clearing or grasping is allowed.
 
-    ``full_coverage_met`` 表示达到理想覆盖率。``semantic_shadow_ready``
-    只表示安全相机路线已耗尽，且 RGB-D 已把未解释的目标尺寸
-    空间归因到具名障碍的阴影；它只允许清障，不允许直接抓取。
+    ``full_coverage_met`` 表示已看见足够比例的可扫描自由台面、
+    已理解平台边界，且剩余未知区不再能容纳目标（除非已归属于
+    后续要处理的障碍阴影）。``semantic_target_ready``
+    表示平台边界已由观测闭合，且 RGB-D 已提供足够目标证据，因此即使
+    覆盖率略低于理想值也可交接。``semantic_shadow_ready`` 则表示安全
+    相机路线已耗尽，且未解释空间已归因到具名障碍阴影。两者只
+    允许工作流继续，后续的目标和工作区检查仍决定能否清障或抓取。
     """
 
     ready_for_physical_action: bool
     full_coverage_met: bool
+    semantic_target_ready: bool
     semantic_shadow_ready: bool
     reason: str
 
@@ -256,45 +267,82 @@ def evaluate_workspace_survey(
     likely_occluders: Iterable[tuple[str, int]],
     blocked_open_frontier: bool,
     safe_candidates_exhausted: bool,
+    platform_boundary_complete: bool = True,
+    platform_boundary_inferred: bool = False,
+    platform_boundary_inference_confidence: float = 0.0,
+    platform_boundary_inference_min_confidence: float = 0.78,
+    target_evidence_sufficient: bool = False,
 ) -> WorkspaceSurveyGate:
     """Evaluate the sole gate between online scanning and physical clearing.
 
     Inputs / 输入:
-        RGB-D-derived coverage, successful view count, unresolved and
+        RGB-D-derived observable-free-space coverage, successful view count, unresolved and
         unattributed target-sized region counts, blocker-shadow attribution,
-        and safe-candidate exhaustion. ``blocked_open_frontier`` remains audit
-        evidence but is no longer required when no unattributed region remains.
+        target-evidence readiness, and safe-candidate exhaustion.
+        ``blocked_open_frontier`` remains audit evidence but is no longer
+        required when no unattributed region remains.
     Output / 输出:
-        A decision that distinguishes full coverage from semantic shadow
-        understanding. No simulator object pose or case name is accepted.
-        区分“覆盖完成”与“已理解阴影、可以清障”的决策。
+        A decision that distinguishes preferred coverage, target-evidence
+        handoff, and blocker-shadow understanding. No simulator object pose or
+        case name is accepted. / 区分“理想覆盖完成”、
+        “目标证据足够”和“已理解阴影、可以清障”的决策。
     """
 
-    full_coverage_met = bool(
+    inferred_boundary_accepted = bool(
+        platform_boundary_inferred
+        and float(platform_boundary_inference_confidence) + 1e-9
+        >= float(platform_boundary_inference_min_confidence)
+    )
+    platform_boundary_understood = bool(
+        platform_boundary_complete or inferred_boundary_accepted
+    )
+    preferred_coverage_met = bool(
         float(coverage_ratio) + 1e-9 >= float(coverage_goal)
-        and int(successful_views) >= int(minimum_views)
+        and platform_boundary_understood
+    )
+    target_hypotheses_resolved = bool(
+        int(unresolved_target_regions) == 0
+        and int(unattributed_target_regions) == 0
+    )
+    full_coverage_met = bool(
+        preferred_coverage_met
+        and target_hypotheses_resolved
     )
     attributed_shadow = any(
         str(name).strip() and int(hypothesis_cells) > 0
         for name, hypothesis_cells in likely_occluders
     )
-    semantic_shadow_ready = bool(
+    semantic_base_ready = bool(
         float(coverage_ratio) + 1e-9 >= float(semantic_coverage_floor)
         and int(successful_views) >= int(semantic_minimum_views)
-        and int(unresolved_target_regions) > 0
         and int(unattributed_target_regions) == 0
+        and platform_boundary_understood
+    )
+    semantic_target_ready = bool(
+        semantic_base_ready and bool(target_evidence_sufficient)
+    )
+    semantic_shadow_ready = bool(
+        semantic_base_ready
+        and int(unresolved_target_regions) > 0
         and attributed_shadow
         and bool(safe_candidates_exhausted)
     )
     if full_coverage_met:
-        reason = "accounted_coverage_reached"
+        reason = "free_space_coverage_resolved"
+    elif semantic_target_ready:
+        reason = "platform_boundary_target_understood"
     elif semantic_shadow_ready:
         reason = "blocker_shadow_understood"
+    elif not platform_boundary_understood:
+        reason = "platform_boundary_unresolved"
     else:
         reason = "dynamic_coverage_unreachable"
     return WorkspaceSurveyGate(
-        ready_for_physical_action=bool(full_coverage_met or semantic_shadow_ready),
+        ready_for_physical_action=bool(
+            full_coverage_met or semantic_target_ready or semantic_shadow_ready
+        ),
         full_coverage_met=full_coverage_met,
+        semantic_target_ready=semantic_target_ready,
         semantic_shadow_ready=semantic_shadow_ready,
         reason=reason,
     )

@@ -1,23 +1,9 @@
-% 中文备份论文的唯一 LaTeX 编译入口。
-%
-% 输入：
-%   - UTF-8 编码的本文件；
-%   - 同目录下由 \input 引入的章节文件；
-%   - ../paper/references.bib 中的共享引用条目；
-%   - 支持 ctexart 的 XeLaTeX 环境。
-%
-% 输出：
-%   - main.pdf；
-%   - LaTeX 生成的临时辅助文件。
-%
-% 编译：
-%   latexmk -xelatex -interaction=nonstopmode -halt-on-error main.tex
-
 \documentclass[UTF8,a4paper,11pt,twocolumn]{ctexart}
 
 \usepackage[margin=2.5cm]{geometry}
 \usepackage{amsmath}
 \usepackage{amssymb}
+\usepackage{amsthm}
 \usepackage{booktabs}
 \usepackage{enumitem}
 \usepackage{float}
@@ -35,6 +21,10 @@
 \newcommand{\targetobj}{\mathrm{target}}
 \newcommand{\nontarget}{\mathrm{non\text{-}target}}
 \newcommand{\tasksuccess}{\mathrm{TaskSuccess}}
+
+\theoremstyle{definition}
+\newtheorem{definition}{定义}
+\newtheorem{problem}{问题}
 
 \title{面向遮挡桌面抓取的观测驱动主动感知与最小扰动清障}
 \author{}
@@ -54,6 +44,7 @@
 性能结论将在预先固定的批量实验完成后报告。
 \end{abstract}
 
+\input{introduction}
 \input{problem_statement}
 \input{related_work}
 \input{method}

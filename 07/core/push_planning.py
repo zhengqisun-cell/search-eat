@@ -20,11 +20,13 @@ Information boundary / 信息边界:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
 import blocker_action_policy
+import constrained_joint_planner
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
 import observed_path_safety
@@ -97,6 +99,15 @@ class PushPlan:
     ik_seed_index: int = 0
     ik_seed_wrist_roll: float = 0.0
     solution_wrist_roll: float = 0.0
+    # Explicit fallback only after normal safe planning is exhausted.
+    # 仅在普通安全规划耗尽后使用的显式风险回退标签。
+    risk_mode: bool = False
+    # The verified observation pose from which this plan was generated. The
+    # executor returns to this same pose after contact release; HOME remains a
+    # fallback when no valid anchor is supplied. / 本计划的已验证观测起点。
+    # 卸力后执行器返回同一姿态；未提供有效锚点时才回退到 HOME。
+    start_anchor_qpose: np.ndarray | None = None
+    start_anchor_mode: str = "home_fallback"
 
 
 @dataclass(frozen=True)
@@ -112,6 +123,7 @@ class _LocalClearCandidate:
     """
 
     max_ik_error: float
+    observed_clearance: float
     shove_distance: float
     direction_index: int
     approach_gap: float
@@ -166,8 +178,8 @@ class _LocalClearCandidate:
             return self.workspace_distance_after - self.workspace_distance_before
         return self.clearance_gap_after - self.clearance_gap_before
 
-    def full_rank(self) -> tuple[int, float, float, int, float, float]:
-        """Prefer accurate, short, early-direction full-clear candidates.
+    def full_rank(self) -> tuple[int, float, float, float, int, float, float]:
+        """Prefer safe-clearance postures before small IK residuals.
 
         English contract / 英文契约:
             Purpose: ``_LocalClearCandidate.full_rank`` implements the full rank step.
@@ -186,6 +198,7 @@ class _LocalClearCandidate:
 
         return (
             0 if self.high_approach_mode == "position_only" else 1,
+            -self.observed_clearance,
             self.max_ik_error,
             self.shove_distance,
             self.direction_index,
@@ -193,7 +206,7 @@ class _LocalClearCandidate:
             self.approach_lift,
         )
 
-    def incremental_rank(self) -> tuple[int, float, float, float, float, int, float, float]:
+    def incremental_rank(self) -> tuple[int, float, float, float, float, float, int, float, float]:
         """Prefer the most useful partial clear before motion economy.
 
         English contract / 英文契约:
@@ -214,6 +227,7 @@ class _LocalClearCandidate:
         return (
             0 if self.high_approach_mode == "position_only" else 1,
             -self.incremental_progress,
+            -self.observed_clearance,
             self.max_ik_error,
             abs(self.lateral_offset),
             self.shove_distance,
@@ -318,28 +332,42 @@ def _target_xy(points: np.ndarray) -> np.ndarray | None:
 
 
 def _target_aabb(points: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    """Implement the module's target aabb operation.
+    """Return robust observation-derived target bounds for coarse push gates.
 
-    实现本模块的目标`aabb`功能。
+    返回用于推动粗筛的稳健观测目标边界。
 
     English contract / 英文契约:
-        Purpose: ``_target_aabb`` implements the target aabb step.
+        Purpose: reject non-finite samples and use the configured low/high
+        percentiles so isolated RGB-D outliers cannot inflate target keepout.
         Inputs: ``points``.
         Output: Returns ``tuple[np.ndarray, np.ndarray] | None``.
-        Flow: directly calls ``len``, ``np.asarray``, ``pts.min``, ``pts.max``; contains 1 decision/iteration nodes.
+        Flow: filters finite XYZ rows, validates the percentile pair, and
+        computes one robust axis-aligned box.
         Side effects: no direct external-state write was detected.
 
     中文契约：
-        用途：``_target_aabb`` 实现目标`aabb`步骤。
+        用途：过滤非有限点并使用配置分位数，避免孤立 RGB-D 离群点放大
+        目标保护距离。
         输入：``points``。
         输出：返回 ``tuple[np.ndarray, np.ndarray] | None``。
-        流程：直接调用 ``len``、``np.asarray``、``pts.min``、``pts.max``；包含 1 个判断或循环节点。
+        流程：过滤有限 XYZ 点、校验分位数，并计算一个稳健轴对齐包围盒。
         副作用：未检测到直接外部状态写入。
     """
-    if len(points) < 3:
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    pts = pts[np.all(np.isfinite(pts), axis=1)]
+    if len(pts) < 3:
         return None
-    pts = np.asarray(points, dtype=float)
-    return pts.min(axis=0), pts.max(axis=0)
+    low_percentile, high_percentile = (
+        float(value) for value in getattr(cfg, "TARGET_BOX_PERCENTILES", (5.0, 95.0))
+    )
+    if not (0.0 <= low_percentile < high_percentile <= 100.0):
+        low_percentile, high_percentile = 5.0, 95.0
+    low, high = np.percentile(
+        pts,
+        [low_percentile, high_percentile],
+        axis=0,
+    )
+    return np.asarray(low, dtype=np.float64), np.asarray(high, dtype=np.float64)
 
 
 def effective_target_keepout(
@@ -472,6 +500,41 @@ def blocker_push_readiness(blocker: ClutterAABB) -> tuple[bool, str]:
     if occupancy.uncertain:
         return False, "occupancy_uncertain"
     return True, "occupancy_confident"
+
+
+def _is_complete_conservative_push_proxy(blocker: ClutterAABB) -> bool:
+    """Return whether ``blocker`` is this module's complete raw-bounds proxy.
+
+    English contract:
+        Only :func:`conservative_push_proxy` may create this marker. A valid
+        proxy deliberately has no ``ObservedOccupancy`` because its bounded
+        raw envelope replaces the uncertain OBB for planning, but it must keep
+        non-empty voxel points and finite raw bounds. This predicate lets
+        recursive root/pad planning recognize that internal state without
+        accepting an arbitrary occupancy-missing obstacle.
+
+    中文契约：
+        只有 :func:`conservative_push_proxy` 会创建这个标记。有效代理刻意
+        不携带 ``ObservedOccupancy``，因为规划改用有界 raw 包络；但它必须
+        保留非空体素点和有限原始边界。该判断只让爪根/爪尖递归规划识别
+        模块自己生成的完整代理，不会放行普通的占用缺失障碍。
+    """
+
+    if blocker.planning_geometry != "conservative_raw_bounds":
+        return False
+    if blocker.occupancy is not None or len(blocker.points) == 0:
+        return False
+    if blocker.raw_mins is None or blocker.raw_maxs is None:
+        return False
+    raw_mins = np.asarray(blocker.raw_mins, dtype=np.float64)
+    raw_maxs = np.asarray(blocker.raw_maxs, dtype=np.float64)
+    return bool(
+        raw_mins.shape == (3,)
+        and raw_maxs.shape == (3,)
+        and np.all(np.isfinite(raw_mins))
+        and np.all(np.isfinite(raw_maxs))
+        and np.all(raw_maxs >= raw_mins)
+    )
 
 
 def conservative_push_proxy(blocker: ClutterAABB) -> ClutterAABB:
@@ -982,14 +1045,7 @@ def _prepared_group_members(
                 continue
             except ValueError:
                 return None, f"group_raw_observation_missing:{name}"
-        if (
-            allow_conservative_uncertain
-            and reason == "occupancy_missing"
-            and item.planning_geometry == "conservative_raw_bounds"
-            and len(item.points) > 0
-            and item.raw_mins is not None
-            and item.raw_maxs is not None
-        ):
+        if allow_conservative_uncertain and _is_complete_conservative_push_proxy(item):
             # The top-level planner may already have converted the direct
             # contact blocker. Accept only that explicitly marked, complete
             # proxy; an arbitrary occupancy-missing object remains unsafe.
@@ -1301,19 +1357,25 @@ def required_workspace_exit_distance(
     direction: np.ndarray,
     radius: float | None = None,
     max_travel: float | None = None,
+    target_bounds: tuple[np.ndarray, np.ndarray] | None = None,
+    target_margin: float | None = None,
+    diagnostics: dict[str, object] | None = None,
 ) -> float | None:
     """Find the minimum monotonic XY translation that exits the work sphere.
 
-    The search uses only observed occupancy and known platform bounds. ``None``
-    means that this direction moves toward the target, cannot clear the sphere
-    before reaching the platform guard, or offers no measurable progress.
+    The search uses only observed occupancy and known platform bounds. With
+    ``target_bounds``, a direction may first approach and then pass the target:
+    the complete translated blocker OBB must avoid the target box and its final
+    pose must clear the workspace. Without bounds, the historical monotonic
+    distance rule remains for compatibility.
 
-    该搜索只使用观测占用和已知平台边界。返回 ``None`` 表示该方向会先
-    靠近目标、在到达平台安全边界前无法清空，或没有可测的距离改善。
+    该搜索只使用观测占用和已知平台边界。提供 ``target_bounds`` 时，
+    允许障碍先靠近再从目标侧面经过；整段平移 OBB 必须避开目标盒，
+    且终点必须退出工作区。未提供边界时保留历史单调距离规则。
 
     English contract / 英文契约:
         Purpose: ``required_workspace_exit_distance`` implements the required workspace exit distance step.
-        Inputs: ``blocker``, ``target_center``, ``direction``, ``radius``, ``max_travel``.
+        Inputs: ``blocker``, ``target_center``, ``direction``, ``radius``, ``max_travel``, ``target_bounds``, ``target_margin``, ``diagnostics``.
         Output: Returns ``float | None``.
         Flow: directly calls ``_unit``, ``float``, ``getattr``, ``blocker_workspace_distance``, ``_max_platform_travel``, ``min``; contains 8 decision/iteration nodes.
         Side effects: no direct external-state write was detected.
@@ -1328,23 +1390,50 @@ def required_workspace_exit_distance(
 
     dv = _unit(direction)
     if dv is None:
+        if diagnostics is not None:
+            diagnostics.update({"reason": "invalid_direction"})
         return None
     work_radius = float(
         getattr(cfg, "TARGET_WORKSPACE_RADIUS", 0.060) if radius is None else radius
     )
     before = blocker_workspace_distance(blocker, target_center)
     if before >= work_radius:
+        if diagnostics is not None:
+            diagnostics.update(
+                {
+                    "reason": "already_outside_workspace",
+                    "required_travel": 0.0,
+                    "minimum_workspace_distance": float(before),
+                    "nonmonotonic": False,
+                }
+            )
         return 0.0
     available = _max_platform_travel(blocker, dv) if max_travel is None else float(max_travel)
     if available <= 1e-6:
+        if diagnostics is not None:
+            diagnostics.update({"reason": "insufficient_platform_travel"})
         return None
     step = min(float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004)) * 0.5, 0.002)
     samples = np.linspace(0.0, available, max(3, int(np.ceil(available / step)) + 1))
     previous = before
+    minimum_distance = before
+    minimum_distance_travel = 0.0
     low = 0.0
     for travel in samples[1:]:
         distance = blocker_workspace_distance(blocker, target_center, dv * float(travel))
-        if distance + 1e-6 < previous:
+        if distance < minimum_distance:
+            minimum_distance = float(distance)
+            minimum_distance_travel = float(travel)
+        if target_bounds is None and distance + 1e-6 < previous:
+            if diagnostics is not None:
+                diagnostics.update(
+                    {
+                        "reason": "moves_toward_target_without_swept_geometry",
+                        "minimum_workspace_distance": float(minimum_distance),
+                        "minimum_distance_travel": float(minimum_distance_travel),
+                        "nonmonotonic": True,
+                    }
+                )
             return None
         if distance >= work_radius:
             high = float(travel)
@@ -1354,10 +1443,164 @@ def required_workspace_exit_distance(
                     high = mid
                 else:
                     low = mid
-            return float(high)
+            required = float(high)
+            swept_collision = bool(
+                target_bounds is not None
+                and translated_blocker_obb_sweep_intersects_target(
+                    blocker,
+                    target_bounds,
+                    dv,
+                    required,
+                    margin=target_margin,
+                )
+            )
+            if diagnostics is not None:
+                diagnostics.update(
+                    {
+                        "reason": (
+                            "target_swept_obb_collision"
+                            if swept_collision
+                            else "workspace_exit_found"
+                        ),
+                        "required_travel": required,
+                        "minimum_workspace_distance": float(minimum_distance),
+                        "minimum_distance_travel": float(minimum_distance_travel),
+                        "nonmonotonic": bool(minimum_distance < before - 1e-6),
+                        "target_swept_obb_collision": swept_collision,
+                    }
+                )
+            return None if swept_collision else required
         previous = distance
         low = float(travel)
+    if diagnostics is not None:
+        diagnostics.update(
+            {
+                "reason": "workspace_exit_not_reached",
+                "minimum_workspace_distance": float(minimum_distance),
+                "minimum_distance_travel": float(minimum_distance_travel),
+                "nonmonotonic": bool(minimum_distance < before - 1e-6),
+            }
+        )
     return None
+
+
+def translated_blocker_obb_sweep_intersects_target(
+    blocker: ClutterAABB,
+    target_bounds: tuple[np.ndarray, np.ndarray],
+    direction: np.ndarray,
+    travel: float,
+    *,
+    margin: float | None = None,
+) -> bool:
+    """Continuously test a translated observed blocker OBB against target AABB.
+
+    The XY test uses swept separating-axis intervals, so it checks the complete
+    continuous translation rather than a finite set of poses. Z is static for
+    a planar push. Inputs are observation-derived geometry only.
+
+    使用扫掠分离轴时间区间，连续检查观测障碍 OBB 的整段 XY 平移
+    是否与目标 AABB 相交；平面推动中 Z 不变。本函数只使用感知几何。
+    """
+
+    dv = _unit(direction)
+    distance = max(float(travel), 0.0)
+    if dv is None or distance <= 0.0:
+        return False
+    target_min, target_max = (
+        np.asarray(value, dtype=np.float64).reshape(3)
+        for value in target_bounds
+    )
+    clearance = max(
+        0.0,
+        float(
+            getattr(cfg, "CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN", 0.001)
+            if margin is None
+            else margin
+        ),
+    )
+    occupancy = blocker.occupancy
+    if occupancy is not None:
+        blocker_center_xy = np.asarray(occupancy.obb_center_xy, dtype=np.float64)
+        blocker_axes = np.asarray(occupancy.obb_axes_xy, dtype=np.float64).reshape(2, 2)
+        blocker_half = np.asarray(occupancy.obb_half_xy, dtype=np.float64).reshape(2)
+        blocker_z_min = min(float(occupancy.z_range[0]), float(blocker.mins[2]))
+        blocker_z_max = max(float(occupancy.z_range[1]), float(blocker.maxs[2]))
+    else:
+        blocker_min = np.asarray(blocker.mins, dtype=np.float64)
+        blocker_max = np.asarray(blocker.maxs, dtype=np.float64)
+        blocker_center_xy = 0.5 * (blocker_min[:2] + blocker_max[:2])
+        blocker_axes = np.eye(2, dtype=np.float64)
+        blocker_half = 0.5 * (blocker_max[:2] - blocker_min[:2])
+        blocker_z_min = float(blocker_min[2])
+        blocker_z_max = float(blocker_max[2])
+    if (
+        blocker_z_max + clearance < float(target_min[2])
+        or float(target_max[2]) + clearance < blocker_z_min
+    ):
+        return False
+
+    target_center_xy = 0.5 * (target_min[:2] + target_max[:2])
+    target_half = 0.5 * np.maximum(target_max[:2] - target_min[:2], 0.0)
+    interval_start = 0.0
+    interval_end = distance
+    axes = [blocker_axes[:, 0], blocker_axes[:, 1], np.array([1.0, 0.0]), np.array([0.0, 1.0])]
+    relative_center = blocker_center_xy - target_center_xy
+    for raw_axis in axes:
+        axis = _unit(raw_axis)
+        if axis is None:
+            continue
+        blocker_radius = float(
+            np.sum(np.abs(blocker_axes.T @ axis) * blocker_half)
+        )
+        target_radius = float(np.sum(np.abs(axis) * target_half))
+        overlap_limit = blocker_radius + target_radius + clearance
+        initial_projection = float(relative_center @ axis)
+        projected_speed = float(dv @ axis)
+        if abs(projected_speed) <= 1e-12:
+            if abs(initial_projection) > overlap_limit:
+                return False
+            continue
+        first = (-overlap_limit - initial_projection) / projected_speed
+        second = (overlap_limit - initial_projection) / projected_speed
+        axis_start, axis_end = sorted((float(first), float(second)))
+        interval_start = max(interval_start, axis_start)
+        interval_end = min(interval_end, axis_end)
+        if interval_start > interval_end + 1e-12:
+            return False
+    return interval_start <= interval_end + 1e-12
+
+
+def bounded_grasp_corridor_travel(
+    required_travel: float | None,
+    minimum_travel: float,
+    maximum_travel: float,
+) -> float | None:
+    """Return a positive, bounded nudge for a verified blocked grasp corridor.
+
+    English contract:
+        ``required_travel`` is the observed distance needed to move the blocker
+        outside the candidate's target keepout. Zero does not mean that no
+        action is needed when grasp preflight has already proved that the full
+        gripper sweep is blocked; it means only that the blocker is outside the
+        smaller target-centre keepout. In that case return the existing minimum
+        calibrated shove. ``None`` remains unavailable, and the result stays
+        within the short-clear budget.
+
+    中文契约：
+        ``required_travel`` 是根据观测几何计算的、将障碍移出候选
+        目标保护区的距离。当抓取预检已证明完整夹爪扫掠通道
+        被挡住时，零只表示障碍在较小的目标中心保护区之外，
+        不表示无需动作；此时返回既有标定的最小推动距离。
+        ``None`` 仍表示该方向不可用，结果不超过短清障上限。
+    """
+
+    if required_travel is None:
+        return None
+    minimum = max(float(minimum_travel), 0.0)
+    maximum = max(float(maximum_travel), 0.0)
+    if maximum + 1e-9 < minimum:
+        return None
+    return min(max(float(required_travel), minimum), maximum)
 
 
 def required_group_workspace_exit_distance(
@@ -1428,6 +1671,187 @@ def required_group_workspace_exit_distance(
     return None
 
 
+def blocker_observation_uncertainty_buffer(blocker: ClutterAABB) -> float:
+    """Return the bounded XY safety envelope implied by RGB-D disagreement.
+
+    Inputs / 输入:
+        A blocker whose optional ``ObservedOccupancy`` was fused from RGB-D
+        views. / 一个可带有多视角 RGB-D 占用记录的障碍。
+
+    Output / 输出:
+        Non-negative metres added to safety checks. The nominal OBB remains the
+        source of contact points; this value only expands guards.
+        返回加入安全判断的非负米制余量；接触点仍由名义 OBB 决定。
+
+    The formula is intentionally shared with workspace-exit planning so the
+    platform guard and target-workspace guard cannot disagree about how much
+    observation uncertainty exists. Conservative raw-bound proxies have no
+    occupancy and therefore need no second inflation.
+    该公式与目标工作区退出规划共用，避免平台守卫与工作区守卫各自定义
+    不一致的不确定性。保守原始边界代理已经扩张，不再重复加余量。
+    """
+
+    occupancy = blocker.occupancy
+    if occupancy is None:
+        return 0.0
+    cap = float(getattr(cfg, "TARGET_WORKSPACE_UNCERTAINTY_BUFFER_MAX", 0.015))
+    return max(
+        0.0,
+        min(
+            cap,
+            0.5 * max(float(occupancy.center_spread), 0.0)
+            + float(occupancy.voxel_size),
+        ),
+    )
+
+
+def push_platform_safety_gate(
+    members: list[ClutterAABB] | tuple[ClutterAABB, ...],
+    translation_xy: np.ndarray,
+) -> dict[str, object]:
+    """Check nominal and forward-uncertain platform containment once.
+
+    Inputs / 输入:
+        Moving blocker(s) and their planned common XY translation.
+        待推动障碍及其共同的 XY 规划位移。
+
+    Output / 输出:
+        ``nominal_ok`` reports the historical endpoint OBB check.
+        ``envelope_ok`` extends that endpoint only *forward* along the planned
+        translation by the observation-derived uncertainty. The transverse
+        footprint remains the measured occupancy: a continuing straight push
+        must not reinterpret unchanged lateral occupancy as a new edge risk.
+        Platform rectangles are convex, so a supported start and a safe
+        forward endpoint cover the newly swept segment.
+
+        ``nominal_ok`` 是原有终点 OBB 判断；``envelope_ok`` 只把观测不确定性
+        沿规划推动方向加在终点前方。横向保持实际观测占用，避免继续
+        直推时把已经存在的横向占用重新判成越界。平台矩形为凸集，
+        已支撑的起点和安全的前向终点足以覆盖新增扫掠段。
+    """
+
+    translation = np.asarray(translation_xy, dtype=float)[:2]
+    travel = float(np.linalg.norm(translation))
+    direction = translation / travel if travel > 1e-9 else None
+    moving = tuple(members)
+    base_margin = float(getattr(cfg, "CLUTTER_PLATFORM_KEEP_MARGIN", 0.010))
+    buffers = {
+        item.name: blocker_observation_uncertainty_buffer(item)
+        for item in moving
+    }
+    # A straight push cannot worsen clearance on an unchanged transverse axis.
+    # Keep the configured margin only on axes with commanded motion; on the
+    # other axis require actual platform support without inventing a new edge
+    # violation. This also keeps the nominal and uncertainty checks consistent.
+    # 直推不会恶化未发生位移的横向净空：运动轴保留配置余量，
+    # 横向轴只要求物体仍被平台支撑，避免把已存在的边缘状态误判为新风险。
+    axis_margins = np.array(
+        [
+            base_margin
+            if direction is None or abs(float(direction[axis])) > 1e-9
+            else 0.0
+            for axis in range(2)
+        ],
+        dtype=float,
+    )
+
+    def endpoint_on_platform(item: ClutterAABB, forward_extra: float = 0.0) -> bool:
+        """Check one endpoint with motion-axis-specific platform margins.
+
+        使用按运动轴分配的平台余量，检查单个障碍的推动终点。
+        """
+
+        if cfg.ROBUST_OBJECT_OCCUPANCY and item.occupancy is not None:
+            corners = np.asarray(item.occupancy.obb_corners_xy, dtype=float)
+        else:
+            corners = np.array(
+                [
+                    [item.mins[0], item.mins[1]],
+                    [item.mins[0], item.maxs[1]],
+                    [item.maxs[0], item.mins[1]],
+                    [item.maxs[0], item.maxs[1]],
+                ],
+                dtype=float,
+            )
+        endpoint = corners + translation
+        if direction is not None and forward_extra > 0.0:
+            endpoint = np.vstack(
+                [endpoint, endpoint + direction * float(forward_extra)]
+            )
+        mins = np.min(endpoint, axis=0)
+        maxs = np.max(endpoint, axis=0)
+        return bool(
+            mins[0] >= cfg.PLATFORM_X_RANGE[0] + axis_margins[0]
+            and maxs[0] <= cfg.PLATFORM_X_RANGE[1] - axis_margins[0]
+            and mins[1] >= cfg.PLATFORM_Y_RANGE[0] + axis_margins[1]
+            and maxs[1] <= cfg.PLATFORM_Y_RANGE[1] - axis_margins[1]
+        )
+
+    nominal_ok = bool(
+        moving and all(endpoint_on_platform(item) for item in moving)
+    )
+
+    def forward_envelope_on_platform(item: ClutterAABB) -> bool:
+        """Check the nominal endpoint plus its forward uncertainty tail.
+
+        检查名义推动终点以及沿推动方向延伸的不确定性尾段。
+        """
+
+        if direction is None:
+            return _translated_aabb_on_platform(
+                item,
+                translation,
+                base_margin + buffers[item.name],
+            )
+        return endpoint_on_platform(item, buffers[item.name])
+
+    envelope_ok = bool(
+        nominal_ok and all(forward_envelope_on_platform(item) for item in moving)
+    )
+    return {
+        "nominal_ok": nominal_ok,
+        "envelope_ok": envelope_ok,
+        "base_margin": base_margin,
+        "axis_margins": axis_margins.tolist(),
+        "uncertainty_buffers": buffers,
+        "uncertainty_model": (
+            "forward_longitudinal_only"
+            if direction is not None
+            else "stationary_isotropic"
+        ),
+        "transverse_uncertainty_buffer": 0.0,
+        "max_uncertainty_buffer": max(buffers.values(), default=0.0),
+    }
+
+
+def first_geometry_refinement_signal(
+    diagnostics_by_blocker: dict[str, dict[str, object]],
+) -> dict[str, object] | None:
+    """Return the first planner-owned request for better observed geometry.
+
+    Inputs / 输入:
+        Per-blocker diagnostics produced by the existing push planners.
+        现有推动规划器产生的逐障碍诊断。
+
+    Output / 输出:
+        The original diagnostic mapping, or ``None``. This keeps workflow code
+        from reinterpreting individual rejection counters and provides one
+        boundary between planning evidence and the existing rescan coordinator.
+        返回原始诊断映射或 ``None``；workflow 不再自行解释每个拒绝计数，
+        规划证据与现有补扫协调器之间只有这一处接口。
+    """
+
+    return next(
+        (
+            detail
+            for detail in diagnostics_by_blocker.values()
+            if str(detail.get("reason", ""))
+            == "blocker_geometry_refinement_required"
+        ),
+        None,
+    )
+
+
 def workspace_push_planning_radius(blocker: ClutterAABB, nominal_radius: float) -> float:
     """Add an observation-derived endpoint buffer to the nominal work radius.
 
@@ -1450,15 +1874,7 @@ def workspace_push_planning_radius(blocker: ClutterAABB, nominal_radius: float) 
         副作用：未检测到直接外部状态写入。
     """
 
-    occupancy = blocker.occupancy
-    if occupancy is None:
-        return float(nominal_radius)
-    cap = float(getattr(cfg, "TARGET_WORKSPACE_UNCERTAINTY_BUFFER_MAX", 0.015))
-    buffer = min(
-        cap,
-        0.5 * max(float(occupancy.center_spread), 0.0) + float(occupancy.voxel_size),
-    )
-    return float(nominal_radius) + max(buffer, 0.0)
+    return float(nominal_radius) + blocker_observation_uncertainty_buffer(blocker)
 
 
 # Candidate directions and contact placement / 候选方向与接触点
@@ -1764,11 +2180,16 @@ def _push_position_site_name(
     """
 
     mode = push_contact_mode() if contact_mode is None else str(contact_mode)
-    requested = str(
-        getattr(cfg, "CLUTTER_PUSH_ROOT_CONTACT_SITE", "fixed_root_push")
-        if mode == "fixed_root"
-        else getattr(cfg, "CLUTTER_PUSH_CONTACT_SITE", "fixed_pad")
-    )
+    if mode == "fixed_root":
+        requested = str(
+            getattr(cfg, "CLUTTER_PUSH_ROOT_CONTACT_SITE", "fixed_root_push")
+        )
+    elif mode == "fixed_finger":
+        requested = str(
+            getattr(cfg, "CLUTTER_PUSH_FINGER_CONTACT_SITE", "fixed_finger_push")
+        )
+    else:
+        requested = str(getattr(cfg, "CLUTTER_PUSH_CONTACT_SITE", "fixed_pad"))
     if getattr(cfg, "CLUTTER_PUSH_USE_FIXED_PAD_TCP", True):
         try:
             model.site(requested)
@@ -1783,12 +2204,13 @@ def push_contact_mode() -> str:
 
     English contract / 英文契约:
         Input: ``CLUTTER_PUSH_CONTACT_MODE`` from configuration.
-        Output: normalized ``fixed_pad`` or ``fixed_root``.
+        Output: normalized ``fixed_pad``, ``fixed_finger`` or ``fixed_root``.
         Failure behavior: unknown values fail closed to ``fixed_pad``.
 
     中文契约：
         输入：配置中的 ``CLUTTER_PUSH_CONTACT_MODE``。
-        输出：规范化后的 ``fixed_pad`` 或 ``fixed_root``。
+        输出：规范化后的 ``fixed_pad``、``fixed_finger`` 或
+        ``fixed_root``。
         失败行为：未知值安全回退为 ``fixed_pad``。
 
     Output / 输出:
@@ -1801,7 +2223,7 @@ def push_contact_mode() -> str:
     """
 
     mode = str(getattr(cfg, "CLUTTER_PUSH_CONTACT_MODE", "fixed_pad")).strip().lower()
-    return mode if mode in {"fixed_pad", "fixed_root"} else "fixed_pad"
+    return mode if mode in {"fixed_pad", "fixed_finger", "fixed_root"} else "fixed_pad"
 
 
 def scale_aware_push_contact_mode(
@@ -1853,32 +2275,223 @@ def scale_aware_push_contact_mode(
     return "fixed_pad" if compact else fallback
 
 
-def root_to_pad_fallback_allowed(
+def alternate_contact_fallback_mode(
     contact_mode: str,
     member_count: int,
     contact_mode_override: str | None,
-) -> bool:
-    """Return whether a failed root search may be regenerated for the pad.
+) -> str | None:
+    """Return the one-shot alternate pusher for a failed single-blocker plan.
 
     English contract:
-        Inputs are the current contact mode, observed blocker-group size, and
-        the internal contact-mode override used by a recursive retry.
-        The fallback is enabled only for an original single-blocker
-        ``fixed_root`` search. It never applies to an already retried plan or
-        to a coupled group. No simulator object truth is read.
+        Inputs are the primary contact mode, observed group size, and internal
+        retry override. Output is the opposite guarded contact mode, or
+        ``None`` when fallback is disabled, grouped, or already retried.
+        This function only selects a mode; the caller must regenerate and
+        revalidate the complete plan.
 
     中文契约：
-        输入当前接触模式、观测到的障碍组数量，以及递归重试使用的内部模式覆盖。
-        只有原始的单障碍 ``fixed_root`` 搜索可以回退为爪尖；已经重试的
-        规划和相邻障碍组均不允许再次回退。本函数不读取仿真物体真值。
+        输入首选接触模式、观测障碍组大小和内部重试标记。输出受守卫的
+        另一种接触模式；若回退被禁用、障碍成组或已经重试，则返回
+        ``None``。本函数只选模式，调用者必须完整重建并重新验证轨迹。
     """
 
-    return bool(
+    if int(member_count) != 1 or contact_mode_override is not None:
+        return None
+    mode = str(contact_mode)
+    if mode == "fixed_root" and bool(
         getattr(cfg, "CLUTTER_PUSH_ROOT_TO_PAD_FALLBACK", False)
-        and str(contact_mode) == "fixed_root"
-        and int(member_count) == 1
-        and contact_mode_override is None
+    ):
+        return "fixed_pad"
+    if mode == "fixed_pad" and bool(
+        getattr(cfg, "CLUTTER_PUSH_PAD_TO_ROOT_FALLBACK", False)
+    ):
+        return "fixed_root"
+    return None
+
+
+def joint_push_contact_modes(
+    preferred_mode: str,
+    member_count: int,
+) -> tuple[str, ...]:
+    """Return contact modes that must complete planning before selection.
+
+    English contract:
+        Inputs are the observation-derived preferred mode and blocker-group
+        size. A single blocker returns the preferred mode, the enabled physical
+        finger-shaft candidate, and the previous alternate mode. A coupled
+        group keeps its calibrated root-only policy.
+        This function only enumerates modes and never relaxes a safety guard.
+
+    中文契约：
+        输入由观测尺寸得到的首选接触模式和障碍组大小。单障碍返回首选模式
+        、已启用的实体爪指中段候选及既有备选；相邻障碍组继续
+        使用既有的爪根策略。本函数只
+        枚举候选，不放宽任何安全检查。
+    """
+
+    preferred = (
+        str(preferred_mode)
+        if str(preferred_mode) in {"fixed_root", "fixed_finger", "fixed_pad"}
+        else push_contact_mode()
     )
+    if int(member_count) != 1:
+        return (preferred,)
+    alternate = alternate_contact_fallback_mode(preferred, 1, None)
+    modes = [preferred]
+    if bool(getattr(cfg, "CLUTTER_PUSH_FINGER_CONTACT_CANDIDATE", False)):
+        modes.append("fixed_finger")
+    if alternate is not None:
+        modes.append(alternate)
+    return tuple(dict.fromkeys(modes))
+
+
+def _complete_push_plan_rank(
+    plan: PushPlan,
+    plan_diagnostics: dict[str, object],
+    preferred_mode: str,
+    estimated_height: float,
+    seed_q: np.ndarray,
+) -> tuple[float | int | str, ...]:
+    """Rank fully guarded push plans by clearance and contact stability.
+
+    English contract:
+        Every input plan has already passed IK, whole-arm swept collision,
+        platform, target, blocker, and retreat checks. A pad plan whose root is
+        predicted to contact first is ranked behind a complete non-risky plan.
+        Larger measured clearance, lower contact leverage, and smaller lateral
+        offset then favor stable face-centred pushes. The scale-aware mode is
+        only a deterministic tie-breaker.
+
+    中文契约：
+        输入计划均已通过 IK、整机扫掠、平台、目标、障碍和回撤检查。若预测
+        夹垫方案会由爪根先接触，则它排在完整可行的无风险方案之后。之后再按
+        实测净空、接触高度和横向偏移选择稳定正面推动；尺寸规则只作平局裁决。
+    """
+
+    root_precontact_risk = bool(
+        plan_diagnostics.get("auxiliary_root_precontact_risk", False)
+    )
+    clearance = float(plan_diagnostics.get("observed_posture_clearance", 0.0))
+    if not np.isfinite(clearance):
+        clearance = 0.0
+    height_scale = max(float(estimated_height), 1e-6)
+    leverage_ratio = max(float(plan.height) - float(PLAT_TOP), 0.0) / height_scale
+    errors = tuple(float(value) for value in (plan.waypoint_errors or ()))
+    max_ik_error = max(errors, default=float("inf"))
+    waypoints = tuple(plan.joint_waypoints or ())
+    previous = np.asarray(seed_q, dtype=np.float64)[:5]
+    joint_travel = 0.0
+    for waypoint in waypoints:
+        current = np.asarray(waypoint, dtype=np.float64)[:5]
+        joint_travel += float(np.linalg.norm(current - previous))
+        previous = current
+    return (
+        1 if root_precontact_risk else 0,
+        1 if bool(plan.incremental) else 0,
+        -clearance,
+        leverage_ratio,
+        abs(float(plan.lateral_offset)),
+        0 if str(plan.contact_mode) == str(preferred_mode) else 1,
+        max_ik_error,
+        joint_travel,
+        float(plan.shove_distance or 0.0),
+        str(plan.contact_mode),
+    )
+
+
+def select_joint_push_contact_plan(
+    planner: Callable[[str, dict[str, object]], PushPlan | None],
+    preferred_mode: str,
+    member_count: int,
+    estimated_height: float,
+    seed_q: np.ndarray,
+    diagnostics: dict[str, object] | None,
+) -> PushPlan | None:
+    """Plan every enabled contact mode and select one complete safe plan.
+
+    ``planner`` is the internal single-mode adapter. Each call regenerates the
+    complete geometry, IK, swept path, and retreat checks for that contact mode.
+    The returned diagnostics retain a compact audit of every attempted mode.
+
+    ``planner`` 是内部单模式适配器。每次调用都会按该接触模式重新生成完整
+    几何、IK、扫掠路径和回撤检查。输出诊断保留每种模式的紧凑审计记录。
+    """
+
+    modes = joint_push_contact_modes(preferred_mode, member_count)
+    attempts: list[
+        tuple[str, PushPlan | None, dict[str, object], tuple[float | int | str, ...] | None]
+    ] = []
+    for mode in modes:
+        mode_diagnostics: dict[str, object] = {}
+        plan = planner(mode, mode_diagnostics)
+        rank = (
+            _complete_push_plan_rank(
+                plan,
+                mode_diagnostics,
+                preferred_mode,
+                estimated_height,
+                seed_q,
+            )
+            if plan is not None
+            else None
+        )
+        attempts.append((mode, plan, mode_diagnostics, rank))
+
+    feasible = [attempt for attempt in attempts if attempt[1] is not None]
+    selected = min(feasible, key=lambda attempt: attempt[3]) if feasible else None
+    selected_diagnostics = (
+        selected[2]
+        if selected is not None
+        else next(
+            (
+                attempt[2]
+                for attempt in attempts
+                if attempt[0] == str(preferred_mode)
+            ),
+            attempts[0][2],
+        )
+    )
+    if diagnostics is not None:
+        diagnostics.update(selected_diagnostics)
+        diagnostics["joint_contact_selection"] = {
+            "policy": "complete_plan_clearance_stability",
+            "preferred_mode": str(preferred_mode),
+            "tested_modes": list(modes),
+            "selected_mode": selected[0] if selected is not None else None,
+            "attempts": [
+                {
+                    "contact_mode": mode,
+                    "outcome": "feasible" if plan is not None else "unavailable",
+                    "reason": mode_diagnostics.get("reason"),
+                    "tested_ik_configurations": int(
+                        mode_diagnostics.get("tested_ik_configurations", 0)
+                    ),
+                    "observed_posture_clearance": mode_diagnostics.get(
+                        "observed_posture_clearance"
+                    ),
+                    "auxiliary_root_precontact_risk": mode_diagnostics.get(
+                        "auxiliary_root_precontact_risk"
+                    ),
+                    "root_first_contact_fraction": mode_diagnostics.get(
+                        "root_first_contact_fraction"
+                    ),
+                    "pad_first_contact_fraction": mode_diagnostics.get(
+                        "pad_first_contact_fraction"
+                    ),
+                    "root_contact_lead_fraction": mode_diagnostics.get(
+                        "root_contact_lead_fraction"
+                    ),
+                    "rank": list(rank) if rank is not None else None,
+                    "failure_summary": (
+                        summarize_push_planning_failure(mode_diagnostics)
+                        if plan is None
+                        else None
+                    ),
+                }
+                for mode, plan, mode_diagnostics, rank in attempts
+            ],
+        }
+    return selected[1] if selected is not None else None
 
 
 def adjacent_group_push_distance_limit(
@@ -2112,6 +2725,14 @@ def push_contact_geom_names(contact_mode: str | None = None) -> tuple[str, ...]:
         if bool(getattr(cfg, "CLUTTER_PUSH_ROOT_CONTACT_ASSEMBLY", False)):
             return tuple(dict.fromkeys((*configured, "moving_root_col")))
         return ("fixed_root_col",)
+    if mode == "fixed_finger":
+        return tuple(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_FINGER_ALLOWED_CONTACT_GEOMS",
+                ("fixed_finger_col", "moving_finger_col"),
+            )
+        )
     return tuple(
         getattr(
             cfg,
@@ -2143,6 +2764,75 @@ def direct_blocker_planning_contact_geom_names(
     ):
         names.extend(("fixed_pad_col", "moving_pad_col"))
     return tuple(dict.fromkeys(names))
+
+
+def auxiliary_root_planning_contact_geom_names(
+    blocker: ClutterAABB,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> tuple[str, ...]:
+    """Return observed-contact geoms deferred to guarded execution.
+
+    Inputs / 输入:
+        The observation-derived blocker envelope, selected push mode, and
+        number of jointly moved blockers.
+
+    Output / 输出:
+        Both jaw-root proxy names only for an enabled large single-blocker
+        ``fixed_pad`` fallback; otherwise an empty tuple.
+
+    Semantics / 语义:
+        These names are exempt only inside the existing planned-contact
+        position envelope. This does not authorize contact in free-space
+        approach. Exact runtime contact and selected-blocker motion must still
+        satisfy the executor's auxiliary-contact guard.
+        这些几何只在既有计划接触位置包络内交给执行期守卫；
+        自由空间接近仍禁止接触。执行期仍必须同时确认真实接触
+        和当前障碍已开始移动。
+    """
+
+    mode = push_contact_mode() if contact_mode is None else str(contact_mode)
+    observed_height = max(float(blocker.maxs[2] - PLAT_TOP), 0.0)
+    if (
+        bool(getattr(cfg, "CLUTTER_PUSH_AUXILIARY_ROOT_CONTACT_ENABLED", False))
+        and mode == "fixed_pad"
+        and int(group_member_count) == 1
+        and observed_height
+        > float(getattr(cfg, "CLUTTER_PUSH_PAD_MAX_HEIGHT", 0.070))
+    ):
+        return ("fixed_root_col", "moving_root_col")
+    return ()
+
+
+def auxiliary_finger_planning_contact_geom_names(
+    contact_mode: str | None,
+    group_member_count: int,
+) -> tuple[str, ...]:
+    """Return finger contacts deferred to the bounded runtime guard.
+
+    English: inputs are contact mode and moved blocker count; output is the two
+    physical finger geom names only for an enabled, closed, single-blocker
+    fixed-root or fixed-pad push. The caller may defer these names only after a
+    verified collision-free low stand-off begins moving toward the selected
+    blocker. Runtime still enforces penetration and motion confirmation. Side
+    effects: none.
+
+    中文：输入接触模式和共同移动障碍数；仅在已启用的单障碍闭爪
+    fixed-root 或 fixed-pad 推动中返回两个真实爪指 geom。只有从
+    已验证无碰的低位起点开始向当前障碍运动后，调用者才能延后
+    这两个爪指的接触判定；执行期仍强制侵入和移动确认。
+    """
+
+    mode = push_contact_mode() if contact_mode is None else str(contact_mode)
+    if (
+        bool(
+            getattr(cfg, "CLUTTER_PUSH_AUXILIARY_FINGER_CONTACT_ENABLED", False)
+        )
+        and mode in {"fixed_root", "fixed_pad"}
+        and int(group_member_count) == 1
+    ):
+        return ("fixed_finger_col", "moving_finger_col")
+    return ()
 
 
 def nonphysical_pad_proxy_names(
@@ -2194,6 +2884,21 @@ def push_forbidden_contact_geom_names(
                 cfg,
                 "CLUTTER_PUSH_ROOT_FORBIDDEN_CONTACT_GEOMS",
                 ("fixed_pad_col", "moving_pad_col", "moving_root_col"),
+            )
+        )
+        planned = set(push_contact_geom_names(mode))
+        return tuple(name for name in forbidden if name not in planned)
+    if mode == "fixed_finger":
+        forbidden = tuple(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_FINGER_FORBIDDEN_CONTACT_GEOMS",
+                (
+                    "fixed_root_col",
+                    "moving_root_col",
+                    "fixed_pad_col",
+                    "moving_pad_col",
+                ),
             )
         )
         planned = set(push_contact_geom_names(mode))
@@ -2281,6 +2986,34 @@ def direct_blocker_runtime_guarded_bodies(
     """
 
     mode = push_contact_mode() if contact_mode is None else str(contact_mode)
+    if (
+        mode == "fixed_finger"
+        and int(group_member_count) == 1
+        and str(phase) in {"transit", "pre_to_contact", "shove", "retreat"}
+    ):
+        # The calibrated fixed-finger proxy and the original fixed-jaw
+        # collision mesh share the same physical ``gripper`` body. Observation
+        # AABBs cannot separate their shallow contact reliably, so only this
+        # selected-blocker contact envelope is delegated to exact execution.
+        # 标定爪指代理与原固定夹爪碰撞网格属于同一实体
+        # ``gripper``。观测 AABB 难以稳定区分两者的浅接触，
+        # 因此仅在当前障碍的计划接触包络内交给执行期精确守卫。
+        return ("gripper",)
+    if (
+        mode == "fixed_pad"
+        and int(group_member_count) == 1
+        and str(phase) in {"pre_to_contact", "shove", "retreat"}
+        and bool(
+            getattr(cfg, "CLUTTER_PUSH_AUXILIARY_ROOT_CONTACT_ENABLED", False)
+        )
+    ):
+        # Named root boxes are handled by the explicit contact allow-list.
+        # Unnamed collision meshes on these two bodies represent the same jaw
+        # root assembly and are delegated to the exact guarded controller.
+        # 具名爪根 box 由显式接触白名单处理；这两个 body 上的
+        # 无名碰撞 mesh 属于同一夹爪根部总成，交给执行器
+        # 使用真实接触和障碍运动做精确守卫。
+        return ("gripper", "moving_jaw_so101_v1")
     if (
         mode != "fixed_root"
         or int(group_member_count) != 1
@@ -2373,6 +3106,12 @@ def _push_contact_gap(contact_mode: str | None = None) -> float:
         half_depth = float(getattr(cfg, "CLUTTER_PUSH_ROOT_HALF_DEPTH", 0.006))
         face_gap = float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_FACE_GAP", 0.008))
         return half_depth + face_gap + _push_contact_standoff(mode)
+    if mode == "fixed_finger":
+        half_depth = float(
+            getattr(cfg, "CLUTTER_PUSH_FINGER_HALF_DEPTH", 0.008)
+        )
+        face_gap = float(getattr(cfg, "CLUTTER_PUSH_PRECONTACT_FACE_GAP", 0.008))
+        return half_depth + face_gap
     return float(getattr(cfg, "CLUTTER_PUSH_PAD_CONTACT_GAP", 0.0))
 
 
@@ -2650,33 +3389,41 @@ def face_first_push_directions(
     target_keepout: float,
     contact_mode: str | None = None,
     *,
+    target_bounds: tuple[np.ndarray, np.ndarray] | None = None,
     contact_height: float | None = None,
     target_top: float | None = None,
+    diagnostics: dict[str, object] | None = None,
 ) -> list[np.ndarray]:
     """Rank observed side-face normals that admit a target-safe approach.
 
     This module is a geometric shortlist, not a safety verdict. It enumerates
     the four side faces of a confident observed OBB (world axes for uncertain
-    occupancy), rejects a face when reaching it crosses the target keepout,
-    rejects motion initially directed toward the target, and rejects directions
-    with no platform travel. The caller still performs clutter-corridor, IK,
-    robot swept-geometry, effort, and live execution checks.
+    occupancy), rejects a face when reaching it crosses the target keepout, and
+    rejects directions with no platform travel. When target bounds are present,
+    an initially approaching direction is retained for the later continuous
+    blocker-OBB sweep and workspace-exit check. The caller still performs
+    clutter-corridor, IK, robot swept-geometry, effort, and execution checks.
 
     Inputs / 输入:
         blocker: observation-derived obstacle occupancy.
         target_xy: robust target-cloud centre in the platform plane.
         target_keepout: effective target-size-aware centreline threshold.
         contact_mode: selected fixed-pad or fixed-root pushing surface.
+        target_bounds: optional observation-derived target XYZ bounds. Their
+            presence defers direction projection to the swept OBB guard.
         contact_height/target_top: optional observed Z geometry. When the
             contact is above the target, a close XY approach is deferred to
             the mandatory full 3-D swept-geometry guard instead of being
             rejected by this coarse 2-D shortlist.
+        diagnostics: optional audit record for every accepted or rejected face.
+            This is observation-only and does not alter ranking or filtering.
         ``blocker``：由 RGB-D 建立的障碍占用。
         ``target_xy``：目标点云在平台平面的稳健中心。
         ``target_keepout``：随目标尺寸变化的有效中心线保护距离。
         ``contact_mode``：选定的夹垫或夹爪根部推面。
         ``contact_height/target_top``：可选的观测 Z 几何。高位接触
-        允许近距离 XY 候选继续进入必须通过的三维整机扫掠守卫。
+            允许近距离 XY 候选继续进入必须通过的三维整机扫掠守卫。
+        ``diagnostics``：可选的逐面审计记录；只增加日志，不改变筛选。
 
     Output / 输出:
         Unit push directions ordered by increasing approach risk and available
@@ -2721,9 +3468,17 @@ def face_first_push_directions(
         0.0,
     )
     snap_cosine = float(np.cos(np.deg2rad(snap_degrees)))
+    face_evaluations: list[dict[str, object]] = []
     for axis_index in range(2):
         axis = _unit(axes[:, axis_index])
         if axis is None:
+            face_evaluations.append(
+                {
+                    "axis_index": int(axis_index),
+                    "reason": "invalid_obb_axis",
+                    "accepted": False,
+                }
+            )
             continue
         if snap_degrees > 0.0:
             cardinal_index = int(np.argmax(np.abs(axis)))
@@ -2734,12 +3489,36 @@ def face_first_push_directions(
         for sign_index, sign in enumerate((1.0, -1.0)):
             direction = axis * sign
             target_away_progress = float(direction @ (center - target))
-            if target_away_progress < -neutral_tolerance - 1e-9:
+            face_record: dict[str, object] = {
+                "axis_index": int(axis_index),
+                "sign_index": int(sign_index),
+                "direction": np.asarray(direction, dtype=float).tolist(),
+                "target_away_progress": float(target_away_progress),
+                "neutral_tolerance": float(neutral_tolerance),
+                "accepted": False,
+            }
+            if (
+                target_bounds is None
+                and target_away_progress < -neutral_tolerance - 1e-9
+            ):
+                face_record["reason"] = "push_direction_toward_target"
+                face_evaluations.append(face_record)
                 continue
+            if target_away_progress < -neutral_tolerance - 1e-9:
+                face_record["direction_projection_deferred_to_swept_obb"] = True
             surface = _observed_upstream_surface(blocker, direction)
             contact = _pad_contact_target(surface, direction, contact_mode)
             pre = contact - direction * approach_gap
             approach_distance = _segment_distance_xy(target, pre, contact)
+            face_record.update(
+                {
+                    "surface_xy": np.asarray(surface, dtype=float).tolist(),
+                    "contact_xy": np.asarray(contact, dtype=float).tolist(),
+                    "precontact_xy": np.asarray(pre, dtype=float).tolist(),
+                    "approach_distance_to_target": float(approach_distance),
+                    "target_keepout": float(target_keepout),
+                }
+            )
             close_xy_approach = approach_distance + 1e-9 < float(target_keepout)
             if close_xy_approach:
                 height_aware = bool(
@@ -2753,10 +3532,30 @@ def face_first_push_directions(
                     > float(target_top)
                     + float(getattr(cfg, "CLUTTER_PUSH_TARGET_VERTICAL_MARGIN", 0.005))
                 )
+                face_record.update(
+                    {
+                        "height_aware": bool(height_aware),
+                        "contact_height": (
+                            None if contact_height is None else float(contact_height)
+                        ),
+                        "target_top": None if target_top is None else float(target_top),
+                        "clears_target_top": bool(clears_target_top),
+                    }
+                )
                 if not clears_target_top:
+                    face_record["reason"] = "approach_enters_target_keepout"
+                    face_evaluations.append(face_record)
                     continue
             platform_travel = _max_platform_travel(blocker, direction)
+            face_record.update(
+                {
+                    "platform_travel": float(platform_travel),
+                    "minimum_platform_travel": float(minimum_travel),
+                }
+            )
             if platform_travel + 1e-9 < minimum_travel:
+                face_record["reason"] = "insufficient_platform_travel"
+                face_evaluations.append(face_record)
                 continue
             rank = (
                 -target_away_progress,
@@ -2766,8 +3565,30 @@ def face_first_push_directions(
                 sign_index,
             )
             ranked.append((rank, direction))
+            face_record.update({"reason": "accepted", "accepted": True})
+            face_evaluations.append(face_record)
     ranked.sort(key=lambda item: item[0])
-    return _unique_dirs([direction for _, direction in ranked], cosine_threshold=0.999)
+    selected = _unique_dirs(
+        [direction for _, direction in ranked],
+        cosine_threshold=0.999,
+    )
+    if diagnostics is not None:
+        rejection_counts: dict[str, int] = {}
+        for face in face_evaluations:
+            reason = str(face.get("reason", "unknown"))
+            if reason != "accepted":
+                rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
+        diagnostics.update(
+            {
+                "mode": "observed_obb_side_faces",
+                "evaluated_faces": len(face_evaluations),
+                "accepted_faces": len(selected),
+                "rejected_faces": max(len(face_evaluations) - len(selected), 0),
+                "rejection_counts": rejection_counts,
+                "face_evaluations": face_evaluations,
+            }
+        )
+    return selected
 
 
 def _push_corridor(
@@ -2919,12 +3740,18 @@ def ik_push_pose(
     jaw_side_sign: float | None = None,
     contact_mode: str | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Solve one push pose, optionally fixing the gripper's mirrored jaw side.
+    """Solve one push pose with a five-dimensional contact task.
 
-    ``jaw_side_sign`` is ``+1`` or ``-1`` relative to the push-perpendicular
-    axis. ``None`` preserves the legacy nearest-side behavior.
-    中文：``jaw_side_sign`` 显式选择夹爪横轴的两个镜像姿态；
-    ``None`` 完全保留原有就近侧行为。
+    Both ``fixed_root`` and ``fixed_pad`` preserve contact XYZ and align the
+    selected physical face-normal axis with the push direction. Rotation about
+    that normal is deliberately unobserved by the task. ``jaw_side_sign`` is
+    retained only for interface compatibility; deterministic wrist-roll seeds
+    now explore the free rotation without turning it into a hard constraint.
+
+    ``fixed_root`` 和 ``fixed_pad`` 都保留接触点 XYZ，并将真实受力面法向
+    与推动方向对齐；绕该法向的转角不参与硬约束。
+    ``jaw_side_sign`` 仅为保持旧接口而保留，自由转角由确定性腕滚转
+    初值探索，不再被误写成硬姿态约束。
 
     English contract / 英文契约:
         Purpose: ``ik_push_pose`` implements the ik push pose step.
@@ -2944,7 +3771,6 @@ def ik_push_pose(
     selected_contact_mode = (
         push_contact_mode() if contact_mode is None else str(contact_mode)
     )
-    root_face_mode = selected_contact_mode == "fixed_root"
     position_site_id = model.site(
         _push_position_site_name(model, selected_contact_mode)
     ).id
@@ -2955,9 +3781,13 @@ def ik_push_pose(
     # ``gripperframe`` 带有额外的 90 度标定旋转，其 X 轴并不是根部宽推面的
     # 法向。根部推动时必须使用继承固定夹爪连杆坐标系的 TCP site，同时计算
     # 位置和姿态雅可比，才能让规划方向与真实碰撞盒受力面一致。
-    orientation_site_id = (
-        position_site_id if root_face_mode else model.site("gripperframe").id
-    )
+    # Both named contact sites inherit the frame of their real collision geom.
+    # Auditing that frame avoids the calibrated ``gripperframe`` rotation from
+    # silently converting a pad-face normal into a second, unrelated axis goal.
+    # 两个接触 site 都继承对应真实碰撞体的坐标系。直接控制该
+    # 坐标系，可避免 ``gripperframe`` 的标定旋转把夹垫法向误变成
+    # 第二条无关的姿态约束。
+    orientation_site_id = position_site_id
     scratch = mujoco.MjData(model)
     q = np.asarray(seed, dtype=float).copy()
     grip_target = _push_grip_target() if grip_target is None else float(grip_target)
@@ -2970,13 +3800,14 @@ def ik_push_pose(
     push_dir = np.asarray(push_dir, dtype=float)
     push_dir = push_dir / (np.linalg.norm(push_dir) + 1e-9)
     pd = np.array([push_dir[0], push_dir[1], 0.0], dtype=float)
-    perp = np.array([push_dir[1], -push_dir[0], 0.0], dtype=float)
-    tx = (
-        pd
-        if root_face_mode
-        else np.sin(theta) * pd
-        + np.cos(theta) * np.array([0.0, 0.0, -1.0])
-    )
+    # ``fixed_root_push`` and ``fixed_pad`` both use local X as the physical
+    # face-normal axis in the calibrated model. ``theta`` remains in the public
+    # interface because position-target helpers and old plans carry it, but it
+    # no longer adds an impossible roll constraint to fixed-pad IK.
+    # 标定模型中 ``fixed_root_push`` 与 ``fixed_pad`` 都以局部 X 轴表示
+    # 受力面法向。``theta`` 仍保留在公开接口中，但不再给夹垫 IK
+    # 增加五自由度机械臂无法同时满足的滚转约束。
+    face_normal_target = pd
     for _ in range(iters):
         scratch.qpos[:6] = q
         scratch.ctrl[:6] = q
@@ -2986,20 +3817,18 @@ def ik_push_pose(
         )
         ep = np.asarray(pos, dtype=float) - current_position
         rot = scratch.site_xmat[orientation_site_id].reshape(3, 3)
-        if jaw_side_sign is None:
-            tz = perp if np.dot(rot[:, 2], perp) >= 0 else -perp
-        else:
-            tz = (1.0 if float(jaw_side_sign) >= 0.0 else -1.0) * perp
-        if root_face_mode:
-            # Five-dimensional contact task: position contributes three
-            # constraints and root-face normal alignment contributes two.
-            # Rotation around the pushing normal is intentionally free.
-            # 五维接触任务：根部 TCP 位置提供三个约束，宽推面法向对齐
-            # 提供两个约束；绕推动法向的滚转角不作硬性要求。
-            root_normal = tx if np.dot(rot[:, 0], tx) >= 0.0 else -tx
-            er = np.cross(rot[:, 0], root_normal)
-        else:
-            er = 0.5 * (np.cross(rot[:, 0], tx) + np.cross(rot[:, 2], tz))
+        # A box face has two equivalent normal signs. Select the one nearest the
+        # current posture, align that axis, and leave rotation around it free.
+        # This is exactly 3 positional + 2 directional constraints.
+        # 盒形推面有两个等价的法向符号。选择与当前姿态更近的符号，
+        # 只对齐该轴，并释放绕轴转角；整个任务恰好是 3 个位置约束
+        # 加 2 个方向约束。
+        signed_normal = (
+            face_normal_target
+            if np.dot(rot[:, 0], face_normal_target) >= 0.0
+            else -face_normal_target
+        )
+        er = np.cross(rot[:, 0], signed_normal)
         if np.linalg.norm(ep) < 8e-4 and np.linalg.norm(er) < 0.03:
             break
         jp = np.zeros((3, model.nv))
@@ -3010,7 +3839,7 @@ def ik_push_pose(
             model, scratch, jp, unused_rot, position_site_id
         )
         mujoco.mj_jacSite(model, scratch, unused_pos, jr, orientation_site_id)
-        controlled_dofs = 5 if root_face_mode else 6
+        controlled_dofs = 5
         jac = np.vstack(
             [
                 jp[:, :controlled_dofs],
@@ -3405,13 +4234,14 @@ def push_waypoint_errors_acceptable(
         ``endpoint_unload_errors`` 包含受守卫卸力路径误差。
 
     Outputs / 输出:
-        ``(accepted, decision_error, staging_error)``. Only
-        ``contact_overhead`` grants its raised, non-contact orientation stage a
-        separate bounded tolerance. Every contact-bearing waypoint and all
-        other approach modes retain ``CLUTTER_PUSH_IK_MAX_ERR``.
-        返回 ``(是否通过, 严格路点最大误差, 高位转向误差)``。只有
-        ``contact_overhead`` 的高位非接触转向点使用独立有限门限；所有接触
-        路点和其他接近模式继续使用原严格门限。
+        ``(accepted, decision_error, staging_error)``. ``contact_overhead``
+        bounds its raised orientation stage. ``constrained_region`` replaces
+        both generated approach waypoints with a collision-planned route, so
+        only contact and shove errors participate in its IK decision.
+        返回 ``(是否通过, 严格路点最大误差, 非接触区域误差)``。
+        ``contact_overhead`` 只放宽高位转向点；``constrained_region``
+        会用整路线规划结果替换两个生成的接近路点，因此其 IK 决策
+        只检查接触与推动路点，二者始终使用严格门限。
 
     Side effects / 副作用:
         None. Geometry and collision acceptance are deliberately not decided
@@ -3433,9 +4263,13 @@ def push_waypoint_errors_acceptable(
         else 0.0
     )
     strict_values = (
-        (values[0], *values[2:], *extras)
-        if normalized_mode == "contact_overhead" and len(values) >= 3
-        else (*values, *extras)
+        (*values[2:], *extras)
+        if normalized_mode == "constrained_region" and len(values) >= 3
+        else (
+            (values[0], *values[2:], *extras)
+            if normalized_mode == "contact_overhead" and len(values) >= 3
+            else (*values, *extras)
+        )
     )
     decision_error = max(strict_values, default=0.0)
     strict_limit = float(getattr(cfg, "CLUTTER_PUSH_IK_MAX_ERR", 0.008))
@@ -3455,6 +4289,200 @@ def push_waypoint_errors_acceptable(
         default=decision_error,
     )
     return accepted, float(reported_decision_error), float(staging_error)
+
+
+def summarize_push_planning_failure(
+    diagnostics: dict[str, object],
+) -> dict[str, object]:
+    """Turn nested push-planner evidence into one directly readable failure.
+
+    Inputs / 输入:
+        ``diagnostics`` is the unchanged audit dictionary returned by
+        :func:`plan_local_clear_push` or :func:`plan_target_reveal_push`.
+        Alternate-contact attempts may place the authoritative first-attempt
+        evidence under ``primary_rejection_details``.
+
+        ``diagnostics`` 是局部清障或目标揭露推动规划器返回的原始审计字典；
+        若执行过替代接触尝试，主接触模式的权威证据可能位于
+        ``primary_rejection_details`` 下。
+
+    Outputs / 输出:
+        A compact JSON-safe record with one entry per direction: tested IK
+        count, IK-only failures, post-IK geometry failures, best Cartesian
+        residual, worst waypoint, and the configured strict limit. The helper
+        only summarizes existing evidence and never changes planning.
+
+        返回可直接写入 JSON 的逐方向摘要，包括 IK 测试数、纯 IK 失败数、
+        IK 通过后的几何失败、最佳笛卡尔残差、最差路点及严格门限。本函数只
+        汇总已有证据，不参与候选排序或安全判定。
+    """
+
+    primary = diagnostics.get("primary_rejection_details")
+    evidence = primary if isinstance(primary, dict) else diagnostics
+    rejection_counts = evidence.get("rejection_counts", {})
+    if not isinstance(rejection_counts, dict):
+        rejection_counts = {}
+    best_by_edge = evidence.get("best_ik_by_edge", {})
+    if not isinstance(best_by_edge, dict):
+        best_by_edge = {}
+    blocked_edges = evidence.get("blocked_edges", {})
+    if not isinstance(blocked_edges, dict):
+        blocked_edges = {}
+    attempts_by_edge = evidence.get("ik_attempts_by_direction", {})
+    if not isinstance(attempts_by_edge, dict):
+        attempts_by_edge = {}
+
+    strict_limit = float(getattr(cfg, "CLUTTER_PUSH_IK_MAX_ERR", 0.010))
+    edge_names = sorted(
+        set(rejection_counts)
+        | set(best_by_edge)
+        | set(blocked_edges)
+        | set(attempts_by_edge)
+    )
+    edges: list[dict[str, object]] = []
+    summary_parts: list[str] = []
+    for edge in edge_names:
+        raw_counts = rejection_counts.get(edge, {})
+        counts = (
+            {str(reason): int(count) for reason, count in raw_counts.items()}
+            if isinstance(raw_counts, dict)
+            else {}
+        )
+        # Budget exhaustion describes combinations intentionally skipped before
+        # IK. It must not inflate the reported number of solved candidates.
+        # 预算耗尽表示候选在 IK 前被有意跳过，不能冒充已执行的 IK 次数。
+        outcome_counts = {
+            reason: count
+            for reason, count in counts.items()
+            if reason != "direction_candidate_budget_exhausted"
+        }
+        tested = int(
+            attempts_by_edge.get(edge, sum(outcome_counts.values())) or 0
+        )
+        ik_rejected = int(
+            sum(
+                count
+                for reason, count in outcome_counts.items()
+                if reason == "ik_unreachable"
+            )
+        )
+        post_ik_counts = {
+            reason: count
+            for reason, count in outcome_counts.items()
+            if reason != "ik_unreachable"
+        }
+        post_ik_rejected = int(sum(post_ik_counts.values()))
+
+        best_raw = best_by_edge.get(edge, {})
+        best = best_raw if isinstance(best_raw, dict) else {}
+        waypoint_errors = [
+            float(value) for value in best.get("waypoint_errors", [])
+        ]
+        worst_index = (
+            int(np.argmax(np.asarray(waypoint_errors, dtype=float)))
+            if waypoint_errors
+            else None
+        )
+        if worst_index is None:
+            worst_stage = None
+            worst_error = None
+        else:
+            stage_names = ("above", "pre_or_stage", "contact")
+            worst_stage = (
+                stage_names[worst_index]
+                if worst_index < len(stage_names)
+                else f"push_{worst_index - 2}"
+            )
+            worst_error = float(waypoint_errors[worst_index])
+        decision_error = (
+            None
+            if best.get("max_error") is None
+            else float(best["max_error"])
+        )
+        decision_passed = (
+            None
+            if decision_error is None
+            else bool(decision_error <= strict_limit + 1e-12)
+        )
+        if post_ik_rejected:
+            terminal_reason = "ik_passed_but_geometry_rejected"
+        elif ik_rejected and ik_rejected == tested:
+            terminal_reason = "all_candidates_failed_ik_accuracy"
+        else:
+            terminal_reason = str(blocked_edges.get(edge, "candidate_rejected"))
+
+        edge_record = {
+            "edge": str(edge),
+            "terminal_reason": terminal_reason,
+            "blocked_edge_reason": blocked_edges.get(edge),
+            "tested_configurations": tested,
+            "ik_rejected": ik_rejected,
+            "post_ik_rejected": post_ik_rejected,
+            "post_ik_rejection_counts": post_ik_counts,
+            "best_decision_error": decision_error,
+            "best_decision_error_mm": (
+                None if decision_error is None else decision_error * 1000.0
+            ),
+            "strict_ik_limit": strict_limit,
+            "strict_ik_limit_mm": strict_limit * 1000.0,
+            "best_ik_position_gate_passed": decision_passed,
+            "worst_raw_waypoint": worst_stage,
+            "worst_raw_waypoint_error": worst_error,
+            "worst_raw_waypoint_error_mm": (
+                None if worst_error is None else worst_error * 1000.0
+            ),
+            "waypoint_errors": waypoint_errors,
+            "high_approach_mode": best.get("high_approach_mode"),
+            "constrained_goal_guard_reason": best.get(
+                "constrained_goal_guard_reason"
+            ),
+        }
+        edges.append(edge_record)
+
+        decision_text = (
+            "best_ik=-"
+            if decision_error is None
+            else (
+                f"best_ik={decision_error * 1000.0:.2f}mm"
+                f"/{strict_limit * 1000.0:.2f}mm"
+            )
+        )
+        geometry_text = (
+            "-"
+            if not post_ik_counts
+            else ",".join(
+                f"{reason}={count}"
+                for reason, count in sorted(post_ik_counts.items())
+            )
+        )
+        summary_parts.append(
+            f"{edge}:tested={tested},ik_rejected={ik_rejected},"
+            f"post_ik_rejected={post_ik_rejected},{decision_text},"
+            f"post_ik_reasons={geometry_text}"
+        )
+
+    fallback_reason = diagnostics.get("fallback_reason")
+    summary = "; ".join(summary_parts) or str(
+        evidence.get("reason", diagnostics.get("reason", "no_detailed_evidence"))
+    )
+    if fallback_reason:
+        summary += f"; fallback={fallback_reason}"
+    return {
+        "reason": evidence.get("reason", diagnostics.get("reason")),
+        "contact_mode": diagnostics.get(
+            "primary_contact_mode", evidence.get("contact_mode")
+        ),
+        "tested_ik_configurations": int(
+            evidence.get("tested_ik_configurations", 0) or 0
+        ),
+        "strict_ik_limit": strict_limit,
+        "strict_ik_limit_mm": strict_limit * 1000.0,
+        "edges": edges,
+        "fallback_contact_mode": diagnostics.get("fallback_contact_mode"),
+        "fallback_reason": fallback_reason,
+        "fallback_outcome": diagnostics.get("fallback_outcome"),
+        "summary": summary,
+    }
 
 
 def solve_endpoint_unload_waypoints(
@@ -3578,20 +4606,24 @@ def endpoint_unload_path_reason(
     *,
     contact_mode: str | None = None,
     target_occupancy: ObservedOccupancy | None = None,
+    diagnostics: dict[str, object] | None = None,
 ) -> str | None:
     """Audit endpoint unload and strict HOME retreat against target/platform.
 
     English contract / 英文契约:
-        Inputs: final push pose, unload waypoints, observed target cloud, and
-        robot/platform geometry.
+        Inputs: final push pose, unload waypoints, observed target cloud,
+        robot/platform geometry, and an optional diagnostics mapping.
         Output: ``None`` when the entire path is safe, otherwise a stable reason
         string identifying the rejected phase.
-        Side effects: none; checks run in scratch MuJoCo data.
+        Side effects: checks run in scratch MuJoCo data; on rejection only,
+        the optional diagnostics mapping receives measurement evidence.
 
     中文契约：
-        输入：推动终点姿态、卸力路点、观测目标点云以及机器人/平台几何。
+        输入：推动终点姿态、卸力路点、观测目标点云、机器人/平台几何，
+        以及可选诊断字典。
         输出：全路径安全时返回 ``None``，否则返回标明失败阶段的稳定原因。
-        副作用：无，检查只在临时 MuJoCo 数据中执行。
+        副作用：检查只在临时 MuJoCo 数据中执行；仅在拒绝时向
+        可选诊断字典写入测量证据。
 
     The check uses robot FK, the observed target cloud, and the known platform.
     It does not read object qpos. Live execution contact guards remain
@@ -3625,7 +4657,7 @@ def endpoint_unload_path_reason(
     probe = mujoco.MjData(model)
     phase_names = ("local_reverse", "local_lift", "home_retreat")
     for phase, start_q, goal_q in zip(phase_names, chain, chain[1:]):
-        for fraction in np.linspace(0.0, 1.0, samples):
+        for sample_index, fraction in enumerate(np.linspace(0.0, 1.0, samples)):
             q = start_q + (goal_q - start_q) * float(fraction)
             platform_reason = _robot_platform_contact_reason(
                 mujoco,
@@ -3633,9 +4665,24 @@ def endpoint_unload_path_reason(
                 q,
                 probe=probe,
                 ignored_robot_geom_names=(),
+                pad_graze_tolerance=float(
+                    getattr(
+                        cfg,
+                        "CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE",
+                        0.0,
+                    )
+                ),
+                robot_graze_tolerance=float(
+                    getattr(
+                        cfg,
+                        "CLUTTER_PUSH_ROBOT_PLATFORM_GRAZE_TOLERANCE",
+                        0.0,
+                    )
+                ),
             )
             if platform_reason is not None:
                 return f"endpoint_unload:{platform_reason}:{phase}"
+            target_diagnostics: dict[str, object] = {}
             target_reason = _target_push_contact_reason(
                 mujoco,
                 model,
@@ -3644,8 +4691,17 @@ def endpoint_unload_path_reason(
                 probe=probe,
                 ignored_robot_geom_names=(),
                 target_occupancy=target_occupancy,
+                diagnostics=target_diagnostics,
             )
             if target_reason is not None:
+                _record_target_path_rejection(
+                    diagnostics,
+                    target_diagnostics,
+                    phase=f"endpoint_unload_{phase}",
+                    path_fraction=float(fraction),
+                    sample_index=sample_index,
+                    sample_count=samples,
+                )
                 return f"endpoint_unload:{target_reason}:{phase}"
     return None
 
@@ -3699,26 +4755,29 @@ def push_ik_seed_candidates(model, preferred: np.ndarray) -> list[np.ndarray]:
     return unique
 
 
-def fixed_root_roll_seed_candidates(
+def _normal_aligned_roll_seed_candidates(
     model,
     preferred: np.ndarray,
+    *,
+    enabled: bool,
+    offsets_degrees: tuple[float, ...],
+    base_count: int,
 ) -> list[np.ndarray]:
-    """Return deterministic wrist-roll starts for a fixed-root push.
+    """Return deterministic starts for one normal-aligned 5-D contact task.
 
-    Fixed-root IK constrains five task dimensions and intentionally leaves
-    rotation around the pushing normal free. These starts explore that
-    redundancy while preserving every other preferred joint and the gripper
-    opening. Joint limits and duplicate clipped starts are handled here.
+    Inputs / 输入:
+        Robot joint limits, a preferred state, an enable flag, wrist-roll
+        offsets in degrees, and the number of deterministic base IK states.
+    Output / 输出:
+        Unique joint-limited seeds. Only the wrist-roll coordinate differs
+        within each base-state family. No scene or object truth is used.
+    Failure behavior / 失败行为:
+        Disabled or empty configurations return the clipped preferred state.
 
-    English contract / 英文契约:
-        Inputs: robot model and preferred six-joint state.
-        Output: unique, joint-limited seeds differing only in ``wrist_roll``.
-        Side effects: none.
-
-    中文契约：
-        输入：机器人模型和首选六关节状态。
-        输出：只改变 ``wrist_roll``、经过关节限位裁剪并去重的确定性初值。
-        副作用：无。该函数只探索根部推面法向周围的自由滚转，不改变推动方向。
+    输入为机器人关节限位、首选姿态、开关、腕滚转角偏移和
+    基础 IK 初值数量。输出为经限位裁剪且去重的初值；同一基础
+    姿态内只改变腕滚转，不读取场景或物体真值。关闭或配置为空时
+    返回经限位裁剪的首选姿态。
     """
 
     lower = np.asarray(model.jnt_range[:6, 0], dtype=np.float64)
@@ -3728,22 +4787,10 @@ def fixed_root_roll_seed_candidates(
         lower,
         upper,
     )
-    if not bool(
-        getattr(cfg, "CLUTTER_PUSH_ROOT_ROLL_SEARCH_ENABLED", False)
-    ):
+    if not bool(enabled):
         return [preferred]
-    offsets = tuple(
-        float(value)
-        for value in getattr(
-            cfg,
-            "CLUTTER_PUSH_ROOT_ROLL_SEED_DEGREES",
-            (0.0,),
-        )
-    ) or (0.0,)
-    base_count = max(
-        int(getattr(cfg, "CLUTTER_PUSH_ROOT_BASE_SEEDS", 2)),
-        1,
-    )
+    offsets = tuple(float(value) for value in offsets_degrees) or (0.0,)
+    base_count = max(int(base_count), 1)
     base_seeds = push_ik_seed_candidates(model, preferred)[:base_count]
     seeds: list[np.ndarray] = []
     for base in base_seeds:
@@ -3761,6 +4808,301 @@ def fixed_root_roll_seed_candidates(
                 continue
             seeds.append(candidate)
     return seeds or [preferred]
+
+
+def fixed_root_roll_seed_candidates(
+    model,
+    preferred: np.ndarray,
+) -> list[np.ndarray]:
+    """Return deterministic free-roll starts for fixed-root 5-D contact.
+
+    输入机器人模型与首选姿态；输出使用爪根配置的确定性自由
+    滚转初值。该包装只读配置，无外部副作用。
+    """
+
+    return _normal_aligned_roll_seed_candidates(
+        model,
+        preferred,
+        enabled=bool(
+            getattr(cfg, "CLUTTER_PUSH_ROOT_ROLL_SEARCH_ENABLED", False)
+        ),
+        offsets_degrees=tuple(
+            float(value)
+            for value in getattr(
+                cfg,
+                "CLUTTER_PUSH_ROOT_ROLL_SEED_DEGREES",
+                (0.0,),
+            )
+        ),
+        base_count=int(getattr(cfg, "CLUTTER_PUSH_ROOT_BASE_SEEDS", 2)),
+    )
+
+
+def fixed_pad_roll_seed_candidates(
+    model,
+    preferred: np.ndarray,
+) -> list[np.ndarray]:
+    """Return deterministic free-roll starts for fixed-pad 5-D contact.
+
+    Inputs are the robot model and preferred state. Output contains only
+    robot-state seeds and never scene truth. The dedicated switch and seed list
+    make this behavior independently reversible from fixed-root pushing.
+
+    输入机器人模型与首选姿态；输出仅包含机器人状态初值，不使用
+    场景真值。独立开关和角度表使夹垫搜索可以单独回退，不影响爪根。
+    """
+
+    return _normal_aligned_roll_seed_candidates(
+        model,
+        preferred,
+        enabled=bool(
+            getattr(cfg, "CLUTTER_PUSH_FIXED_PAD_ROLL_SEARCH_ENABLED", False)
+        ),
+        offsets_degrees=tuple(
+            float(value)
+            for value in getattr(
+                cfg,
+                "CLUTTER_PUSH_FIXED_PAD_ROLL_SEED_DEGREES",
+                (0.0,),
+            )
+        ),
+        base_count=int(getattr(cfg, "CLUTTER_PUSH_FIXED_PAD_BASE_SEEDS", 1)),
+    )
+
+
+def observed_push_posture_clearance(
+    mujoco,
+    model,
+    qposes: tuple[np.ndarray, ...],
+    target_points: np.ndarray | None,
+    clutter: list[ClutterAABB],
+    direct_blocker_name: str,
+    contact_mode: str,
+) -> float:
+    """Score a geometry-valid push posture by observed obstacle clearance.
+
+    Inputs / 输入:
+        Robot model, pre/contact joint poses, RGB-D target points, observed
+        clutter occupancies, the intended blocker, and selected contact mode.
+    Output / 输出:
+        A deterministic clearance score in metres; larger is better. The score
+        is the minimum point-to-robot bounding-sphere separation after omitting
+        only the declared pusher/direct-blocker contact pair.
+    Safety semantics / 安全语义:
+        This function ranks candidates only. It cannot approve a route and is
+        called only after the existing exact whole-arm swept collision guard.
+        Target, the other finger, both roots, links, platform checks, and every
+        unrelated blocker remain unchanged in that guard.
+
+    该函数输入预接触/接触关节姿态、RGB-D 目标点、障碍占用和预期
+    接触障碍名；输出米为单位的确定性净空分数，越大越好。它只在
+    既有整机扫掠碰撞检查通过后排序，不能单独放行路线；仅排除
+    “声明的夹垫-直接障碍”接触对，其余两爪、爪根、连杆、目标、平台
+    和其他障碍的硬安全检查一律不变。
+    """
+
+    sources: list[tuple[str, np.ndarray]] = []
+    target = np.asarray(
+        np.empty((0, 3), dtype=np.float64)
+        if target_points is None
+        else target_points,
+        dtype=np.float64,
+    ).reshape(-1, 3)
+    if len(target):
+        sources.append(("target", target))
+    for item in clutter:
+        occupancy = item.occupancy
+        points = (
+            np.asarray(occupancy.voxel_points, dtype=np.float64).reshape(-1, 3)
+            if occupancy is not None and len(occupancy.voxel_points)
+            else np.asarray(item.points, dtype=np.float64).reshape(-1, 3)
+        )
+        if len(points):
+            sources.append((str(item.name), points))
+    if not sources or not qposes:
+        return 0.0
+
+    # Deterministic bounded sampling keeps this secondary rank inexpensive.
+    # It does not affect the exact guard, which already examined full occupancy.
+    # 确定性有界采样只用于降低次级排序成本；上游精确守卫已检查完整占用。
+    sampled_sources: list[tuple[str, np.ndarray]] = []
+    for name, points in sources:
+        if len(points) > 256:
+            indices = np.linspace(0, len(points) - 1, 256, dtype=int)
+            points = points[indices]
+        sampled_sources.append((name, points))
+
+    allowed_direct_names = set(
+        direct_blocker_planning_contact_geom_names(str(contact_mode))
+    )
+    robot_geom_ids = observed_path_safety.robot_collision_geom_ids(model)
+    probe = mujoco.MjData(model)
+    best = float("inf")
+    for qpose in qposes:
+        probe.qpos[:6] = np.asarray(qpose, dtype=np.float64)[:6]
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        for source_name, points in sampled_sources:
+            for geom_id in robot_geom_ids:
+                geom_name = model.geom(geom_id).name or f"geom{geom_id}"
+                if (
+                    source_name == str(direct_blocker_name)
+                    and geom_name in allowed_direct_names
+                ):
+                    continue
+                centre = np.asarray(probe.geom_xpos[geom_id], dtype=np.float64)
+                separation = float(
+                    np.min(np.linalg.norm(points - centre, axis=1))
+                    - float(model.geom_rbound[geom_id])
+                )
+                best = min(best, separation)
+    return float(best if np.isfinite(best) else 0.0)
+
+
+def auxiliary_root_precontact_risk(
+    mujoco,
+    model,
+    blocker: ClutterAABB,
+    q_pre: np.ndarray,
+    q_contact: np.ndarray,
+    contact_mode: str,
+    group_member_count: int,
+    *,
+    sample_count: int = 17,
+) -> dict[str, object]:
+    """Measure whether a jaw root reaches a blocker before the push pad.
+
+    Inputs / 输入:
+        The robot model, one RGB-D-derived blocker proxy, the precontact and
+        intended-contact joint states, contact mode, and moved-blocker count.
+    Output / 输出:
+        Diagnostic-only contact fractions and a ``risk`` boolean. A fraction of
+        zero is the start of precontact and one is the intended contact pose.
+    Safety and information boundary / 安全与信息边界:
+        The calculation samples the observation-derived solid blocker proxy and
+        robot collision geoms. It does not read MuJoCo object pose truth and
+        cannot approve a route or relax the execution guard.
+
+    该函数沿预接触轨迹采样，分别记录爪根和夹垫首次进入名义接触的
+    轨迹比例。它只为已通过完整安全规划的候选提供排序证据，不会
+    代替碰撞检查，也不会放宽执行期 `3 mm / 3°` 中止条件。
+    """
+
+    root_names = auxiliary_root_planning_contact_geom_names(
+        blocker,
+        contact_mode,
+        group_member_count,
+    )
+    if not root_names:
+        return {
+            "applicable": False,
+            "risk": False,
+            "root_first_contact_fraction": None,
+            "pad_first_contact_fraction": None,
+            "root_contact_lead_fraction": None,
+        }
+
+    pad_names = push_contact_geom_names(contact_mode)
+    voxel_size = float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004))
+    points = _solid_blocker_guard_points(blocker, voxel_size)
+    if len(points) > 512:
+        indices = np.linspace(0, len(points) - 1, 512, dtype=int)
+        points = points[indices]
+    if len(points) == 0:
+        return {
+            "applicable": True,
+            "risk": False,
+            "root_first_contact_fraction": None,
+            "pad_first_contact_fraction": None,
+            "root_contact_lead_fraction": None,
+            "reason": "blocker_points_unavailable",
+        }
+
+    geom_groups: dict[str, tuple[int, ...]] = {}
+    for label, names in (("root", root_names), ("pad", pad_names)):
+        geom_ids: list[int] = []
+        for name in names:
+            try:
+                geom_ids.append(int(model.geom(name).id))
+            except KeyError:
+                continue
+        geom_groups[label] = tuple(geom_ids)
+
+    samples = max(int(sample_count), 2)
+    fractions = np.linspace(0.0, 1.0, samples)
+    start = np.asarray(q_pre, dtype=np.float64)[:6]
+    finish = np.asarray(q_contact, dtype=np.float64)[:6]
+    probe = mujoco.MjData(model)
+    first_contact: dict[str, float | None] = {"root": None, "pad": None}
+    minimum_clearance: dict[str, float | None] = {"root": None, "pad": None}
+    terminal_clearance: dict[str, float | None] = {"root": None, "pad": None}
+    for fraction in fractions:
+        probe.qpos[:6] = start + float(fraction) * (finish - start)
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        for label, geom_ids in geom_groups.items():
+            clearances = [
+                observed_path_safety._minimum_point_geom_signed_clearance(
+                    mujoco,
+                    int(model.geom_type[geom_id]),
+                    model.geom_size[geom_id],
+                    probe.geom_xpos[geom_id],
+                    probe.geom_xmat[geom_id].reshape(3, 3),
+                    float(model.geom_rbound[geom_id]),
+                    points,
+                    model.geom_aabb[geom_id],
+                )
+                for geom_id in geom_ids
+            ]
+            finite = [
+                float(value)
+                for value in clearances
+                if value is not None and np.isfinite(value)
+            ]
+            if not finite:
+                continue
+            clearance = min(finite)
+            old_minimum = minimum_clearance[label]
+            minimum_clearance[label] = (
+                clearance
+                if old_minimum is None
+                else min(float(old_minimum), clearance)
+            )
+            terminal_clearance[label] = clearance
+            if first_contact[label] is None and clearance <= 0.0:
+                first_contact[label] = float(fraction)
+
+    root_fraction = first_contact["root"]
+    pad_fraction = first_contact["pad"]
+    root_lead = (
+        float(pad_fraction) - float(root_fraction)
+        if root_fraction is not None and pad_fraction is not None
+        else None
+    )
+    # Require a full sample interval before changing the mode order. Nearly
+    # simultaneous sampled contact remains under the runtime guard.
+    # 至少早一个完整采样段才改变接触模式排序；近似同时接触仍由执行期守卫。
+    step = 1.0 / float(samples - 1)
+    risk = bool(
+        root_fraction is not None
+        and (
+            pad_fraction is None
+            or float(root_fraction) <= float(pad_fraction) - step + 1e-9
+        )
+    )
+    return {
+        "applicable": True,
+        "risk": risk,
+        "root_first_contact_fraction": root_fraction,
+        "pad_first_contact_fraction": pad_fraction,
+        "root_contact_lead_fraction": root_lead,
+        "root_minimum_signed_clearance": minimum_clearance["root"],
+        "pad_minimum_signed_clearance": minimum_clearance["pad"],
+        "root_terminal_signed_clearance": terminal_clearance["root"],
+        "pad_terminal_signed_clearance": terminal_clearance["pad"],
+        "sample_count": samples,
+        "source": "observed_solid_blocker_proxy",
+    }
 
 
 def _reveal_search_variants(
@@ -4313,19 +5655,25 @@ def _robot_platform_contact_reason(
     probe=None,
     ignored_robot_geom_names: tuple[str, ...] = (),
     clearance_margin: float = 0.0,
+    pad_graze_tolerance: float = 0.0,
+    robot_graze_tolerance: float = 0.0,
+    diagnostics: dict[str, object] | None = None,
 ) -> str | None:
     """Reject a push pose where any robot collision geom touches the platform.
 
     English contract / 英文契约:
         Inputs: MuJoCo kinematics, robot model, one candidate joint pose, and an
         optional scratch data object, names of nonphysical proxies omitted for
-        this action, and a planning-only vertical clearance margin.
+        this action, a planning-only vertical clearance margin, bounded
+        pad/platform graze tolerances, and an optional rejection audit sink.
         Output: ``None`` when clear, otherwise the colliding robot-geometry name.
         Side effects: only the supplied scratch data is updated.
 
     中文契约：
         输入：MuJoCo 运动学、机器人模型、候选关节姿态、可选临时数据，
-        本动作不存在的非物理代理名，以及仅用于规划的竖直净空余量。
+        本动作不存在的非物理代理名，仅用于规划的竖直净空余量，
+        以及夹垫和爪根可接受的平台浅擦容差；可选诊断字典
+        仅在拒绝时写入净空、侵入和超限量。
         输出：无碰撞时返回 ``None``，否则返回碰撞机器人几何名称。
         副作用：只更新传入的临时数据。
 
@@ -4373,6 +5721,52 @@ def _robot_platform_contact_reason(
         "moving_pad_col": np.array([0.00175, 0.0070, 0.00625]),
     }
     required_clearance = max(float(clearance_margin), 0.0)
+    allowed_pad_graze = max(float(pad_graze_tolerance), 0.0)
+
+    def reject_platform_contact(
+        geom_name: str,
+        signed_clearance: float,
+        graze_tolerance: float,
+        source: str,
+        *,
+        lowest_point: float | None = None,
+        contact_distance: float | None = None,
+    ) -> str:
+        """Record one rejected platform relation without changing its verdict.
+
+        ``signed_clearance`` is positive above the platform and negative inside
+        it. The audit reports both physical penetration and the amount by which
+        the configured acceptance boundary was missed. / ``signed_clearance``
+        在台面上方为正、进入台面为负；日志同时记录真实侵入量
+        和超出当前放行边界的量。
+        """
+
+        tolerance = max(float(graze_tolerance), 0.0)
+        signed = float(signed_clearance)
+        penetration = max(0.0, -signed)
+        accepted_boundary = -tolerance if tolerance > 0.0 else required_clearance
+        audit: dict[str, object] = {
+            "robot_geom": str(geom_name),
+            "measurement_source": str(source),
+            "minimum_signed_clearance": signed,
+            "nominal_clearance": signed,
+            "planning_clearance_margin": float(required_clearance),
+            "graze_tolerance": tolerance,
+            "accepted_signed_clearance": float(accepted_boundary),
+            "estimated_penetration": penetration,
+            "tolerance_excess": max(0.0, penetration - tolerance),
+            "threshold_shortfall": max(0.0, accepted_boundary - signed),
+            "platform_top": float(PLAT_TOP),
+            "qpos": np.asarray(q, dtype=np.float64)[:6].tolist(),
+        }
+        if lowest_point is not None:
+            audit["lowest_point"] = float(lowest_point)
+        if contact_distance is not None:
+            audit["contact_distance"] = float(contact_distance)
+        if diagnostics is not None:
+            diagnostics["platform_clearance"] = audit
+        return f"platform_geometry:{geom_name}"
+
     for geom_name, half_extents in fingertip_half_extents.items():
         if geom_name in ignored_names:
             continue
@@ -4385,17 +5779,88 @@ def _robot_platform_contact_reason(
             np.sum(np.abs(rotation[2, :]) * half_extents)
         )
         lowest_point = float(probe.geom_xpos[geom_id][2]) - vertical_radius
-        if lowest_point <= float(PLAT_TOP) + required_clearance:
-            return f"platform_geometry:{geom_name}"
+        # A pad may skim the platform inside its planning-clearance band, but
+        # it may never enter deeper than the explicit bounded tolerance.
+        # 夹垫可进入规划净空带并轻擦台面，但不得超过明确的侵入上限。
+        minimum_height = float(PLAT_TOP) - allowed_pad_graze
+        if lowest_point < minimum_height - 1e-12:
+            return reject_platform_contact(
+                geom_name,
+                lowest_point - float(PLAT_TOP),
+                allowed_pad_graze,
+                "calibrated_fingertip_envelope",
+                lowest_point=lowest_point,
+            )
+        if allowed_pad_graze <= 0.0 and lowest_point <= (
+            float(PLAT_TOP) + required_clearance
+        ):
+            return reject_platform_contact(
+                geom_name,
+                lowest_point - float(PLAT_TOP),
+                allowed_pad_graze,
+                "calibrated_fingertip_envelope",
+                lowest_point=lowest_point,
+            )
 
+    allowed_root_graze = max(float(robot_graze_tolerance), 0.0)
     for contact_index in range(probe.ncon):
         contact = probe.contact[contact_index]
         geom1 = int(contact.geom1)
         geom2 = int(contact.geom2)
         if geom1 == platform_id and geom2 in robot_ids:
-            return f"platform_geometry:{model.geom(geom2).name}"
+            contact_distance = float(contact.dist)
+            if (
+                model.geom(geom2).name in fingertip_half_extents
+                and max(0.0, -contact_distance) <= allowed_pad_graze
+            ):
+                continue
+            if (
+                model.geom(geom2).name in {"fixed_root_col", "moving_root_col"}
+                and max(0.0, -contact_distance) <= allowed_root_graze
+            ):
+                continue
+            geom_name = str(model.geom(geom2).name)
+            tolerance = (
+                allowed_pad_graze
+                if geom_name in fingertip_half_extents
+                else allowed_root_graze
+                if geom_name in {"fixed_root_col", "moving_root_col"}
+                else 0.0
+            )
+            return reject_platform_contact(
+                geom_name,
+                contact_distance,
+                tolerance,
+                "mujoco_contact_distance",
+                contact_distance=contact_distance,
+            )
         if geom2 == platform_id and geom1 in robot_ids:
-            return f"platform_geometry:{model.geom(geom1).name}"
+            contact_distance = float(contact.dist)
+            if (
+                model.geom(geom1).name in fingertip_half_extents
+                and max(0.0, -contact_distance) <= allowed_pad_graze
+            ):
+                continue
+            if (
+                model.geom(geom1).name in {"fixed_root_col", "moving_root_col"}
+                and max(0.0, -contact_distance) <= allowed_root_graze
+            ):
+                continue
+            geom_name = str(model.geom(geom1).name)
+            tolerance = (
+                allowed_pad_graze
+                if geom_name in fingertip_half_extents
+                else allowed_root_graze
+                if geom_name in {"fixed_root_col", "moving_root_col"}
+                else 0.0
+            )
+            return reject_platform_contact(
+                geom_name,
+                contact_distance,
+                tolerance,
+                "mujoco_contact_distance",
+                contact_distance=contact_distance,
+            )
     return None
 
 
@@ -4407,6 +5872,7 @@ def _target_push_contact_reason(
     probe=None,
     ignored_robot_geom_names: tuple[str, ...] = (),
     target_occupancy: ObservedOccupancy | None = None,
+    diagnostics: dict[str, object] | None = None,
 ) -> str | None:
     """Reject any robot geometry entering the observation-derived target cloud.
 
@@ -4416,17 +5882,21 @@ def _target_push_contact_reason(
 
     English contract / 英文契约:
         Purpose: ``_target_push_contact_reason`` implements the target push contact reason step.
-        Inputs: ``mujoco``, ``model``, ``q``, ``target_points``, ``probe``.
+        Inputs: ``mujoco``, ``model``, ``q``, observed target geometry,
+        optional scratch ``probe``, and optional ``diagnostics`` output.
         Output: Returns ``str | None``.
         Flow: directly calls ``np.asarray(target_points, dtype=np.float64).reshape``, ``np.asarray``, ``len``, ``mujoco.MjData``, ``mujoco.mj_forward``, ``float``; contains 4 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
+        Side effects: updates scratch FK state and, on rejection only, writes
+        measurement evidence to ``diagnostics`` when supplied.
 
     中文契约：
         用途：``_target_push_contact_reason`` 实现目标推动接触`reason`步骤。
-        输入：``mujoco``、``model``、``q``、``target_points``、``probe``。
+        输入：``mujoco``、``model``、``q``、观测目标几何、可选临时
+        ``probe`` 和可选诊断输出。
         输出：返回 ``str | None``。
         流程：直接调用 ``np.asarray(target_points, dtype=np.float64).reshape``、``np.asarray``、``len``、``mujoco.MjData``、``mujoco.mj_forward``、``float``；包含 4 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
+        副作用：更新临时正运动学状态；仅在拒绝时向已提供的
+        ``diagnostics`` 写入测量证据。
     """
 
     if target_points is None and target_occupancy is None:
@@ -4457,18 +5927,104 @@ def _target_push_contact_reason(
                 margin,
                 model.geom_aabb[geom_id],
             ):
-                return f"target_geometry:{model.geom(geom_id).name or f'geom{geom_id}'}"
+                geom_name = model.geom(geom_id).name or f"geom{geom_id}"
+                signed = observed_path_safety._minimum_point_geom_signed_clearance(
+                    mujoco,
+                    int(model.geom_type[geom_id]),
+                    model.geom_size[geom_id],
+                    probe.geom_xpos[geom_id],
+                    probe.geom_xmat[geom_id].reshape(3, 3),
+                    float(model.geom_rbound[geom_id]),
+                    points,
+                    model.geom_aabb[geom_id],
+                )
+                clearance = observed_path_safety._clearance_fields(signed, margin)
+                if diagnostics is not None:
+                    diagnostics["target_clearance"] = {
+                        "measurement_source": "observed_target_points",
+                        "robot_geom": str(geom_name),
+                        "target_point_count": int(len(points)),
+                        **clearance,
+                        "threshold_shortfall": (
+                            None
+                            if signed is None
+                            else max(0.0, margin - float(signed))
+                        ),
+                        "qpos": np.asarray(q, dtype=np.float64)[:6].tolist(),
+                    }
+                return f"target_geometry:{geom_name}"
     if target_occupancy is not None:
         occupancy_check = observed_path_safety.check_gripper_envelope_against_occupancy(
             model,
             probe,
             target_occupancy,
             margin=0.0,
+            # ``CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN`` is the end-to-end target
+            # clearance contract.  Passing it as ``total_margin`` prevents the
+            # generic occupancy helper from silently replacing the configured
+            # 1 mm clearance with half of a 4 mm voxel (2 mm).
+            # ``CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN`` 是目标总净空契约。
+            # 通过 ``total_margin`` 显式传入，可避免通用占用检查把已配置
+            # 的 1 mm 总净空悄悄替换成半个 4 mm 体素（2 mm）。
+            total_margin=margin,
             allowed_robot_geoms=ignored_names,
         )
         if not occupancy_check.safe:
+            if diagnostics is not None:
+                signed = occupancy_check.minimum_signed_clearance
+                safety_margin = occupancy_check.safety_margin
+                diagnostics["target_clearance"] = {
+                    "measurement_source": "observed_target_occupancy",
+                    "robot_geom": occupancy_check.robot_geom or "gripper",
+                    "occupancy_name": str(target_occupancy.name),
+                    "occupancy_voxel_size": float(target_occupancy.voxel_size),
+                    "minimum_signed_clearance": signed,
+                    "nominal_clearance": occupancy_check.nominal_clearance,
+                    "safety_margin": safety_margin,
+                    "estimated_penetration": occupancy_check.estimated_penetration,
+                    "threshold_shortfall": (
+                        None
+                        if signed is None or safety_margin is None
+                        else max(0.0, float(safety_margin) - float(signed))
+                    ),
+                    "qpos": np.asarray(q, dtype=np.float64)[:6].tolist(),
+                }
             return f"target_occupancy:{occupancy_check.robot_geom or 'gripper'}"
     return None
+
+
+def _record_target_path_rejection(
+    diagnostics: dict[str, object] | None,
+    target_diagnostics: dict[str, object],
+    *,
+    phase: str,
+    path_fraction: float,
+    sample_index: int,
+    sample_count: int,
+    **extra: object,
+) -> None:
+    """Attach path location to one target-clearance rejection audit.
+
+    English: only copies measurements into the caller's diagnostics mapping;
+    collision verdicts and planner state are unchanged.
+
+    中文：只把目标净空测量与路径位置写入调用者诊断字典；
+    碰撞结论和规划器状态均不改变。
+    """
+
+    if diagnostics is None:
+        return
+    diagnostics.update(target_diagnostics)
+    diagnostics.update(
+        {
+            "phase": str(phase),
+            "path_fraction": float(path_fraction),
+            "path_sample_index": int(sample_index),
+            "path_sample_count": int(sample_count),
+            "path_sample": f"{int(sample_index) + 1}/{int(sample_count)}",
+            **extra,
+        }
+    )
 
 
 def bounded_push_lag_limit(
@@ -4645,6 +6201,187 @@ def _push_orientation_audit_waypoints(
     ]
 
 
+def _adaptive_precontact_required_standoff(
+    mujoco,
+    model,
+    probe,
+    contact_site_id: int,
+    direction: np.ndarray,
+    contact_geom_names: tuple[str, ...],
+) -> tuple[float, float, str | None]:
+    """Derive stand-off from the selected pushing assembly's forward reach.
+
+    Inputs / 输入:
+        FK state at the solved contact pose, pushing-site id, horizontal push
+        direction, and the contact/auxiliary geoms that may touch the selected
+        blocker during pre-contact.
+
+    Output / 输出:
+        ``(required_standoff, forward_overhang, limiting_geom)`` in metres.
+        The requirement equals the furthest assembly overhang plus the configured
+        contact-free run. Boxes use their exact directional support radius;
+        other geom types conservatively use ``geom_rbound``.
+
+        返回“所需退距、总成最大前伸量、决定该前伸量的几何体”，单位为米。
+        盒体使用沿推动方向的精确支撑半径，其它几何体保守使用
+        ``geom_rbound``。
+
+    Side effects / 副作用:
+        None; ``probe`` is read at its existing contact FK state.
+        无；只读取 ``probe`` 当前的接触姿态正运动学结果。
+    """
+
+    raw_direction = np.asarray(direction, dtype=np.float64).reshape(-1)
+    horizontal_direction = (
+        _unit(raw_direction[:2]) if len(raw_direction) >= 2 else None
+    )
+    free_run = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_LOW_PRECONTACT_MIN_FREE_RUN",
+                0.010,
+            )
+        ),
+        0.0,
+    )
+    if horizontal_direction is None:
+        return free_run, 0.0, None
+    direction3 = np.array(
+        [horizontal_direction[0], horizontal_direction[1], 0.0],
+        dtype=np.float64,
+    )
+    site_position = np.asarray(
+        probe.site_xpos[int(contact_site_id)],
+        dtype=np.float64,
+    )
+    maximum_overhang = 0.0
+    limiting_geom = None
+    box_type = int(mujoco.mjtGeom.mjGEOM_BOX)
+    for geom_name in tuple(dict.fromkeys(contact_geom_names)):
+        try:
+            geom_id = int(model.geom(str(geom_name)).id)
+        except KeyError:
+            continue
+        rotation = np.asarray(
+            probe.geom_xmat[geom_id],
+            dtype=np.float64,
+        ).reshape(3, 3)
+        if int(model.geom_type[geom_id]) == box_type:
+            local_direction = rotation.T @ direction3
+            support_radius = float(
+                np.sum(
+                    np.abs(local_direction)
+                    * np.asarray(model.geom_size[geom_id], dtype=np.float64)[:3]
+                )
+            )
+        else:
+            support_radius = float(model.geom_rbound[geom_id])
+        centre_progress = float(
+            np.dot(
+                np.asarray(probe.geom_xpos[geom_id], dtype=np.float64)
+                - site_position,
+                direction3,
+            )
+        )
+        forward_overhang = max(centre_progress + support_radius, 0.0)
+        if forward_overhang > maximum_overhang:
+            maximum_overhang = forward_overhang
+            limiting_geom = str(geom_name)
+    return free_run + maximum_overhang, maximum_overhang, limiting_geom
+
+
+def _low_precontact_free_run_reason(
+    pre_position: np.ndarray,
+    contact_position: np.ndarray,
+    direction: np.ndarray,
+    *,
+    minimum_standoff: float | None = None,
+    forward_overhang: float = 0.0,
+    limiting_geom: str | None = None,
+    diagnostics: dict[str, object] | None = None,
+) -> str | None:
+    """Validate the solved low stand-off before guarded contact.
+
+    Inputs / 输入:
+        FK positions of the selected pushing site at ``q_pre`` and
+        ``q_contact``, plus the planned horizontal push direction.
+
+    Output / 输出:
+        ``None`` when the solved stand-off is approximately contact-height and
+        far enough behind contact to provide a free horizontal run. Otherwise
+        returns a stable rejection reason and records metric diagnostics.
+
+        当求解后的低位起点与接触点基本同高，且沿推动反方向
+        保留足够的无接触运行距离时返回 ``None``；否则返回稳定的
+        拒绝原因，并写入距离诊断。
+
+    Side effects / 副作用:
+        Only the optional diagnostics dictionary is updated.
+        仅可选的诊断字典会被更新。
+    """
+
+    pre = np.asarray(pre_position, dtype=np.float64).reshape(3)
+    contact = np.asarray(contact_position, dtype=np.float64).reshape(3)
+    raw_direction = np.asarray(
+        () if direction is None else direction,
+        dtype=np.float64,
+    ).reshape(-1)
+    horizontal_direction = (
+        _unit(raw_direction[:2]) if len(raw_direction) >= 2 else None
+    )
+    if horizontal_direction is None:
+        return "precontact_direction_invalid"
+    delta_xy = contact[:2] - pre[:2]
+    standoff = float(np.dot(delta_xy, horizontal_direction))
+    lateral_error = float(
+        np.linalg.norm(delta_xy - horizontal_direction * standoff)
+    )
+    height_delta = abs(float(contact[2] - pre[2]))
+    required_standoff = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_LOW_PRECONTACT_MIN_FREE_RUN",
+                0.010,
+            )
+            if minimum_standoff is None
+            else minimum_standoff
+        ),
+        0.0,
+    )
+    maximum_height_delta = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_LOW_PRECONTACT_MAX_HEIGHT_DELTA",
+                0.012,
+            )
+        ),
+        0.0,
+    )
+    if diagnostics is not None:
+        diagnostics.update(
+            {
+                "precontact_actual_standoff": standoff,
+                "precontact_actual_lateral_error": lateral_error,
+                "precontact_actual_height_delta": height_delta,
+                "precontact_required_standoff": required_standoff,
+                "precontact_assembly_forward_overhang": max(
+                    float(forward_overhang),
+                    0.0,
+                ),
+                "precontact_standoff_limiting_geom": limiting_geom,
+                "precontact_max_height_delta": maximum_height_delta,
+            }
+        )
+    if height_delta > maximum_height_delta + 1e-12:
+        return "precontact_start_height_mismatch"
+    if standoff < required_standoff - 1e-12:
+        return "precontact_start_too_close"
+    return None
+
+
 def push_geometry_path_reason(
     mujoco,
     model,
@@ -4665,6 +6402,7 @@ def push_geometry_path_reason(
     approach_transit_waypoints: tuple[np.ndarray, ...] = (),
     contact_mode: str | None = None,
     require_pre_orientation: bool = True,
+    require_low_precontact_free_run: bool = False,
     allow_postcontact_root_contact: bool = False,
     ignore_postcontact_pad_proxy_contact: bool = False,
     clutter: list[ClutterAABB] | None = None,
@@ -4686,14 +6424,14 @@ def push_geometry_path_reason(
 
     English contract / 英文契约:
         Purpose: ``push_geometry_path_reason`` implements the push geometry path reason step.
-        Inputs: ``mujoco``, ``model``, ``blocker``, ``waypoints``, ``contact``, ``end``, ``target_points``, ``theta``, ``jaw_side_sign``, ``fixed_root_graze_tolerance``, ``moving_root_graze_tolerance``, ``lag_bound_override``, ``approach_start_q``, ``sample_count_override``, ``root_clearance_margin``, ``approach_transit_waypoints``, ``contact_mode``, ``require_pre_orientation``, ``allow_postcontact_root_contact``, ``ignore_postcontact_pad_proxy_contact``.
+        Inputs: ``mujoco``, ``model``, ``blocker``, ``waypoints``, ``contact``, ``end``, ``target_points``, ``theta``, ``jaw_side_sign``, ``fixed_root_graze_tolerance``, ``moving_root_graze_tolerance``, ``lag_bound_override``, ``approach_start_q``, ``sample_count_override``, ``root_clearance_margin``, ``approach_transit_waypoints``, ``contact_mode``, ``require_pre_orientation``, ``require_low_precontact_free_run``, ``allow_postcontact_root_contact``, ``ignore_postcontact_pad_proxy_contact``.
         Output: Returns ``str | None``.
         Flow: directly calls ``getattr``, ``len``, ``np.asarray``, ``_unit``, ``np.array``, ``np.sin``; contains 14 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
     中文契约：
         用途：``push_geometry_path_reason`` 实现推动几何路径`reason`步骤。
-        输入：``mujoco``、``model``、``blocker``、``waypoints``、``contact``、``end``、``target_points``、``theta``、``jaw_side_sign``、``fixed_root_graze_tolerance``、``moving_root_graze_tolerance``、``lag_bound_override``、``approach_start_q``、``sample_count_override``、``root_clearance_margin``、``approach_transit_waypoints``、``contact_mode``、``require_pre_orientation``、``allow_postcontact_root_contact``、``ignore_postcontact_pad_proxy_contact``。
+        输入：``mujoco``、``model``、``blocker``、``waypoints``、``contact``、``end``、``target_points``、``theta``、``jaw_side_sign``、``fixed_root_graze_tolerance``、``moving_root_graze_tolerance``、``lag_bound_override``、``approach_start_q``、``sample_count_override``、``root_clearance_margin``、``approach_transit_waypoints``、``contact_mode``、``require_pre_orientation``、``require_low_precontact_free_run``、``allow_postcontact_root_contact``、``ignore_postcontact_pad_proxy_contact``。
         输出：返回 ``str | None``。
         流程：直接调用 ``getattr``、``len``、``np.asarray``、``_unit``、``np.array``、``np.sin``；包含 14 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
@@ -4709,30 +6447,22 @@ def push_geometry_path_reason(
     q_end = push_waypoints[-1]
     direction = _unit(np.asarray(end, dtype=float)[:2] - np.asarray(contact, dtype=float)[:2])
     if theta is not None and direction is not None:
-        # IK uses a soft orientation term, but execution requires hard alignment
-        # of the two axes that define the pushing pad frame.
-        # IK 姿态项是软目标，但执行前夹垫推动坐标系的两条关键轴必须硬性对齐。
+        # IK uses a soft face-normal term; execution independently audits that
+        # same physical axis. Roll around the normal is intentionally absent
+        # from this hard gate for both five-dimensional contact modes.
+        # IK 使用软法向目标，执行前再独立复核同一条物理受力轴。
+        # 两种五维接触模式都不将绕法向的滚转重新加入硬门控。
         push3 = np.array([direction[0], direction[1], 0.0], dtype=float)
-        perpendicular = np.array([direction[1], -direction[0], 0.0], dtype=float)
         selected_contact_mode = (
             push_contact_mode() if contact_mode is None else str(contact_mode)
         )
-        root_face_mode = selected_contact_mode == "fixed_root"
-        desired_x = (
-            push3
-            if root_face_mode
-            else np.sin(float(theta)) * push3
-            + np.cos(float(theta)) * np.array([0.0, 0.0, -1.0], dtype=float)
-        )
         minimum_alignment = float(getattr(cfg, "CLUTTER_PUSH_MIN_AXIS_ALIGNMENT", 0.97))
-        # Audit the same physical frame that IK controlled. ``gripperframe``
-        # carries a local calibration rotation and cannot represent the
-        # fixed-root box normal. / 守卫必须复核 IK 实际控制的物理坐标系；
-        # ``gripperframe`` 带局部标定旋转，不能代表固定根部碰撞盒的法向。
+        # Audit the selected contact site's calibrated local-X face normal.
+        # This matches ``ik_push_pose`` for both root and pad pushes.
+        # 复核当前接触 site 经标定的局部 X 受力面法向，与
+        # ``ik_push_pose`` 在爪根和夹垫模式中使用的坐标系完全一致。
         orientation_site_id = model.site(
             _push_position_site_name(model, selected_contact_mode)
-            if root_face_mode
-            else "gripperframe"
         ).id
         orientation_probe = mujoco.MjData(model)
         orientation_waypoints = _push_orientation_audit_waypoints(
@@ -4746,20 +6476,8 @@ def push_geometry_path_reason(
             orientation_probe.qvel[:] = 0.0
             mujoco.mj_forward(model, orientation_probe)
             rotation = orientation_probe.site_xmat[orientation_site_id].reshape(3, 3)
-            x_alignment = float(np.dot(rotation[:, 0], desired_x))
-            signed_z_alignment = float(np.dot(rotation[:, 2], perpendicular))
-            z_alignment = (
-                abs(signed_z_alignment)
-                if jaw_side_sign is None
-                else signed_z_alignment
-                * (1.0 if float(jaw_side_sign) >= 0.0 else -1.0)
-            )
-            if (
-                (abs(x_alignment) if root_face_mode else x_alignment)
-                < minimum_alignment
-            ) or (
-                not root_face_mode and z_alignment < minimum_alignment
-            ):
+            normal_alignment = abs(float(np.dot(rotation[:, 0], push3)))
+            if normal_alignment < minimum_alignment:
                 return f"push_orientation:{phase}"
     sample_count = max(
         int(
@@ -4774,6 +6492,16 @@ def push_geometry_path_reason(
             getattr(
                 cfg,
                 "CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE",
+                0.0,
+            )
+        ),
+        0.0,
+    )
+    pad_platform_graze_tolerance = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE",
                 0.0,
             )
         ),
@@ -4799,6 +6527,15 @@ def push_geometry_path_reason(
     intended_contact_names = direct_blocker_planning_contact_geom_names(
         contact_mode
     )
+    auxiliary_contact_names = auxiliary_root_planning_contact_geom_names(
+        blocker,
+        contact_mode,
+        group_member_count,
+    )
+    auxiliary_finger_names = auxiliary_finger_planning_contact_geom_names(
+        contact_mode,
+        group_member_count,
+    )
     ignored_pad_proxy_names = nonphysical_pad_proxy_names(contact_mode)
     contact_site_id = model.site(
         _push_position_site_name(model, contact_mode)
@@ -4810,6 +6547,37 @@ def push_geometry_path_reason(
         probe.site_xpos[contact_site_id],
         dtype=float,
     ).copy()
+    if require_low_precontact_free_run:
+        (
+            required_standoff,
+            assembly_forward_overhang,
+            standoff_limiting_geom,
+        ) = _adaptive_precontact_required_standoff(
+            mujoco,
+            model,
+            probe,
+            contact_site_id,
+            direction,
+            (
+                *intended_contact_names,
+                *auxiliary_contact_names,
+                *auxiliary_finger_names,
+            ),
+        )
+        probe.qpos[:6] = q_pre[:6]
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        precontact_reason = _low_precontact_free_run_reason(
+            np.asarray(probe.site_xpos[contact_site_id], dtype=float),
+            planned_contact_position,
+            direction,
+            minimum_standoff=required_standoff,
+            forward_overhang=assembly_forward_overhang,
+            limiting_geom=standoff_limiting_geom,
+            diagnostics=diagnostics,
+        )
+        if precontact_reason is not None:
+            return f"push_geometry:{precontact_reason}"
     planned_contact_tolerance = max(
         float(
             getattr(
@@ -4852,7 +6620,9 @@ def push_geometry_path_reason(
             sample_count,
             contact_mode,
         )
-        for fraction in np.linspace(0.0, 1.0, approach_sample_count):
+        for sample_index, fraction in enumerate(
+            np.linspace(0.0, 1.0, approach_sample_count)
+        ):
             q = start_q + (goal_q - start_q) * float(fraction)
             probe.qpos[:6] = q[:6]
             probe.qvel[:] = 0.0
@@ -4865,7 +6635,21 @@ def push_geometry_path_reason(
             )
             inside_planned_contact_envelope = bool(
                 phase == "pre_to_contact"
-                and contact_position_error <= planned_contact_tolerance + 1e-12
+                and (
+                    contact_position_error <= planned_contact_tolerance + 1e-12
+                    or str(contact_mode) == "fixed_finger"
+                )
+            )
+            # The low stand-off itself is strictly collision-free. Once motion
+            # leaves that verified point, either physical finger may become the
+            # first member of the selected pushing assembly to touch the direct
+            # blocker. Exact 2 mm penetration and blocker-motion checks remain
+            # owned by the precontact execution guard.
+            # 低位起点本身必须完全无碰。离开该已验证起点后，两个真实爪指
+            # 中的任意一个可能比名义推面更早接触当前障碍；精确的 2 mm
+            # 侵入和障碍运动检查仍由 precontact 执行守卫负责。
+            inside_guarded_precontact_corridor = bool(
+                phase == "pre_to_contact" and sample_index > 0
             )
             platform_reason = _robot_platform_contact_reason(
                 mujoco,
@@ -4874,9 +6658,27 @@ def push_geometry_path_reason(
                 probe=probe,
                 ignored_robot_geom_names=(),
                 clearance_margin=platform_planning_clearance,
+                pad_graze_tolerance=pad_platform_graze_tolerance,
+                robot_graze_tolerance=float(
+                    getattr(
+                        cfg,
+                        "CLUTTER_PUSH_ROBOT_PLATFORM_GRAZE_TOLERANCE",
+                        0.0,
+                    )
+                ),
+                diagnostics=diagnostics,
             )
             if platform_reason is not None:
+                if diagnostics is not None:
+                    diagnostics.update(
+                        {
+                            "phase": str(phase),
+                            "path_fraction": float(fraction),
+                            "path_sample_count": int(approach_sample_count),
+                        }
+                    )
                 return f"{platform_reason}:{phase}"
+            target_diagnostics: dict[str, object] = {}
             target_reason = _target_push_contact_reason(
                 mujoco,
                 model,
@@ -4885,8 +6687,17 @@ def push_geometry_path_reason(
                 probe=probe,
                 ignored_robot_geom_names=(),
                 target_occupancy=target_occupancy,
+                diagnostics=target_diagnostics,
             )
             if target_reason is not None:
+                _record_target_path_rejection(
+                    diagnostics,
+                    target_diagnostics,
+                    phase=str(phase),
+                    path_fraction=float(fraction),
+                    sample_index=sample_index,
+                    sample_count=approach_sample_count,
+                )
                 return f"{target_reason}:{phase}"
             for observed_blocker in observed_clutter:
                 is_direct = observed_blocker.name == blocker.name
@@ -4929,7 +6740,7 @@ def push_geometry_path_reason(
                         )
                         if (
                             is_direct
-                            and str(contact_mode) == "fixed_root"
+                            and str(contact_mode) in {"fixed_root", "fixed_pad"}
                             and group_member_count == 1
                             and phase == "pre_to_contact"
                         )
@@ -4940,14 +6751,36 @@ def push_geometry_path_reason(
                     ),
                     contact_mode=contact_mode,
                     allowed_contact_geom_names=(
-                        intended_contact_names
-                        if is_direct and inside_planned_contact_envelope
-                        else ignored_pad_proxy_names
+                        tuple(
+                            dict.fromkeys(
+                                (
+                                    *(
+                                        intended_contact_names
+                                        if inside_planned_contact_envelope
+                                        else ignored_pad_proxy_names
+                                    ),
+                                    *(
+                                        auxiliary_contact_names
+                                        if phase == "pre_to_contact"
+                                        else ()
+                                    ),
+                                    *(
+                                        auxiliary_finger_names
+                                        if inside_guarded_precontact_corridor
+                                        else ()
+                                    ),
+                                )
+                            )
+                        )
+                        if is_direct
+                        else ()
                     ),
                     whole_robot=True,
                     solid_completion=not is_direct,
                     observation_penetration_tolerance=(
-                        direct_observation_tolerance if is_direct else 0.0
+                        direct_observation_tolerance
+                        if is_direct and inside_planned_contact_envelope
+                        else 0.0
                     ),
                     controlled_body_penetrations=(
                         None
@@ -4982,6 +6815,16 @@ def push_geometry_path_reason(
     push_chain = [q_contact, *push_waypoints]
     push_segment_count = len(push_chain) - 1
     postcontact_allowed_names = []
+    # A tall single-blocker pad fallback may transmit load through the same
+    # jaw-root assembly after the pad makes first contact. Static observed
+    # geometry cannot decide whether that load is coupled to real blocker
+    # motion, so the selected-blocker pair is deferred to the execution guard
+    # throughout shove and unload. Every other object pair remains forbidden.
+    # 高大单障碍的爪尖回退在首次接触后可能继续通过爪根总成传力。
+    # 静态观测几何无法判断这种载荷是否与障碍真实运动耦合，因此仅把
+    # “当前障碍-根部总成”交给执行期守卫；其他物体对仍严格禁止。
+    postcontact_allowed_names.extend(auxiliary_contact_names)
+    postcontact_allowed_names.extend(auxiliary_finger_names)
     if allow_postcontact_root_contact:
         postcontact_allowed_names.extend(("fixed_root_col", "moving_root_col"))
     if ignore_postcontact_pad_proxy_contact:
@@ -4989,7 +6832,9 @@ def push_geometry_path_reason(
     for segment_index, (start_q, goal_q) in enumerate(
         zip(push_chain, push_chain[1:])
     ):
-        for local_fraction in np.linspace(0.0, 1.0, sample_count):
+        for sample_index, local_fraction in enumerate(
+            np.linspace(0.0, 1.0, sample_count)
+        ):
             q = start_q + (goal_q - start_q) * float(local_fraction)
             fraction = (
                 float(segment_index) + float(local_fraction)
@@ -5001,9 +6846,28 @@ def push_geometry_path_reason(
                 probe=probe,
                 ignored_robot_geom_names=(),
                 clearance_margin=platform_planning_clearance,
+                pad_graze_tolerance=pad_platform_graze_tolerance,
+                robot_graze_tolerance=float(
+                    getattr(
+                        cfg,
+                        "CLUTTER_PUSH_ROBOT_PLATFORM_GRAZE_TOLERANCE",
+                        0.0,
+                    )
+                ),
+                diagnostics=diagnostics,
             )
             if platform_reason is not None:
+                if diagnostics is not None:
+                    diagnostics.update(
+                        {
+                            "phase": "shove",
+                            "path_fraction": float(fraction),
+                            "segment_fraction": float(local_fraction),
+                            "segment_index": int(segment_index),
+                        }
+                    )
                 return f"{platform_reason}:shove"
+            target_diagnostics = {}
             target_reason = _target_push_contact_reason(
                 mujoco,
                 model,
@@ -5012,8 +6876,19 @@ def push_geometry_path_reason(
                 probe=probe,
                 ignored_robot_geom_names=(),
                 target_occupancy=target_occupancy,
+                diagnostics=target_diagnostics,
             )
             if target_reason is not None:
+                _record_target_path_rejection(
+                    diagnostics,
+                    target_diagnostics,
+                    phase="shove",
+                    path_fraction=float(fraction),
+                    sample_index=sample_index,
+                    sample_count=sample_count,
+                    segment_fraction=float(local_fraction),
+                    segment_index=int(segment_index),
+                )
                 return f"{target_reason}:shove"
             # A confident, support-stable observation uses a bounded lag
             # interval. Uncertain occupancy keeps the legacy stationary-plus-
@@ -5086,7 +6961,9 @@ def push_geometry_path_reason(
         retreat_chain = [q_end, *[np.asarray(q, dtype=float) for q in retreat_waypoints]]
         final_translation = np.asarray(translation, dtype=float)
         for start_q, goal_q in zip(retreat_chain, retreat_chain[1:]):
-            for fraction in np.linspace(0.0, 1.0, sample_count):
+            for sample_index, fraction in enumerate(
+                np.linspace(0.0, 1.0, sample_count)
+            ):
                 q = start_q + (goal_q - start_q) * float(fraction)
                 platform_reason = _robot_platform_contact_reason(
                     mujoco,
@@ -5095,9 +6972,20 @@ def push_geometry_path_reason(
                     probe=probe,
                     ignored_robot_geom_names=(),
                     clearance_margin=platform_planning_clearance,
+                    pad_graze_tolerance=pad_platform_graze_tolerance,
+                    diagnostics=diagnostics,
                 )
                 if platform_reason is not None:
+                    if diagnostics is not None:
+                        diagnostics.update(
+                            {
+                                "phase": "retreat",
+                                "path_fraction": float(fraction),
+                                "path_sample_count": int(sample_count),
+                            }
+                        )
                     return f"{platform_reason}:retreat"
+                target_diagnostics = {}
                 target_reason = _target_push_contact_reason(
                     mujoco,
                     model,
@@ -5106,8 +6994,17 @@ def push_geometry_path_reason(
                     probe=probe,
                     ignored_robot_geom_names=(),
                     target_occupancy=target_occupancy,
+                    diagnostics=target_diagnostics,
                 )
                 if target_reason is not None:
+                    _record_target_path_rejection(
+                        diagnostics,
+                        target_diagnostics,
+                        phase="retreat",
+                        path_fraction=float(fraction),
+                        sample_index=sample_index,
+                        sample_count=sample_count,
+                    )
                     return f"{target_reason}:retreat"
                 for observed_blocker in observed_clutter:
                     is_direct = observed_blocker.name == blocker.name
@@ -5218,6 +7115,301 @@ def _push_approach_geometry_sample_count(
     return max(count, required)
 
 
+def guarded_push_approach_edge_reason(
+    mujoco,
+    model,
+    start_q: np.ndarray,
+    goal_q: np.ndarray,
+    blocker: ClutterAABB,
+    *,
+    target_points: np.ndarray | None,
+    target_occupancy: ObservedOccupancy | None,
+    clutter: list[ClutterAABB] | None,
+    contact_mode: str,
+    planned_contact_q: np.ndarray,
+    group_member_count: int = 1,
+    allow_terminal_contact_assembly: bool = False,
+    require_low_precontact_free_run: bool = False,
+    diagnostics: dict[str, object] | None = None,
+) -> str | None:
+    """Validate one approach edge through the bounded contact transition.
+
+    Inputs / 输入:
+        One joint-space edge, the selected blocker, current RGB-D target and
+        clutter geometry, planned contact profile, and strictly solved terminal
+        contact qpose. Object pose truth is not consumed.
+
+    Output / 输出:
+        ``None`` when every adaptively sampled whole-robot pose clears the
+        platform, target, and observed blockers. The declared pusher may touch
+        the selected blocker only after its physical site enters the existing
+        planned-contact envelope.
+        所有自适应采样的整机姿态均避开平台、目标和已观测障碍时
+        返回 ``None``。只有当物理推面进入既有计划接触包络后，
+        才允许它接触当前障碍。
+
+    Side effects / 副作用:
+        Only a fresh MuJoCo scratch data object is updated for FK queries. The
+        optional diagnostics dictionary is written only for a rejected edge.
+        仅更新新建的 MuJoCo 临时数据对象以查询正运动学；可选诊断
+        字典只在路径被拒绝时写入。
+    """
+
+    base_count = max(int(getattr(cfg, "CLUTTER_PUSH_GEOMETRY_SAMPLES", 7)), 2)
+    sample_count = _push_approach_geometry_sample_count(
+        start_q,
+        goal_q,
+        base_count,
+        contact_mode,
+    )
+    platform_clearance = max(
+        float(getattr(cfg, "CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE", 0.0)),
+        0.0,
+    )
+    pad_platform_graze_tolerance = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE",
+                0.0,
+            )
+        ),
+        0.0,
+    )
+    direct_observation_tolerance = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_DIRECT_OBSERVED_PENETRATION_TOLERANCE",
+                0.0,
+            )
+        ),
+        0.0,
+    )
+    ignored_pad_proxy_names = nonphysical_pad_proxy_names(contact_mode)
+    intended_contact_names = direct_blocker_planning_contact_geom_names(
+        contact_mode
+    )
+    auxiliary_finger_names = auxiliary_finger_planning_contact_geom_names(
+        contact_mode,
+        max(int(group_member_count), 1),
+    )
+    auxiliary_contact_names = auxiliary_root_planning_contact_geom_names(
+        blocker,
+        contact_mode,
+        max(int(group_member_count), 1),
+    )
+    observed_clutter = _observed_clutter_for_path(blocker, clutter)
+    zero = np.zeros(2, dtype=np.float64)
+    probe = mujoco.MjData(model)
+    contact_site_id = model.site(
+        _push_position_site_name(model, contact_mode)
+    ).id
+    probe.qpos[:6] = np.asarray(planned_contact_q, dtype=np.float64)[:6]
+    probe.qvel[:] = 0.0
+    mujoco.mj_forward(model, probe)
+    planned_contact_position = np.asarray(
+        probe.site_xpos[contact_site_id],
+        dtype=np.float64,
+    ).copy()
+    contact_tolerance = max(
+        float(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_PLANNED_CONTACT_POSITION_TOLERANCE",
+                0.012,
+            )
+        ),
+        0.0,
+    )
+    start = np.asarray(start_q, dtype=np.float64)
+    goal = np.asarray(goal_q, dtype=np.float64)
+    zero_length_edge = bool(np.linalg.norm(goal[:5] - start[:5]) <= 1e-9)
+    if require_low_precontact_free_run and zero_length_edge:
+        probe.qpos[:6] = start[:6]
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        precontact_position = np.asarray(
+            probe.site_xpos[contact_site_id],
+            dtype=np.float64,
+        ).copy()
+        push_direction = _unit(
+            np.asarray(planned_contact_position, dtype=np.float64)[:2]
+            - precontact_position[:2]
+        )
+        probe.qpos[:6] = np.asarray(planned_contact_q, dtype=np.float64)[:6]
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        (
+            required_standoff,
+            assembly_forward_overhang,
+            standoff_limiting_geom,
+        ) = _adaptive_precontact_required_standoff(
+            mujoco,
+            model,
+            probe,
+            contact_site_id,
+            push_direction,
+            (
+                *intended_contact_names,
+                *auxiliary_contact_names,
+                *auxiliary_finger_names,
+            ),
+        )
+        free_run_reason = _low_precontact_free_run_reason(
+            precontact_position,
+            planned_contact_position,
+            push_direction,
+            minimum_standoff=required_standoff,
+            forward_overhang=assembly_forward_overhang,
+            limiting_geom=standoff_limiting_geom,
+            diagnostics=diagnostics,
+        )
+        if free_run_reason is not None:
+            if diagnostics is not None:
+                diagnostics["phase"] = "constrained_precontact_goal"
+            return f"push_geometry:{free_run_reason}"
+
+    for sample_index, fraction in enumerate(np.linspace(0.0, 1.0, sample_count)):
+        q = start + (goal - start) * float(fraction)
+        probe.qpos[:6] = q[:6]
+        probe.qvel[:] = 0.0
+        mujoco.mj_forward(model, probe)
+        inside_contact_envelope = bool(
+            np.linalg.norm(
+                np.asarray(probe.site_xpos[contact_site_id], dtype=np.float64)
+                - planned_contact_position
+            )
+            <= contact_tolerance + 1e-12
+            or (
+                allow_terminal_contact_assembly
+                and str(contact_mode) == "fixed_finger"
+                and (zero_length_edge or float(fraction) >= 1.0 - 1e-12)
+            )
+        )
+        platform_reason = _robot_platform_contact_reason(
+            mujoco,
+            model,
+            q,
+            probe=probe,
+            ignored_robot_geom_names=(),
+            clearance_margin=platform_clearance,
+            pad_graze_tolerance=pad_platform_graze_tolerance,
+            robot_graze_tolerance=float(
+                getattr(
+                    cfg,
+                    "CLUTTER_PUSH_ROBOT_PLATFORM_GRAZE_TOLERANCE",
+                    0.0,
+                )
+            ),
+            diagnostics=diagnostics,
+        )
+        if platform_reason is not None:
+            if diagnostics is not None:
+                diagnostics.update(
+                    {
+                        "phase": "constrained_approach_edge",
+                        "path_fraction": float(fraction),
+                        "path_sample_count": int(sample_count),
+                    }
+                )
+            return platform_reason
+        target_diagnostics: dict[str, object] = {}
+        target_reason = _target_push_contact_reason(
+            mujoco,
+            model,
+            q,
+            target_points,
+            probe=probe,
+            ignored_robot_geom_names=(),
+            target_occupancy=target_occupancy,
+            diagnostics=target_diagnostics,
+        )
+        if target_reason is not None:
+            _record_target_path_rejection(
+                diagnostics,
+                target_diagnostics,
+                phase="constrained_approach_edge",
+                path_fraction=float(fraction),
+                sample_index=sample_index,
+                sample_count=sample_count,
+            )
+            return target_reason
+        for observed_blocker in observed_clutter:
+            is_direct = observed_blocker.name == blocker.name
+            reason = _forbidden_push_contact_reason(
+                mujoco,
+                model,
+                q,
+                observed_blocker,
+                zero,
+                probe=probe,
+                fixed_root_graze_tolerance=(
+                    float(
+                        getattr(
+                            cfg,
+                            "CLUTTER_PUSH_EXECUTION_PRECONTACT_ROOT_TOLERANCE",
+                            0.0,
+                        )
+                    )
+                    if (
+                        is_direct
+                        and inside_contact_envelope
+                        and str(contact_mode) == "fixed_pad"
+                    )
+                    else 0.0
+                ),
+                moving_root_graze_tolerance=(
+                    float(
+                        getattr(
+                            cfg,
+                            "CLUTTER_PUSH_EXECUTION_PRECONTACT_ROOT_TOLERANCE",
+                            0.0,
+                        )
+                    )
+                    if (
+                        is_direct
+                        and inside_contact_envelope
+                        and str(contact_mode) in {"fixed_root", "fixed_pad"}
+                    )
+                    else 0.0
+                ),
+                contact_mode=contact_mode,
+                allowed_contact_geom_names=(
+                    (
+                        tuple(
+                            dict.fromkeys(
+                                (*intended_contact_names, *auxiliary_finger_names)
+                            )
+                        )
+                        if inside_contact_envelope
+                        else ignored_pad_proxy_names
+                    )
+                    if is_direct
+                    else ()
+                ),
+                whole_robot=True,
+                solid_completion=not is_direct,
+                observation_penetration_tolerance=(
+                    direct_observation_tolerance
+                    if is_direct and inside_contact_envelope
+                    else 0.0
+                ),
+                runtime_guarded_bodies=(
+                    direct_blocker_runtime_guarded_bodies(
+                        contact_mode,
+                        max(int(group_member_count), 1),
+                        "transit",
+                    )
+                    if is_direct and inside_contact_envelope
+                    else ()
+                ),
+            )
+            if reason is not None:
+                return f"{reason}:{observed_blocker.name}"
+    return None
+
+
 def _approach_gaps() -> tuple[float, ...]:
     """Return low approach gaps without duplicating lift-only variants.
 
@@ -5241,19 +7433,25 @@ def _approach_gaps() -> tuple[float, ...]:
 
 def local_clear_approach_options(
     group_member_count: int,
+    *,
+    position_only: bool = False,
 ) -> tuple[tuple[float, str], ...]:
     """Return ordered local-clear approach geometries.
 
     Inputs / 输入:
         group_member_count: number of observed blockers translated together.
         ``group_member_count``：本次共同移动的观测障碍数量。
+        position_only: keep only the already validated collinear position-IK
+            approach. This changes approach geometry, not collision or force
+            limits. ``position_only``：只保留已验证的共线位置 IK 接近路径；
+            它不放宽碰撞、推力或跟踪门限。
 
     Output / 输出:
-        ``(gap, solve_mode)`` pairs. Existing collinear gaps are always listed
-        first. ``contact_overhead`` is available only to a single blocker,
-        because coupled-object pushes retain their established force line.
-        返回 ``(间距, 求解模式)``。旧共线路径始终排在前面；接触点上方路径
-        只用于单障碍，成组推动继续保持既有传力线。
+        ``(gap, solve_mode)`` pairs. Existing exact collinear gaps are always
+        first. A single blocker may then use the bounded ``constrained_region``
+        fallback; coupled-object pushes retain their established force line.
+        返回 ``(间距, 求解模式)``。精确共线路径始终排在前面；单障碍
+        随后可使用有界 ``constrained_region`` 回退，成组推动不变。
 
     Rollback / 回退:
         Set ``CLUTTER_LOCAL_CLEAR_APPROACH_MODES`` to ``("linear_pre",)``.
@@ -5267,6 +7465,12 @@ def local_clear_approach_options(
             ("linear_pre",),
         )
     )
+    if position_only:
+        modes = tuple(
+            mode
+            for mode in modes
+            if mode in {"linear_pre", "constrained_region"}
+        )
     options: list[tuple[float, str]] = []
     if "linear_pre" in modes:
         gaps = (
@@ -5275,6 +7479,16 @@ def local_clear_approach_options(
             else (0.035, 0.050)
         )
         options.extend((float(gap), "position_only") for gap in gaps)
+    if (
+        "constrained_region" in modes
+        and int(group_member_count) == 1
+        and bool(
+            getattr(cfg, "CLUTTER_PUSH_CONSTRAINED_APPROACH_ENABLED", False)
+        )
+    ):
+        options.extend(
+            (float(gap), "constrained_region") for gap in _approach_gaps()
+        )
     if "contact_overhead" in modes and int(group_member_count) == 1:
         options.append((0.0, "contact_overhead"))
     return tuple(options) or tuple(
@@ -5343,8 +7557,13 @@ def plan_local_clear_push(
     diagnostics: dict[str, object] | None = None,
     allow_conservative_uncertain: bool = False,
     group_members: tuple[ClutterAABB, ...] | None = None,
+    position_only_approach: bool = False,
+    geometry_refinement_completed: bool = False,
+    grasp_corridor_clear: bool = False,
     _fixed_pad_contact_height_override: float | None = None,
     _contact_mode_override: str | None = None,
+    _constrained_direct_sweep: bool = True,
+    risk_mode: bool = False,
 ) -> PushPlan | None:
     """Plan the smallest short push that clears a blocker from the grasp area.
 
@@ -5359,14 +7578,39 @@ def plan_local_clear_push(
         group_members: optional adjacent large blockers translated together;
             ``blocker`` remains the only intended robot contact.
             可选的相邻大型障碍组；``blocker`` 仍是唯一预期机械臂接触对象。
+        position_only_approach: require the stable collinear position-IK
+            approach while leaving endpoint, collision and force checks intact.
+            要求稳定的共线位置 IK 接近；终点、碰撞和推力检查保持不变。
+        geometry_refinement_completed: the selected blocker already received a
+            successful geometry refinement in the current scene epoch. A later
+            route-level observation-margin rejection must then reject only that
+            route instead of requesting the same rescan again.
+            当前 scene epoch 内该障碍已完成有效几何补扫；后续的
+            路线级观测余量不足只淘汰该路线，不得重复请求补扫。
+        grasp_corridor_clear: plan one bounded push that opens a blocked grasp
+            corridor, followed by mandatory RGB-D rescan and grasp replanning.
+            The target-sized radius and maximum segment replace only the full
+            workspace exit objective; every safety check remains unchanged.
+            规划一次用于打开受阻抓取通道的有界短推，之后必须 RGB-D 重扫
+            并重新规划抓取。它只替换完整工作区退出目标，不改变安全检查。
         _fixed_pad_contact_height_override: internal feasibility retry height.
             Callers should leave this unset; it prevents recursive low-height
             retries after the adaptive candidate set proves unreachable.
             内部可行性重试高度；外部调用者应保持为空。
-        _contact_mode_override: internal root-to-pad retry mode. Public callers
-            must leave it unset; the retry rebuilds all geometry and IK rather
-            than mutating a rejected root plan.
-            爪根失败后爪尖重试使用的内部模式；外部调用者必须留空。
+        _contact_mode_override: internal single-mode adapter used by the joint
+            root/pad selector. Public callers must leave it unset; each mode
+            rebuilds and validates its own complete geometry and IK plan.
+            联合爪根/爪尖选择器使用的内部单模式适配参数；外部调用者必须留空，
+            每种模式都会独立重建并验证完整几何与 IK 计划。
+        _constrained_direct_sweep: internal fair-search phase. It gives every
+            IK-feasible constrained goal one direct-edge check before any goal
+            may consume the bounded detour search. Public callers leave it true.
+            内部公平搜索阶段：在任一目标消耗绕行预算前，先让每个
+            通过 IK 的约束目标获得一次直达边检查。外部调用者保持默认值。
+        risk_mode: explicit fallback used only after normal planning fails.
+            It keeps IK, robot/platform feasibility and relaxes target/other
+            clutter clearance. / 仅在普通规划失败后使用的显式风险回退；
+            保留 IK、机械臂与平台可行性，放宽目标及其它障碍净空。
 
     Output:
         A PushPlan tagged with strategy="local_clear", or None if every short
@@ -5377,14 +7621,14 @@ def plan_local_clear_push(
 
     English contract / 英文契约:
         Purpose: ``plan_local_clear_push`` implements the plan local clear push step.
-        Inputs: ``mujoco``, ``model``, ``blocker``, ``target_points``, ``seed_q``, ``clutter``, ``target_keepout``, ``grasp_clearance``, ``engage_xy``, ``jaw_axis``, ``avoid_clutter``, ``exclude_edges``, ``diagnostics``, ``allow_conservative_uncertain``, ``group_members``.
+        Inputs: ``mujoco``, ``model``, ``blocker``, ``target_points``, ``seed_q``, ``clutter``, ``target_keepout``, ``grasp_clearance``, ``engage_xy``, ``jaw_axis``, ``avoid_clutter``, ``exclude_edges``, ``diagnostics``, ``allow_conservative_uncertain``, ``group_members``, ``position_only_approach``.
         Output: Returns ``PushPlan | None``.
         Flow: directly calls ``getattr``, ``blocker_push_readiness``, ``conservative_push_proxy``, ``diagnostics.update``, ``_target_aabb``, ``_target_xy``; contains 62 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
 
     中文契约：
         用途：``plan_local_clear_push`` 实现规划局部清障推动步骤。
-        输入：``mujoco``、``model``、``blocker``、``target_points``、``seed_q``、``clutter``、``target_keepout``、``grasp_clearance``、``engage_xy``、``jaw_axis``、``avoid_clutter``、``exclude_edges``、``diagnostics``、``allow_conservative_uncertain``、``group_members``。
+        输入：``mujoco``、``model``、``blocker``、``target_points``、``seed_q``、``clutter``、``target_keepout``、``grasp_clearance``、``engage_xy``、``jaw_axis``、``avoid_clutter``、``exclude_edges``、``diagnostics``、``allow_conservative_uncertain``、``group_members``、``position_only_approach``。
         输出：返回 ``PushPlan | None``。
         流程：直接调用 ``getattr``、``blocker_push_readiness``、``conservative_push_proxy``、``diagnostics.update``、``_target_aabb``、``_target_xy``；包含 62 个判断或循环节点。
         副作用：可能更新可变输入或运行时对象。
@@ -5392,9 +7636,43 @@ def plan_local_clear_push(
 
     if not getattr(cfg, "CLUTTER_LOCAL_CLEAR_ENABLED", True):
         return None
+    constrained_edge_checks = 0
+    constrained_edge_cache: dict[tuple[object, ...], bool] = {}
+    constrained_budget_reason: str | None = None
+    constrained_direct_deferred = 0
+
+    def constrained_budget_available() -> bool:
+        """Return whether another expensive swept-edge check is allowed.
+
+        返回本次清障尝试是否还允许一次昂贵的整机边扫掠检查。
+        """
+
+        nonlocal constrained_budget_reason
+        if constrained_edge_checks >= int(
+            getattr(
+                cfg,
+                "CLUTTER_PUSH_CONSTRAINED_APPROACH_EDGE_CHECK_BUDGET",
+                160,
+            )
+        ):
+            constrained_budget_reason = "edge_check_budget"
+            return False
+        return True
+
     uncertainty_source_blocker = blocker
     ready, readiness_reason = blocker_push_readiness(blocker)
-    conservative_proxy_used = False
+    conservative_proxy_used = bool(
+        allow_conservative_uncertain
+        and _is_complete_conservative_push_proxy(blocker)
+    )
+    if conservative_proxy_used:
+        # Joint root/pad selection recursively calls this planner with the
+        # already validated proxy. It must not be mistaken for a fresh object
+        # whose occupancy disappeared between stages.
+        # 爪根/爪尖联合选择会用已验证代理递归调用本规划器；此时不得把
+        # 它误判成跨阶段丢失占用的新障碍。
+        ready = True
+        readiness_reason = "prevalidated_conservative_raw_bounds"
     if not ready:
         if allow_conservative_uncertain and readiness_reason == "occupancy_uncertain":
             try:
@@ -5442,7 +7720,21 @@ def plan_local_clear_push(
         )
     except ValueError:
         target_guard_occupancy = None
+    # Risky fallback still uses the observed target to define the desired
+    # workspace exit, but task-object clearance no longer rejects the route.
+    # 风险回退仍用目标观测确定清障终点，但目标和其它障碍净空不再拒绝路线。
+    route_target_points = (
+        np.empty((0, 3), dtype=np.float64) if risk_mode else target_points
+    )
+    route_target_occupancy = None if risk_mode else target_guard_occupancy
+    route_clutter = [blocker] if risk_mode else clutter
     target_min, target_max = target_box
+    finite_target_points = np.asarray(target_points, dtype=np.float64).reshape(-1, 3)
+    finite_target_points = finite_target_points[
+        np.all(np.isfinite(finite_target_points), axis=1)
+    ]
+    raw_target_min = np.min(finite_target_points, axis=0)
+    raw_target_max = np.max(finite_target_points, axis=0)
     target_keepout = effective_target_keepout(
         target_min,
         target_max,
@@ -5479,57 +7771,60 @@ def plan_local_clear_push(
         len(push_group),
         estimated_height,
     )
+    if (
+        _contact_mode_override is None
+        and len(joint_push_contact_modes(preferred_contact_profile, len(push_group))) > 1
+    ):
+        def plan_contact_mode(
+            mode: str,
+            mode_diagnostics: dict[str, object],
+        ) -> PushPlan | None:
+            """Run the complete local planner for one pusher geometry.
+
+            使用一种受力几何运行完整局部清障规划，并返回独立诊断。
+            """
+
+            return plan_local_clear_push(
+                mujoco,
+                model,
+                blocker,
+                target_points,
+                seed_q,
+                clutter=clutter,
+                target_keepout=target_keepout,
+                grasp_clearance=clear_gap,
+                engage_xy=engage_xy,
+                jaw_axis=jaw_axis,
+                avoid_clutter=avoid_clutter,
+                exclude_edges=exclude_edges,
+                diagnostics=mode_diagnostics,
+                allow_conservative_uncertain=allow_conservative_uncertain,
+                group_members=group_members,
+                position_only_approach=position_only_approach,
+                geometry_refinement_completed=geometry_refinement_completed,
+                grasp_corridor_clear=grasp_corridor_clear,
+                _fixed_pad_contact_height_override=(
+                    _fixed_pad_contact_height_override
+                ),
+                _contact_mode_override=mode,
+                _constrained_direct_sweep=_constrained_direct_sweep,
+                risk_mode=risk_mode,
+            )
+
+        return select_joint_push_contact_plan(
+            plan_contact_mode,
+            preferred_contact_profile,
+            len(push_group),
+            estimated_height,
+            seed_q,
+            diagnostics,
+        )
     contact_profile = (
         str(_contact_mode_override)
-        if str(_contact_mode_override) in {"fixed_pad", "fixed_root"}
+        if str(_contact_mode_override) in {"fixed_pad", "fixed_finger", "fixed_root"}
         else preferred_contact_profile
     )
     root_push = contact_profile == "fixed_root"
-
-    def retry_with_fixed_pad(
-        trigger: str,
-        root_details: dict[str, object],
-    ) -> PushPlan | None:
-        """Regenerate one failed single-blocker root search as a pad search.
-
-        将失败的单障碍爪根搜索完整重建为爪尖搜索。两轮诊断分开保存，
-        爪尖候选必须独立通过全部安全与可达性检查。
-        """
-
-        pad_diagnostics: dict[str, object] = {}
-        pad_plan = plan_local_clear_push(
-            mujoco,
-            model,
-            blocker,
-            target_points,
-            seed_q,
-            clutter=clutter,
-            target_keepout=target_keepout,
-            grasp_clearance=clear_gap,
-            engage_xy=engage_xy,
-            jaw_axis=jaw_axis,
-            avoid_clutter=avoid_clutter,
-            exclude_edges=exclude_edges,
-            diagnostics=pad_diagnostics,
-            allow_conservative_uncertain=allow_conservative_uncertain,
-            group_members=group_members,
-            _contact_mode_override="fixed_pad",
-        )
-        if diagnostics is not None:
-            diagnostics.update(pad_diagnostics)
-            diagnostics.update(
-                {
-                    "root_to_pad_fallback": True,
-                    "root_fallback_trigger": trigger,
-                    "root_contact_mode": "fixed_root",
-                    "fallback_contact_mode": "fixed_pad",
-                    "root_rejection_details": root_details,
-                    "fallback_outcome": (
-                        "selected" if pad_plan is not None else "unavailable"
-                    ),
-                }
-            )
-        return pad_plan
 
     if root_push:
         voxel = (
@@ -5551,15 +7846,6 @@ def plan_local_clear_push(
                 "root_min_height": float(PLAT_TOP + root_floor_offset),
                 "observed_top_height": float(PLAT_TOP + root_top_offset),
             }
-            if root_to_pad_fallback_allowed(
-                contact_profile,
-                len(push_group),
-                _contact_mode_override,
-            ):
-                return retry_with_fixed_pad(
-                    "root_contact_surface_too_short",
-                    root_details,
-                )
             if diagnostics is not None:
                 diagnostics.update(
                     {
@@ -5634,6 +7920,21 @@ def plan_local_clear_push(
     )
     direction_candidates = []
     face_first_directions: list[np.ndarray] = []
+    direction_generation_diagnostics: dict[str, object] = {
+        "straight_push_only": bool(straight_push_only),
+        "contact_mode": str(contact_profile),
+        "group_size": len(push_group),
+        "target_bounds_source": "robust_percentiles",
+        "target_bound_percentiles": [
+            float(value)
+            for value in getattr(cfg, "TARGET_BOX_PERCENTILES", (5.0, 95.0))
+        ],
+        "target_point_count": int(len(finite_target_points)),
+        "target_raw_mins": raw_target_min.tolist(),
+        "target_raw_maxs": raw_target_max.tolist(),
+        "target_robust_mins": np.asarray(target_min, dtype=float).tolist(),
+        "target_robust_maxs": np.asarray(target_max, dtype=float).tolist(),
+    }
     if transfer_direction is not None:
         # Stability-first group mode owns the complete XY direction set.
         # Do not append target-away, tangent, jaw-axis, or world-axis fans:
@@ -5663,8 +7964,10 @@ def plan_local_clear_push(
                 target_xy,
                 target_keepout,
                 contact_profile,
+                target_bounds=(target_min, target_max),
                 contact_height=pz,
                 target_top=float(target_max[2]),
+                diagnostics=direction_generation_diagnostics,
             )
         if straight_push_only:
             direction_candidates.extend(face_first_directions)
@@ -5747,6 +8050,208 @@ def plan_local_clear_push(
     rejection_counts: dict[str, dict[str, int]] = {}
     feasible_ik_attempts: list[dict[str, object]] = []
     best_ik_by_edge: dict[str, dict[str, object]] = {}
+    tested_ik_configurations = 0
+    max_ik_per_direction = max(
+        1,
+        int(getattr(cfg, "CLUTTER_PUSH_MAX_IK_PER_DIRECTION", 24)),
+    )
+    direction_ik_counts: dict[int, int] = {
+        int(index): 0 for index in range(len(directions))
+    }
+    platform_rejection_samples: list[dict[str, object]] = []
+    platform_rejection_total = 0
+    target_rejection_samples: list[dict[str, object]] = []
+    target_rejection_total = 0
+
+    def note_platform_rejection(
+        edge: str,
+        context: str,
+        audit: dict[str, object],
+        **candidate: object,
+    ) -> None:
+        """Keep a bounded audit of platform rejects for this planning call.
+
+        Input / 输入:
+            Candidate edge, planner context, one geometry diagnostic mapping,
+            and compact candidate identifiers.
+            候选边、规划上下文、一份几何诊断和精简候选标识。
+        Output / 输出:
+            No return value. At most 64 complete samples are retained while
+            the total rejection count remains exact.
+            无返回值。最多保留 64 条完整样本，总拒绝数仍精确累计。
+        """
+
+        nonlocal platform_rejection_total
+        platform = audit.get("platform_clearance")
+        if not isinstance(platform, dict):
+            return
+        platform_rejection_total += 1
+        if len(platform_rejection_samples) >= 64:
+            return
+        platform_rejection_samples.append(
+            {
+                "edge": str(edge),
+                "context": str(context),
+                **{
+                    key: value
+                    for key, value in audit.items()
+                    if key != "platform_clearance"
+                },
+                **platform,
+                **candidate,
+            }
+        )
+
+    def platform_rejection_summary() -> dict[str, object]:
+        """Summarize recorded penetration depths without affecting ranking.
+
+        汇总已记录的平台侵入深度，不参与候选排序或安全判定。
+        """
+
+        if not platform_rejection_samples:
+            return {
+                "total": int(platform_rejection_total),
+                "recorded": 0,
+                "by_robot_geom": {},
+            }
+        by_geom: dict[str, dict[str, object]] = {}
+        for sample in platform_rejection_samples:
+            geom_name = str(sample.get("robot_geom", "unknown"))
+            penetration = float(sample.get("estimated_penetration", 0.0))
+            excess = float(sample.get("tolerance_excess", 0.0))
+            bucket = by_geom.setdefault(
+                geom_name,
+                {
+                    "count": 0,
+                    "min_penetration": penetration,
+                    "max_penetration": penetration,
+                    "max_tolerance_excess": excess,
+                },
+            )
+            bucket["count"] = int(bucket["count"]) + 1
+            bucket["min_penetration"] = min(
+                float(bucket["min_penetration"]), penetration
+            )
+            bucket["max_penetration"] = max(
+                float(bucket["max_penetration"]), penetration
+            )
+            bucket["max_tolerance_excess"] = max(
+                float(bucket["max_tolerance_excess"]), excess
+            )
+        return {
+            "total": int(platform_rejection_total),
+            "recorded": len(platform_rejection_samples),
+            "min_penetration": min(
+                float(sample.get("estimated_penetration", 0.0))
+                for sample in platform_rejection_samples
+            ),
+            "max_penetration": max(
+                float(sample.get("estimated_penetration", 0.0))
+                for sample in platform_rejection_samples
+            ),
+            "max_tolerance_excess": max(
+                float(sample.get("tolerance_excess", 0.0))
+                for sample in platform_rejection_samples
+            ),
+            "by_robot_geom": by_geom,
+        }
+
+    def note_target_rejection(
+        edge: str,
+        context: str,
+        audit: dict[str, object],
+        **candidate: object,
+    ) -> None:
+        """Keep bounded target-clearance evidence without changing ranking.
+
+        保留有界的目标净空证据，不改变候选排名或安全结论。
+        """
+
+        nonlocal target_rejection_total
+        target_clearance = audit.get("target_clearance")
+        if not isinstance(target_clearance, dict):
+            return
+        target_rejection_total += 1
+        if len(target_rejection_samples) >= 128:
+            return
+        target_rejection_samples.append(
+            {
+                "edge": str(edge),
+                "context": str(context),
+                **{
+                    key: value
+                    for key, value in audit.items()
+                    if key != "target_clearance"
+                },
+                **target_clearance,
+                **candidate,
+            }
+        )
+
+    def target_rejection_summary() -> dict[str, object]:
+        """Summarize whether target rejects are margin-only or penetration.
+
+        汇总目标拒绝是仅命中安全余量，还是确实发生名义穿入。
+        """
+
+        if not target_rejection_samples:
+            return {
+                "total": int(target_rejection_total),
+                "recorded": 0,
+                "by_robot_geom": {},
+            }
+        by_geom: dict[str, dict[str, object]] = {}
+        for sample in target_rejection_samples:
+            geom_name = str(sample.get("robot_geom", "unknown"))
+            source = str(sample.get("measurement_source", "unknown"))
+            key = f"{source}:{geom_name}"
+            signed_value = sample.get("minimum_signed_clearance")
+            signed = float(signed_value) if signed_value is not None else 0.0
+            penetration_value = sample.get("estimated_penetration")
+            penetration = (
+                float(penetration_value) if penetration_value is not None else 0.0
+            )
+            bucket = by_geom.setdefault(
+                key,
+                {
+                    "count": 0,
+                    "margin_only_count": 0,
+                    "penetration_count": 0,
+                    "min_signed_clearance": signed,
+                    "max_signed_clearance": signed,
+                    "max_penetration": penetration,
+                },
+            )
+            bucket["count"] = int(bucket["count"]) + 1
+            bucket["margin_only_count"] = int(bucket["margin_only_count"]) + int(
+                signed >= 0.0
+            )
+            bucket["penetration_count"] = int(bucket["penetration_count"]) + int(
+                signed < 0.0
+            )
+            bucket["min_signed_clearance"] = min(
+                float(bucket["min_signed_clearance"]), signed
+            )
+            bucket["max_signed_clearance"] = max(
+                float(bucket["max_signed_clearance"]), signed
+            )
+            bucket["max_penetration"] = max(
+                float(bucket["max_penetration"]), penetration
+            )
+        signed_values = [
+            float(sample["minimum_signed_clearance"])
+            for sample in target_rejection_samples
+            if sample.get("minimum_signed_clearance") is not None
+        ]
+        return {
+            "total": int(target_rejection_total),
+            "recorded": len(target_rejection_samples),
+            "margin_only_count": sum(value >= 0.0 for value in signed_values),
+            "penetration_count": sum(value < 0.0 for value in signed_values),
+            "min_signed_clearance": min(signed_values) if signed_values else None,
+            "max_signed_clearance": max(signed_values) if signed_values else None,
+            "by_robot_geom": by_geom,
+        }
 
     def note_rejection(edge: str, reason: str) -> None:
         """累计每条候选边的拒绝原因，避免最后一次失败覆盖真实瓶颈。
@@ -5776,17 +8281,25 @@ def plan_local_clear_push(
     )
     workspace_enabled = bool(getattr(cfg, "TARGET_WORKSPACE_CLEAR_ENABLED", False))
     workspace_center = target_workspace_center(target_points)
-    workspace_radius = float(getattr(cfg, "TARGET_WORKSPACE_RADIUS", 0.060))
+    workspace_radius = (
+        float(target_keepout)
+        if grasp_corridor_clear
+        else float(getattr(cfg, "TARGET_WORKSPACE_RADIUS", 0.060))
+    )
     # Conservative raw-bounds proxies intentionally remove the unreliable OBB,
     # but endpoint uncertainty still comes from the original multi-view centre
     # spread. / raw-bounds 代理不使用不可信 OBB，但推动终点
     # 仍必须保留原多视角中心离散度导出的不确定性缓冲。
-    workspace_planning_radius = max(
-        workspace_push_planning_radius(
-            uncertainty_source_blocker if item.name == blocker.name else item,
-            workspace_radius,
+    workspace_planning_radius = (
+        workspace_radius
+        if grasp_corridor_clear
+        else max(
+            workspace_push_planning_radius(
+                uncertainty_source_blocker if item.name == blocker.name else item,
+                workspace_radius,
+            )
+            for item in push_group
         )
-        for item in push_group
     )
     workspace_before = (
         min(blocker_workspace_distance(item, workspace_center) for item in push_group)
@@ -5794,10 +8307,13 @@ def plan_local_clear_push(
         else None
     )
     required_by_direction: dict[int, float | None] = {}
+    raw_required_by_direction: dict[int, float | None] = {}
     workspace_exit_mode_by_direction: dict[int, str] = {}
+    workspace_exit_diagnostics_by_direction: dict[int, dict[str, object]] = {}
     max_segment: float | None = None
     if workspace_enabled and workspace_center is not None:
         for direction_index, direction in enumerate(directions):
+            exit_diagnostics: dict[str, object] = {}
             if len(push_group) > 1:
                 required = required_group_workspace_exit_distance(
                     push_group,
@@ -5811,7 +8327,11 @@ def plan_local_clear_push(
                     workspace_center,
                     direction,
                     radius=workspace_planning_radius,
+                    target_bounds=(target_min, target_max),
+                    diagnostics=exit_diagnostics,
                 )
+            raw_required = required
+            raw_exit_diagnostics = dict(exit_diagnostics)
             exit_mode = "uncertainty_inflated"
             if (
                 required is None
@@ -5846,11 +8366,14 @@ def plan_local_clear_push(
                         verified_nominal_radius,
                     )
                 else:
+                    exit_diagnostics = {}
                     required = required_workspace_exit_distance(
                         blocker,
                         workspace_center,
                         direction,
                         radius=verified_nominal_radius,
+                        target_bounds=(target_min, target_max),
+                        diagnostics=exit_diagnostics,
                     )
                 if required is None and nominal_margin > 0.0:
                     if len(push_group) > 1:
@@ -5861,21 +8384,52 @@ def plan_local_clear_push(
                             workspace_radius,
                         )
                     else:
+                        exit_diagnostics = {}
                         required = required_workspace_exit_distance(
                             blocker,
                             workspace_center,
                             direction,
                             radius=workspace_radius,
+                            target_bounds=(target_min, target_max),
+                            diagnostics=exit_diagnostics,
                         )
                     if required is not None:
                         exit_mode = "nominal_exact_then_rescan"
                 if required is not None:
                     if exit_mode != "nominal_exact_then_rescan":
                         exit_mode = "nominal_margin_then_rescan"
+            if grasp_corridor_clear:
+                required = bounded_grasp_corridor_travel(
+                    required,
+                    float(getattr(cfg, "CLUTTER_MIN_PUSH_TRAVEL", 0.012)),
+                    float(
+                        getattr(
+                            cfg,
+                            "GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH",
+                            0.025,
+                        )
+                    ),
+                )
+                if required is not None:
+                    exit_mode = (
+                        "grasp_corridor_minimum_nudge"
+                        if raw_required is not None
+                        and float(raw_required)
+                        < float(getattr(cfg, "CLUTTER_MIN_PUSH_TRAVEL", 0.012))
+                        - 1e-9
+                        else "grasp_corridor_geometry"
+                    )
+            raw_required_by_direction[direction_index] = raw_required
             required_by_direction[direction_index] = required
             workspace_exit_mode_by_direction[direction_index] = exit_mode
+            workspace_exit_diagnostics_by_direction[direction_index] = {
+                "raw": raw_exit_diagnostics,
+                "selected": dict(exit_diagnostics),
+            }
         max_segment = float(
-            adjacent_group_push_distance_limit(len(push_group), contact_profile)
+            getattr(cfg, "GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH", 0.025)
+            if grasp_corridor_clear
+            else adjacent_group_push_distance_limit(len(push_group), contact_profile)
             if len(push_group) > 1
             else getattr(cfg, "TARGET_WORKSPACE_MAX_PUSH_SEGMENT", 0.080)
         )
@@ -5911,6 +8465,11 @@ def plan_local_clear_push(
                 "workspace_required_travel": (
                     None if required is None else float(required)
                 ),
+                "workspace_raw_required_travel": (
+                    None
+                    if raw_required_by_direction.get(direction_index) is None
+                    else float(raw_required_by_direction[direction_index])
+                ),
                 "workspace_distance_before": float(workspace_before),
                 "workspace_distance_at_platform_end": float(distance_at_platform_end),
                 "workspace_planning_radius": float(workspace_planning_radius),
@@ -5919,10 +8478,25 @@ def plan_local_clear_push(
                     "uncertainty_inflated",
                 ),
                 "platform_travel_available": float(platform_travel),
+                "workspace_exit_diagnostics": dict(
+                    workspace_exit_diagnostics_by_direction.get(
+                        direction_index,
+                        {},
+                    )
+                ),
             }
             if required is None:
-                blocked_edges[edge] = "workspace_exit_unavailable"
-                note_rejection(edge, "workspace_exit_unavailable")
+                exit_reason = str(
+                    workspace_exit_diagnostics_by_direction.get(
+                        direction_index,
+                        {},
+                    ).get("selected", {}).get(
+                        "reason",
+                        "workspace_exit_unavailable",
+                    )
+                )
+                blocked_edges[edge] = exit_reason
+                note_rejection(edge, exit_reason)
     else:
         shoves = [
             float(shove)
@@ -5943,7 +8517,7 @@ def plan_local_clear_push(
                     pz,
                 )
                 if (
-                    contact_profile == "fixed_pad"
+                    contact_profile in {"fixed_pad", "fixed_finger"}
                     and len(push_group) == 1
                     and not conservative_proxy_used
                 )
@@ -5980,10 +8554,9 @@ def plan_local_clear_push(
                 contact_profile,
             )
             translation = dv * float(shove)
-            platform_ok = all(
-                _translated_aabb_on_platform(item, translation)
-                for item in push_group
-            )
+            platform_gate = push_platform_safety_gate(push_group, translation)
+            platform_ok = bool(platform_gate["nominal_ok"])
+            platform_envelope_ok = bool(platform_gate["envelope_ok"])
             if edge not in direction_diagnostics:
                 if blocker.occupancy is not None:
                     moved_corners = blocker.occupancy.translated_corners_xy(translation)
@@ -5998,6 +8571,11 @@ def plan_local_clear_push(
                     "translated_xy_min": np.min(moved_corners, axis=0).tolist(),
                     "translated_xy_max": np.max(moved_corners, axis=0).tolist(),
                     "platform_ok": bool(platform_ok),
+                    "platform_envelope_ok": bool(platform_envelope_ok),
+                    "platform_base_margin": float(platform_gate["base_margin"]),
+                    "observation_uncertainty_buffers": dict(
+                        platform_gate["uncertainty_buffers"]
+                    ),
                 }
             else:
                 if blocker.occupancy is not None:
@@ -6012,11 +8590,20 @@ def plan_local_clear_push(
                         "translated_xy_min": np.min(moved_corners, axis=0).tolist(),
                         "translated_xy_max": np.max(moved_corners, axis=0).tolist(),
                         "platform_ok": bool(platform_ok),
+                        "platform_envelope_ok": bool(platform_envelope_ok),
+                        "platform_base_margin": float(platform_gate["base_margin"]),
+                        "observation_uncertainty_buffers": dict(
+                            platform_gate["uncertainty_buffers"]
+                        ),
                     }
                 )
             if not platform_ok:
                 blocked_edges[edge] = "platform_keepout"
                 note_rejection(edge, "platform_keepout")
+                continue
+            if not platform_envelope_ok:
+                blocked_edges[edge] = "observation_margin_requires_refinement"
+                note_rejection(edge, "observation_margin_requires_refinement")
                 continue
             moved_gaps = []
             for item in push_group:
@@ -6069,7 +8656,10 @@ def plan_local_clear_push(
                 if root_push
                 else _push_lateral_offsets(blocker, dv)
             )
-            approach_options = local_clear_approach_options(len(push_group))
+            approach_options = local_clear_approach_options(
+                len(push_group),
+                position_only=position_only_approach,
+            )
             configured_approach_lifts = tuple(
                 float(value)
                 for value in getattr(
@@ -6117,6 +8707,11 @@ def plan_local_clear_push(
                     model,
                     seed_q,
                 )
+            elif contact_profile in {"fixed_pad", "fixed_finger"}:
+                ik_seeds = fixed_pad_roll_seed_candidates(
+                    model,
+                    seed_q,
+                )
             elif face_first_direction:
                 seed_limit = max(
                     1,
@@ -6125,11 +8720,12 @@ def plan_local_clear_push(
                 ik_seeds = push_ik_seed_candidates(model, seed_q)[:seed_limit]
             else:
                 ik_seeds = [np.asarray(seed_q, dtype=np.float64)]
-            jaw_side_signs: tuple[float | None, ...] = (
-                (None,)
-                if root_push
-                else ((1.0, -1.0) if len(push_group) > 1 else (None,))
-            )
+            # Both supported contact modes are 5-D normal-alignment tasks.
+            # Free roll is explored by explicit wrist-roll seeds, not by a
+            # second hard jaw-side orientation goal.
+            # 两种接触模式都是五维法向对齐任务。自由滚转由显式
+            # 腕滚转初值探索，不再建立第二个硬夹爪侧向姿态目标。
+            jaw_side_signs: tuple[float | None, ...] = (None,)
             ik_variants = [
                 (seed_index, ik_seed, jaw_side_sign)
                 for jaw_side_sign in jaw_side_signs
@@ -6142,13 +8738,16 @@ def plan_local_clear_push(
                     contact_profile,
                 )
                 target_distance = _segment_distance_xy(target_xy, contact, end)
-                coarse_target_rejected = coarse_target_push_line_rejected(
-                    target_xy,
-                    float(target_max[2]),
-                    contact,
-                    end,
-                    float(direction_pz),
-                    float(target_keepout),
+                coarse_target_rejected = bool(
+                    not risk_mode
+                    and coarse_target_push_line_rejected(
+                        target_xy,
+                        float(target_max[2]),
+                        contact,
+                        end,
+                        float(direction_pz),
+                        float(target_keepout),
+                    )
                 )
                 if coarse_target_rejected:
                     best_edge_reason = "target_keepout"
@@ -6173,7 +8772,7 @@ def plan_local_clear_push(
                         direction_pz,
                         radius,
                     )
-                    if avoid_clutter:
+                    if avoid_clutter and not risk_mode:
                         corridor_blocker = _corridor_blocker_name(
                             pre,
                             contact,
@@ -6195,12 +8794,24 @@ def plan_local_clear_push(
                         )
                         for deg in tilt_degrees:
                             theta = np.deg2rad(deg)
+                            fixed_pad_roll_candidate_found = False
                             for seed_index, ik_seed, jaw_side_sign in ik_variants:
                                 transit_offsets = (0.0,)
                                 for transit_offset in transit_offsets:
                                     transit_waypoints: tuple[np.ndarray, ...] = ()
                                     transit_errors: tuple[float, ...] = ()
                                     waypoint_seed = ik_seed
+                                    if (
+                                        direction_ik_counts[direction_index]
+                                        >= max_ik_per_direction
+                                    ):
+                                        best_edge_reason = (
+                                            "direction_candidate_budget_exhausted"
+                                        )
+                                        note_rejection(edge, best_edge_reason)
+                                        continue
+                                    direction_ik_counts[direction_index] += 1
+                                    tested_ik_configurations += 1
                                     waypoints, errors = solve_push_waypoints(
                                         mujoco,
                                         model,
@@ -6315,6 +8926,275 @@ def plan_local_clear_push(
                                     if not ik_accepted:
                                         note_rejection(edge, "ik_unreachable")
                                         continue
+                                    constrained_route = None
+                                    if high_approach_mode == "constrained_region":
+                                        if not constrained_budget_available():
+                                            best_edge_reason = (
+                                                "approach_planning_budget_exhausted:"
+                                                f"{constrained_budget_reason}"
+                                            )
+                                            note_rejection(edge, best_edge_reason)
+                                            continue
+                                        constrained_goal_diagnostics: dict[
+                                            str, object
+                                        ] = {}
+                                        constrained_goal_reason = (
+                                            guarded_push_approach_edge_reason(
+                                                mujoco,
+                                                model,
+                                                waypoints[1],
+                                                waypoints[1],
+                                                blocker,
+                                                target_points=route_target_points,
+                                                target_occupancy=route_target_occupancy,
+                                                clutter=route_clutter,
+                                                contact_mode=contact_profile,
+                                                planned_contact_q=waypoints[2],
+                                                group_member_count=len(push_group),
+                                                allow_terminal_contact_assembly=(
+                                                    contact_profile == "fixed_finger"
+                                                ),
+                                                require_low_precontact_free_run=True,
+                                                diagnostics=(
+                                                    constrained_goal_diagnostics
+                                                ),
+                                            )
+                                        )
+                                        edge_record = best_ik_by_edge.get(edge)
+                                        if edge_record is not None:
+                                            edge_record[
+                                                "constrained_goal_guard_reason"
+                                            ] = constrained_goal_reason
+                                            if constrained_goal_diagnostics:
+                                                edge_record[
+                                                    "constrained_goal_guard_diagnostics"
+                                                ] = dict(
+                                                    constrained_goal_diagnostics
+                                                )
+                                        if constrained_goal_reason is not None:
+                                            note_target_rejection(
+                                                edge,
+                                                "constrained_goal",
+                                                constrained_goal_diagnostics,
+                                                approach_gap=float(gap),
+                                                approach_lift=float(approach_lift),
+                                                theta_deg=int(deg),
+                                                ik_seed_index=int(seed_index),
+                                                contact_mode=str(contact_profile),
+                                            )
+                                            note_platform_rejection(
+                                                edge,
+                                                "constrained_goal",
+                                                constrained_goal_diagnostics,
+                                                approach_gap=float(gap),
+                                                approach_lift=float(approach_lift),
+                                                theta_deg=int(deg),
+                                                ik_seed_index=int(seed_index),
+                                                contact_mode=str(contact_profile),
+                                            )
+                                            reason = (
+                                                "constrained_goal_invalid:"
+                                                f"{constrained_goal_reason}"
+                                            )
+                                            best_edge_reason = reason
+                                            note_rejection(edge, reason)
+                                            continue
+                                        planned_contact_key = tuple(
+                                            np.rint(
+                                                np.asarray(waypoints[2], dtype=float)[:5]
+                                                * 10000.0
+                                            ).astype(int)
+                                        )
+
+                                        def constrained_edge_is_safe(
+                                            start_q: np.ndarray,
+                                            goal_q: np.ndarray,
+                                        ) -> bool:
+                                            """Cache one scene-local swept edge under a shared budget.
+
+                                            在共享预算下缓存一条当前场景的整机扫掠边。
+                                            """
+
+                                            nonlocal constrained_edge_checks
+                                            start_key = tuple(
+                                                np.rint(
+                                                    np.asarray(start_q, dtype=float)[:5]
+                                                    * 10000.0
+                                                ).astype(int)
+                                            )
+                                            goal_key = tuple(
+                                                np.rint(
+                                                    np.asarray(goal_q, dtype=float)[:5]
+                                                    * 10000.0
+                                                ).astype(int)
+                                            )
+                                            key = (
+                                                blocker.name,
+                                                contact_profile,
+                                                planned_contact_key,
+                                                start_key,
+                                                goal_key,
+                                            )
+                                            cached = constrained_edge_cache.get(key)
+                                            if cached is not None:
+                                                return cached
+                                            if not constrained_budget_available():
+                                                return False
+                                            constrained_edge_checks += 1
+                                            edge_diagnostics: dict[str, object] = {}
+                                            edge_guard_reason = (
+                                                guarded_push_approach_edge_reason(
+                                                    mujoco,
+                                                    model,
+                                                    start_q,
+                                                    goal_q,
+                                                    blocker,
+                                                    target_points=route_target_points,
+                                                    target_occupancy=route_target_occupancy,
+                                                    clutter=route_clutter,
+                                                    contact_mode=contact_profile,
+                                                    planned_contact_q=waypoints[2],
+                                                    group_member_count=len(push_group),
+                                                    diagnostics=edge_diagnostics,
+                                                )
+                                            )
+                                            safe = edge_guard_reason is None
+                                            if not safe:
+                                                note_target_rejection(
+                                                    edge,
+                                                    "constrained_route_edge",
+                                                    edge_diagnostics,
+                                                    approach_gap=float(gap),
+                                                    approach_lift=float(approach_lift),
+                                                    theta_deg=int(deg),
+                                                    ik_seed_index=int(seed_index),
+                                                    contact_mode=str(contact_profile),
+                                                )
+                                                note_platform_rejection(
+                                                    edge,
+                                                    "constrained_route_edge",
+                                                    edge_diagnostics,
+                                                    approach_gap=float(gap),
+                                                    approach_lift=float(approach_lift),
+                                                    theta_deg=int(deg),
+                                                    ik_seed_index=int(seed_index),
+                                                    contact_mode=str(contact_profile),
+                                                )
+                                            constrained_edge_cache[key] = safe
+                                            return safe
+
+                                        constrained_route = (
+                                            constrained_joint_planner.plan_bounded_joint_route(
+                                                model,
+                                                seed_q,
+                                                (waypoints[1],),
+                                                constrained_edge_is_safe,
+                                                max_nodes=int(
+                                                    getattr(
+                                                        cfg,
+                                                        "CLUTTER_PUSH_CONSTRAINED_APPROACH_MAX_NODES",
+                                                        120,
+                                                    )
+                                                ),
+                                                max_step=float(
+                                                    getattr(
+                                                        cfg,
+                                                        "CLUTTER_PUSH_CONSTRAINED_APPROACH_MAX_STEP",
+                                                        0.20,
+                                                    )
+                                                ),
+                                                direct_only=bool(
+                                                    _constrained_direct_sweep
+                                                ),
+                                            )
+                                        )
+                                        if constrained_route is None:
+                                            if (
+                                                _constrained_direct_sweep
+                                                and constrained_budget_reason is None
+                                            ):
+                                                constrained_direct_deferred += 1
+                                                best_edge_reason = (
+                                                    "constrained_route_deferred_for_fair_sweep"
+                                                )
+                                                note_rejection(edge, best_edge_reason)
+                                                continue
+                                            best_edge_reason = (
+                                                "approach_planning_budget_exhausted:"
+                                                f"{constrained_budget_reason}"
+                                                if constrained_budget_reason
+                                                else "constrained_route_unavailable"
+                                            )
+                                            note_rejection(
+                                                edge,
+                                                best_edge_reason,
+                                            )
+                                            continue
+                                        route_qposes = constrained_route.qposes
+                                        # The global planner ends at the last
+                                        # collision-free precontact state. The
+                                        # existing guarded controller owns the
+                                        # final local contact transition.
+                                        # 全局规划结束于最后一个无碰预接触状态；
+                                        # 最后的局部接触过渡由既有低速守卫控制器负责。
+                                        route_pre = (
+                                            route_qposes[-1]
+                                            if len(route_qposes) >= 1
+                                            else np.asarray(seed_q, dtype=np.float64)
+                                        )
+                                        route_above = (
+                                            route_qposes[-2]
+                                            if len(route_qposes) >= 2
+                                            else np.asarray(seed_q, dtype=np.float64)
+                                        )
+                                        transit_waypoints = tuple(
+                                            np.asarray(q, dtype=np.float64).copy()
+                                            for q in route_qposes[1:-2]
+                                        )
+                                        transit_errors = tuple(
+                                            0.0 for _ in transit_waypoints
+                                        )
+                                        waypoints = [
+                                            np.asarray(
+                                                route_above,
+                                                dtype=np.float64,
+                                            ).copy(),
+                                            np.asarray(
+                                                route_pre,
+                                                dtype=np.float64,
+                                            ).copy(),
+                                            np.asarray(
+                                                waypoints[2],
+                                                dtype=np.float64,
+                                            ).copy(),
+                                            *waypoints[3:],
+                                        ]
+                                        errors = (
+                                            0.0,
+                                            0.0,
+                                            *tuple(float(value) for value in errors[2:]),
+                                        )
+                                        edge_record = best_ik_by_edge.get(edge)
+                                        if edge_record is not None:
+                                            edge_record.update(
+                                                {
+                                                    "constrained_route_direct": bool(
+                                                        constrained_route.direct
+                                                    ),
+                                                    "constrained_route_nodes": len(
+                                                        constrained_route.qposes
+                                                    ),
+                                                    "constrained_route_explored_nodes": int(
+                                                        constrained_route.explored_nodes
+                                                    ),
+                                                    "constrained_route_cost": float(
+                                                        constrained_route.route_cost
+                                                    ),
+                                                    "terminal_contact_error": float(
+                                                        errors[2]
+                                                    ),
+                                                }
+                                            )
                                     geometry_diagnostics: dict[str, object] = {}
                                     geometry_reason = push_geometry_path_reason(
                                         mujoco,
@@ -6323,8 +9203,8 @@ def plan_local_clear_push(
                                         waypoints,
                                         contact,
                                         end,
-                                        target_points=target_points,
-                                        target_occupancy=target_guard_occupancy,
+                                        target_points=route_target_points,
+                                        target_occupancy=route_target_occupancy,
                                         theta=theta,
                                         jaw_side_sign=jaw_side_sign,
                                         fixed_root_graze_tolerance=(
@@ -6382,9 +9262,15 @@ def plan_local_clear_push(
                                         contact_mode=contact_profile,
                                         require_pre_orientation=(
                                             high_approach_mode
-                                            != "contact_overhead"
+                                            not in {
+                                                "contact_overhead",
+                                                "constrained_region",
+                                            }
                                         ),
-                                        clutter=clutter,
+                                        require_low_precontact_free_run=(
+                                            high_approach_mode != "contact_overhead"
+                                        ),
+                                        clutter=route_clutter,
                                         moving_blockers=tuple(push_group),
                                         retreat_waypoints=(
                                             tuple(endpoint_unload_waypoints)
@@ -6410,9 +9296,31 @@ def plan_local_clear_push(
                                             model,
                                             waypoints[-1],
                                             endpoint_unload_waypoints,
-                                            target_points,
+                                            route_target_points,
                                             contact_mode=contact_profile,
-                                            target_occupancy=target_guard_occupancy,
+                                            target_occupancy=route_target_occupancy,
+                                            diagnostics=geometry_diagnostics,
+                                        )
+                                    if geometry_reason is not None:
+                                        note_target_rejection(
+                                            edge,
+                                            "complete_push_path",
+                                            geometry_diagnostics,
+                                            approach_gap=float(gap),
+                                            approach_lift=float(approach_lift),
+                                            theta_deg=int(deg),
+                                            ik_seed_index=int(seed_index),
+                                            contact_mode=str(contact_profile),
+                                        )
+                                        note_platform_rejection(
+                                            edge,
+                                            "complete_push_path",
+                                            geometry_diagnostics,
+                                            approach_gap=float(gap),
+                                            approach_lift=float(approach_lift),
+                                            theta_deg=int(deg),
+                                            ik_seed_index=int(seed_index),
+                                            contact_mode=str(contact_profile),
                                         )
                                     if len(feasible_ik_attempts) < 24:
                                         # 记录通过 IK 的候选，明确其随后是否被几何守卫拒绝。
@@ -6459,8 +9367,29 @@ def plan_local_clear_push(
                                         best_edge_reason = geometry_reason
                                         note_rejection(edge, geometry_reason)
                                         continue
+                                    observed_clearance = (
+                                        observed_push_posture_clearance(
+                                            mujoco,
+                                            model,
+                                            (
+                                                np.asarray(
+                                                    waypoints[1],
+                                                    dtype=np.float64,
+                                                ),
+                                                np.asarray(
+                                                    waypoints[2],
+                                                    dtype=np.float64,
+                                                ),
+                                            ),
+                                            target_points,
+                                            clutter,
+                                            blocker.name,
+                                            contact_profile,
+                                        )
+                                    )
                                     candidate = _LocalClearCandidate(
                                         max_ik_error=max_err,
+                                        observed_clearance=observed_clearance,
                                         shove_distance=float(shove),
                                         direction_index=direction_index,
                                         approach_gap=gap,
@@ -6507,10 +9436,21 @@ def plan_local_clear_push(
                                         incremental_candidates.append(candidate)
                                     else:
                                         full_candidates.append(candidate)
-                                    best_edge_reason = ""
-                                    break
+                                    if contact_profile in {"fixed_pad", "fixed_finger"}:
+                                        # Evaluate every free-roll seed for this
+                                        # geometry, then rank the already-safe
+                                        # postures by observed clearance.
+                                        # 当前几何下继续检查所有自由滚转初值，
+                                        # 再在全部通过安全守卫的姿态中按观测净空排序。
+                                        fixed_pad_roll_candidate_found = True
+                                        best_edge_reason = "fixed_pad_roll_search"
+                                    else:
+                                        best_edge_reason = ""
+                                        break
                                 if not best_edge_reason:
                                     break
+                            if fixed_pad_roll_candidate_found:
+                                best_edge_reason = ""
                             if not best_edge_reason:
                                 break
                         if not best_edge_reason:
@@ -6535,9 +9475,61 @@ def plan_local_clear_push(
             break
     candidates = full_candidates or incremental_candidates
     if not candidates:
+        if _constrained_direct_sweep and constrained_direct_deferred > 0:
+            # First give every IK-feasible goal its inexpensive direct-edge
+            # check. Only if none succeeds do we replay the deterministic
+            # candidates with the original bounded detour search enabled.
+            # 先让每个通过 IK 的目标获得一次低成本直达边检查；
+            # 确认全部不可直达后，才重放同一批候选并启用原有绕行搜索。
+            detour_diagnostics: dict[str, object] = {}
+            detour_plan = plan_local_clear_push(
+                mujoco,
+                model,
+                blocker,
+                target_points,
+                seed_q,
+                clutter=clutter,
+                target_keepout=target_keepout,
+                grasp_clearance=clear_gap,
+                engage_xy=engage_xy,
+                jaw_axis=jaw_axis,
+                avoid_clutter=avoid_clutter,
+                exclude_edges=exclude_edges,
+                diagnostics=detour_diagnostics,
+                allow_conservative_uncertain=allow_conservative_uncertain,
+                group_members=group_members,
+                position_only_approach=position_only_approach,
+                geometry_refinement_completed=geometry_refinement_completed,
+                grasp_corridor_clear=grasp_corridor_clear,
+                _fixed_pad_contact_height_override=(
+                    _fixed_pad_contact_height_override
+                ),
+                _contact_mode_override=_contact_mode_override,
+                _constrained_direct_sweep=False,
+                risk_mode=risk_mode,
+            )
+            if diagnostics is not None:
+                diagnostics.update(detour_diagnostics)
+                diagnostics["constrained_direct_sweep"] = {
+                    "checked_candidates": int(constrained_direct_deferred),
+                    "direct_solution": False,
+                    "fallback": "bounded_detour_replay",
+                }
+            return detour_plan
+        low_observation_margin = any(
+            counts.get("observation_margin_requires_refinement", 0) > 0
+            for counts in rejection_counts.values()
+        )
+        request_geometry_refinement = bool(
+            low_observation_margin and not geometry_refinement_completed
+        )
         root_rejection_details = {
             "reason": (
-                "workspace_exit_unavailable"
+                "blocker_geometry_refinement_required"
+                if request_geometry_refinement
+                else "no_face_first_direction"
+                if straight_push_only and not directions
+                else "workspace_exit_unavailable"
                 if workspace_enabled
                 and directions
                 and all(
@@ -6547,22 +9539,46 @@ def plan_local_clear_push(
                 else "no_safe_push_candidate"
             ),
             "candidate_directions": len(directions),
+            "direction_generation": direction_generation_diagnostics,
+            "tested_ik_configurations": int(tested_ik_configurations),
+            "ik_budget_policy": "per_direction_fair_cap",
+            "max_ik_per_direction": int(max_ik_per_direction),
+            "ik_attempts_by_direction": {
+                f"local_{index}": int(count)
+                for index, count in sorted(direction_ik_counts.items())
+            },
+            "risk_mode": bool(risk_mode),
             "excluded_edges": sorted(excluded),
             "blocked_edges": dict(blocked_edges),
             "direction_details": direction_diagnostics,
             "rejection_counts": rejection_counts,
             "feasible_ik_attempts": feasible_ik_attempts,
             "best_ik_by_edge": best_ik_by_edge,
+            "platform_rejection_summary": platform_rejection_summary(),
+            "platform_rejection_samples": platform_rejection_samples,
+            "target_rejection_summary": target_rejection_summary(),
+            "target_rejection_samples": target_rejection_samples,
+            "constrained_approach_edge_checks": int(constrained_edge_checks),
+            "constrained_approach_budget_reason": constrained_budget_reason,
+            "force_geometry_refinement": request_geometry_refinement,
+            "geometry_refinement_trigger": (
+                "push_route_observation_margin"
+                if request_geometry_refinement
+                else None
+            ),
+            "geometry_refinement_completed": bool(
+                geometry_refinement_completed
+            ),
         }
-        if root_to_pad_fallback_allowed(
-            contact_profile,
-            len(push_group),
-            _contact_mode_override,
-        ):
-            return retry_with_fixed_pad(
-                str(root_rejection_details["reason"]),
-                root_rejection_details,
-            )
+        if request_geometry_refinement:
+            if diagnostics is not None:
+                diagnostics.update(
+                    {
+                        "blocker": blocker.name,
+                        **root_rejection_details,
+                    }
+                )
+            return None
         adaptive_fallback_allowed = (
             bool(
                 getattr(
@@ -6572,7 +9588,7 @@ def plan_local_clear_push(
                 )
             )
             and bool(getattr(cfg, "CLUTTER_PUSH_ADAPTIVE_LOW_PAD_HEIGHT", False))
-            and contact_profile == "fixed_pad"
+            and contact_profile in {"fixed_pad", "fixed_finger"}
             and len(push_group) == 1
             and not conservative_proxy_used
             and _fixed_pad_contact_height_override is None
@@ -6605,8 +9621,18 @@ def plan_local_clear_push(
                 diagnostics=fallback_diagnostics,
                 allow_conservative_uncertain=False,
                 group_members=group_members,
+                position_only_approach=position_only_approach,
+                geometry_refinement_completed=geometry_refinement_completed,
+                grasp_corridor_clear=grasp_corridor_clear,
                 _fixed_pad_contact_height_override=float(pz),
                 _contact_mode_override=_contact_mode_override,
+                # A lower contact height creates a fresh goal set. Give that
+                # set its own fair direct sweep even when this fallback was
+                # reached from the higher set's detour replay.
+                # 低位接触高度会生成一组新目标；即使它来自
+                # 高位候选的绕行回放，也必须重新获得公平直达检查。
+                _constrained_direct_sweep=True,
+                risk_mode=risk_mode,
             )
             if diagnostics is not None:
                 diagnostics.update(fallback_diagnostics)
@@ -6656,6 +9682,16 @@ def plan_local_clear_push(
     selected_ik_seed_wrist_roll = selected.ik_seed_wrist_roll
     selected_solution_wrist_roll = selected.solution_wrist_roll
     selected_high_approach_mode = selected.high_approach_mode
+    selected_observed_clearance = selected.observed_clearance
+    root_precontact = auxiliary_root_precontact_risk(
+        mujoco,
+        model,
+        blocker,
+        np.asarray(planned_waypoints[1], dtype=np.float64),
+        np.asarray(planned_waypoints[2], dtype=np.float64),
+        contact_mode,
+        len(push_group),
+    )
     pre = contact - direction * approach_gap
     if len(push_group) > 1:
         lag_bound = float(
@@ -6672,6 +9708,15 @@ def plan_local_clear_push(
             {
                 "blocker": blocker.name,
                 "candidate_directions": len(directions),
+                "direction_generation": direction_generation_diagnostics,
+                "tested_ik_configurations": int(tested_ik_configurations),
+                "ik_budget_policy": "per_direction_fair_cap",
+                "max_ik_per_direction": int(max_ik_per_direction),
+                "ik_attempts_by_direction": {
+                    f"local_{index}": int(count)
+                    for index, count in sorted(direction_ik_counts.items())
+                },
+                "risk_mode": bool(risk_mode),
                 "excluded_edges": sorted(excluded),
                 "selected_edge": edge,
                 "blocked_edges": dict(blocked_summary),
@@ -6679,11 +9724,42 @@ def plan_local_clear_push(
                 "rejection_counts": rejection_counts,
                 "feasible_ik_attempts": feasible_ik_attempts,
                 "best_ik_by_edge": best_ik_by_edge,
+                "platform_rejection_summary": platform_rejection_summary(),
+                "platform_rejection_samples": platform_rejection_samples,
+                "target_rejection_summary": target_rejection_summary(),
+                "target_rejection_samples": target_rejection_samples,
+                "constrained_approach_edge_checks": int(constrained_edge_checks),
+                "constrained_approach_budget_reason": constrained_budget_reason,
+                "constrained_direct_sweep": {
+                    "enabled": bool(_constrained_direct_sweep),
+                    "checked_candidates": int(
+                        constrained_direct_deferred
+                        + int(bool(_constrained_direct_sweep))
+                    ),
+                    "direct_solution": bool(_constrained_direct_sweep),
+                    "fallback": None,
+                },
                 "contact_site": _push_position_site_name(model, contact_mode),
                 "contact_mode": contact_mode,
                 "ik_seed_index": int(selected_ik_seed_index),
                 "ik_seed_wrist_roll": float(selected_ik_seed_wrist_roll),
                 "solution_wrist_roll": float(selected_solution_wrist_roll),
+                "observed_posture_clearance": float(
+                    selected_observed_clearance
+                ),
+                "auxiliary_root_precontact_risk": bool(
+                    root_precontact["risk"]
+                ),
+                "root_first_contact_fraction": root_precontact[
+                    "root_first_contact_fraction"
+                ],
+                "pad_first_contact_fraction": root_precontact[
+                    "pad_first_contact_fraction"
+                ],
+                "root_contact_lead_fraction": root_precontact[
+                    "root_contact_lead_fraction"
+                ],
+                "root_precontact_diagnostics": root_precontact,
                 "high_approach_mode": selected_high_approach_mode,
                 "transit_waypoints": len(planned_transit_waypoints),
                 "transit_waypoint_errors": list(planned_transit_errors),
@@ -6742,7 +9818,13 @@ def plan_local_clear_push(
         above_pre=np.array([pre[0], pre[1], pz + approach_lift]),
         affected_region=affected_region,
         blocked_edges=blocked_summary,
-        strategy="adjacent_group_clear" if len(push_group) > 1 else "local_clear",
+        strategy=(
+            "grasp_corridor_clear"
+            if grasp_corridor_clear
+            else "adjacent_group_clear"
+            if len(push_group) > 1
+            else "local_clear"
+        ),
         shove_distance=shove,
         approach_gap=approach_gap,
         approach_lift=approach_lift,
@@ -6797,6 +9879,7 @@ def plan_local_clear_push(
         ik_seed_index=int(selected_ik_seed_index),
         ik_seed_wrist_roll=float(selected_ik_seed_wrist_roll),
         solution_wrist_roll=float(selected_solution_wrist_roll),
+        risk_mode=bool(risk_mode),
     )
 
 
@@ -6898,6 +9981,7 @@ def plan_target_reveal_push(
     allow_conservative_uncertain: bool = False,
     group_members: tuple[ClutterAABB, ...] | None = None,
     _contact_mode_override: str | None = None,
+    risk_mode: bool = False,
 ) -> PushPlan | None:
     """Plan a short push that reveals, rather than enters, an occlusion shadow.
 
@@ -6911,9 +9995,14 @@ def plan_target_reveal_push(
         group_members: optional adjacent large blockers moved as one group;
             the named ``blocker`` remains the only intended robot contact.
             可选的相邻大型障碍组；机械臂仍只应接触 ``blocker``。
-        _contact_mode_override: internal one-shot root-to-pad retry mode.
-            Public callers must leave it unset. / 仅供爪根失败后的单次爪尖
-            重规划使用；外部调用者必须留空。
+        _contact_mode_override: internal single-mode adapter used by the joint
+            root/pad selector. Public callers must leave it unset so both
+            contact geometries can be planned and compared uniformly. / 联合
+            爪根/爪尖选择器使用的内部单模式参数；外部调用者必须留空。
+        risk_mode: explicit second-tier fallback. It keeps IK and platform
+            containment while relaxing shadow and neighbouring-object
+            clearance. / 显式第二层回退；保留 IK 与平台范围，放宽阴影和
+            邻近物体净空。
 
     Output:
         A guarded ``search_reveal_push`` plan, or ``None`` when all lateral or
@@ -6934,8 +10023,19 @@ def plan_target_reveal_push(
         副作用：可能更新可变输入或运行时对象。
     """
 
-    conservative_proxy_used = False
+    conservative_proxy_used = bool(
+        allow_conservative_uncertain
+        and _is_complete_conservative_push_proxy(blocker)
+    )
     ready, readiness_reason = blocker_push_readiness(blocker)
+    if conservative_proxy_used:
+        # Joint root/pad selection recursively re-enters this planner with the
+        # already validated proxy. Preserve the conservative-mode semantics
+        # instead of treating its intentionally absent occupancy as data loss.
+        # 爪根/爪尖联合选择会用已验证代理递归进入本规划器；
+        # 代理中有意缺少的 occupancy 不得被误判为数据丢失。
+        ready = True
+        readiness_reason = "prevalidated_conservative_raw_bounds"
     if not ready:
         if allow_conservative_uncertain and readiness_reason == "occupancy_uncertain":
             try:
@@ -7024,53 +10124,47 @@ def plan_target_reveal_push(
         len(push_group),
         estimated_height,
     )
+    if (
+        _contact_mode_override is None
+        and len(joint_push_contact_modes(preferred_contact_profile, len(push_group))) > 1
+    ):
+        def plan_contact_mode(
+            mode: str,
+            mode_diagnostics: dict[str, object],
+        ) -> PushPlan | None:
+            """Run the complete reveal planner for one pusher geometry.
+
+            使用一种受力几何运行完整揭露推动规划，并返回独立诊断。
+            """
+
+            return plan_target_reveal_push(
+                mujoco,
+                model,
+                blocker,
+                seed_q,
+                search_hypotheses,
+                clutter=clutter,
+                avoid_clutter=avoid_clutter,
+                diagnostics=mode_diagnostics,
+                allow_conservative_uncertain=allow_conservative_uncertain,
+                group_members=group_members,
+                _contact_mode_override=mode,
+                risk_mode=risk_mode,
+            )
+
+        return select_joint_push_contact_plan(
+            plan_contact_mode,
+            preferred_contact_profile,
+            len(push_group),
+            estimated_height,
+            seed_q,
+            diagnostics,
+        )
     contact_profile = (
         str(_contact_mode_override)
-        if str(_contact_mode_override) in {"fixed_pad", "fixed_root"}
+        if str(_contact_mode_override) in {"fixed_pad", "fixed_finger", "fixed_root"}
         else preferred_contact_profile
     )
-
-    def retry_with_fixed_pad(
-        trigger: str,
-        root_details: dict[str, object],
-    ) -> PushPlan | None:
-        """Rebuild one failed single-blocker reveal search for the fingertip.
-
-        The rejected root trajectory is never reused. The recursive retry
-        regenerates contact height, IK, swept geometry and retreat checks with
-        ``fixed_pad`` geometry. / 不复用已拒绝的爪根轨迹；递归重试会按
-        ``fixed_pad`` 重新生成接触高度、IK、整机扫掠和回撤检查。
-        """
-
-        pad_diagnostics: dict[str, object] = {}
-        pad_plan = plan_target_reveal_push(
-            mujoco,
-            model,
-            blocker,
-            seed_q,
-            search_hypotheses,
-            clutter=clutter,
-            avoid_clutter=avoid_clutter,
-            diagnostics=pad_diagnostics,
-            allow_conservative_uncertain=allow_conservative_uncertain,
-            group_members=group_members,
-            _contact_mode_override="fixed_pad",
-        )
-        if diagnostics is not None:
-            diagnostics.update(pad_diagnostics)
-            diagnostics.update(
-                {
-                    "root_to_pad_fallback": True,
-                    "root_fallback_trigger": trigger,
-                    "root_contact_mode": "fixed_root",
-                    "fallback_contact_mode": "fixed_pad",
-                    "root_rejection_details": root_details,
-                    "fallback_outcome": (
-                        "selected" if pad_plan is not None else "unavailable"
-                    ),
-                }
-            )
-        return pad_plan
 
     if contact_profile == "fixed_root":
         voxel = (
@@ -7096,15 +10190,6 @@ def plan_target_reveal_push(
                 "root_min_height": root_floor,
                 "observed_top_height": root_ceiling,
             }
-            if root_to_pad_fallback_allowed(
-                contact_profile,
-                len(push_group),
-                _contact_mode_override,
-            ):
-                return retry_with_fixed_pad(
-                    "root_contact_surface_too_short",
-                    root_details,
-                )
             if diagnostics is not None:
                 diagnostics.update(
                     {
@@ -7128,6 +10213,8 @@ def plan_target_reveal_push(
     ik_seeds = (
         fixed_root_roll_seed_candidates(model, seed_q)
         if contact_profile == "fixed_root" and len(push_group) == 1
+        else fixed_pad_roll_seed_candidates(model, seed_q)
+        if contact_profile in {"fixed_pad", "fixed_finger"} and len(push_group) == 1
         else push_ik_seed_candidates(model, seed_q)
     )
     variants = _reveal_search_variants(
@@ -7145,11 +10232,19 @@ def plan_target_reveal_push(
         if str(value) in {"push_aligned", "position_only"}
     ) or ("position_only",)
     max_ik_configurations = int(getattr(cfg, "BLOCKER_REVEAL_MAX_IK_CONFIGURATIONS", 192))
+    max_ik_per_direction = min(
+        max_ik_configurations,
+        max(1, int(getattr(cfg, "CLUTTER_PUSH_MAX_IK_PER_DIRECTION", 24))),
+    )
     max_feasible = int(getattr(cfg, "BLOCKER_REVEAL_MAX_FEASIBLE_CANDIDATES", 8))
     grip_target = _push_grip_target(contact_profile)
     tested_ik_configurations = 0
+    direction_ik_counts: dict[int, int] = {
+        int(index): 0 for index in range(len(directions))
+    }
     blocked_edges: dict[str, str] = {}
     rejection_counts: dict[str, dict[str, int]] = {}
+    platform_gates: dict[str, dict[str, object]] = {}
     candidates: list[dict[str, object]] = []
 
     def reject(edge: str, reason: str) -> None:
@@ -7183,15 +10278,20 @@ def plan_target_reveal_push(
     for shove in tuple(float(value) for value in shove_schedule):
         for lateral_fraction, height_fraction, gap, lift, degrees, seed_index in variants:
             for direction_index, dv in enumerate(directions):
-                if tested_ik_configurations >= max_ik_configurations or len(candidates) >= max_feasible:
+                if len(candidates) >= max_feasible:
                     break
                 edge = f"reveal_{direction_index}"
                 translation = dv * shove
-                if not all(
-                    _translated_aabb_on_platform(item, translation)
-                    for item in push_group
-                ):
+                platform_gate = push_platform_safety_gate(push_group, translation)
+                platform_gates[edge] = {
+                    "shove_distance": float(shove),
+                    **platform_gate,
+                }
+                if not bool(platform_gate["nominal_ok"]):
                     reject(edge, "platform_keepout")
+                    continue
+                if not risk_mode and not bool(platform_gate["envelope_ok"]):
+                    reject(edge, "observation_margin_requires_refinement")
                     continue
                 radius = float(abs(dv[0]) * half[0] + abs(dv[1]) * half[1])
                 lateral_axis = np.array([dv[1], -dv[0]], dtype=np.float64)
@@ -7211,12 +10311,15 @@ def plan_target_reveal_push(
                     shove,
                     contact_profile,
                 )
-                if not push_retreats_from_search_shadows(dv, shove, relevant):
+                if (
+                    not risk_mode
+                    and not push_retreats_from_search_shadows(dv, shove, relevant)
+                ):
                     reject(edge, "possible_target_shadow")
                     continue
                 pz = float(height_by_fraction.get(float(height_fraction), contact_heights[0]))
                 if (
-                    contact_profile == "fixed_pad"
+                    contact_profile in {"fixed_pad", "fixed_finger"}
                     and len(push_group) == 1
                     and not conservative_proxy_used
                 ):
@@ -7228,7 +10331,7 @@ def plan_target_reveal_push(
                     )
                 pre = contact - dv * float(gap)
                 corridor = _push_corridor(blocker, pre, contact, end, pz, radius)
-                if avoid_clutter:
+                if avoid_clutter and not risk_mode:
                     other = _corridor_blocker_name(
                         pre,
                         contact,
@@ -7246,10 +10349,12 @@ def plan_target_reveal_push(
                 theta = np.deg2rad(float(degrees))
                 for high_approach_mode in high_approach_modes:
                     if (
-                        tested_ik_configurations >= max_ik_configurations
+                        direction_ik_counts[direction_index]
+                        >= max_ik_per_direction
                         or len(candidates) >= max_feasible
                     ):
                         break
+                    direction_ik_counts[direction_index] += 1
                     tested_ik_configurations += 1
                     waypoints, errors = solve_push_waypoints(
                         mujoco,
@@ -7308,14 +10413,24 @@ def plan_target_reveal_push(
                                 len(push_group),
                             )
                         ),
+                        # ``seed_q`` is the verified scan anchor used by the
+                        # executor. Include anchor -> above in the same
+                        # whole-arm sweep check as the remaining push path.
+                        # ``seed_q`` 是执行器实际使用的已验证扫描锚点；
+                        # 将锚点到高位接近点的路径也纳入整机扫掠检查。
+                        approach_start_q=seed_q,
                         contact_mode=contact_profile,
-                        clutter=clutter,
+                        require_low_precontact_free_run=True,
+                        clutter=([blocker] if risk_mode else clutter),
                         moving_blockers=tuple(push_group),
                         retreat_waypoints=(
                             waypoints[2],
                             waypoints[1],
                             waypoints[0],
-                            np.asarray(eval_shapes.HOME, dtype=float),
+                            # Execution returns to the same verified anchor,
+                            # not necessarily HOME. Audit that exact route.
+                            # 执行后返回同一已验证锚点，而不一定是 HOME。
+                            np.asarray(seed_q, dtype=float),
                         ),
                     )
                     if geometry_reason is not None:
@@ -7324,6 +10439,18 @@ def plan_target_reveal_push(
                             f"{geometry_reason}:{high_approach_mode}",
                         )
                         continue
+                    observed_clearance = observed_push_posture_clearance(
+                        mujoco,
+                        model,
+                        (
+                            np.asarray(waypoints[1], dtype=np.float64),
+                            np.asarray(waypoints[2], dtype=np.float64),
+                        ),
+                        None,
+                        clutter,
+                        blocker.name,
+                        contact_profile,
+                    )
                     joint_travel = float(
                         np.linalg.norm(
                             waypoints[0][:5]
@@ -7372,6 +10499,7 @@ def plan_target_reveal_push(
                             ),
                             "solution_wrist_roll": float(waypoints[-1][4]),
                             "joint_travel": joint_travel,
+                            "observed_clearance": float(observed_clearance),
                             "reveal_score": reveal_score,
                             "high_approach_mode": high_approach_mode,
                             "contact_mode": contact_profile,
@@ -7381,27 +10509,49 @@ def plan_target_reveal_push(
                             ),
                         }
                     )
-            if tested_ik_configurations >= max_ik_configurations or len(candidates) >= max_feasible:
+            if len(candidates) >= max_feasible:
                 break
         if candidates:
             break
     if not candidates:
+        low_observation_margin = any(
+            counts.get("observation_margin_requires_refinement", 0) > 0
+            for counts in rejection_counts.values()
+        )
         root_rejection_details = {
-            "reason": "no_safe_reveal_push_candidate",
+            "reason": (
+                "blocker_geometry_refinement_required"
+                if low_observation_margin
+                else "no_safe_reveal_push_candidate"
+            ),
             "candidate_directions": len(directions),
             "tested_ik_configurations": tested_ik_configurations,
+            "ik_budget_policy": "per_direction_fair_cap",
+            "max_ik_per_direction": int(max_ik_per_direction),
+            "ik_attempts_by_direction": {
+                f"reveal_{index}": int(count)
+                for index, count in sorted(direction_ik_counts.items())
+            },
+            "risk_mode": bool(risk_mode),
             "blocked_edges": dict(blocked_edges),
             "rejection_counts": rejection_counts,
+            "platform_gates": platform_gates,
+            "force_geometry_refinement": bool(low_observation_margin),
+            "geometry_refinement_trigger": (
+                "push_route_observation_margin"
+                if low_observation_margin
+                else None
+            ),
         }
-        if root_to_pad_fallback_allowed(
-            contact_profile,
-            len(push_group),
-            _contact_mode_override,
-        ):
-            return retry_with_fixed_pad(
-                "no_safe_reveal_push_candidate",
-                root_rejection_details,
-            )
+        if low_observation_margin:
+            if diagnostics is not None:
+                diagnostics.update(
+                    {
+                        "blocker": blocker.name,
+                        **root_rejection_details,
+                    }
+                )
+            return None
         if diagnostics is not None:
             diagnostics.update(
                 {
@@ -7416,6 +10566,7 @@ def plan_target_reveal_push(
             item["shove"],
             -item["reveal_score"],
             0 if item["high_approach_mode"] == "push_aligned" else 1,
+            -item["observed_clearance"],
             item["max_error"],
             item["joint_travel"],
             abs(item["lateral_offset"]),
@@ -7435,16 +10586,33 @@ def plan_target_reveal_push(
     pz = float(selected["height"])
     pre = contact - direction * gap
     lag_bound, lag_mode = bounded_push_lag_limit(blocker, float(shove))
+    root_precontact = auxiliary_root_precontact_risk(
+        mujoco,
+        model,
+        blocker,
+        np.asarray(selected["joint_waypoints"][1], dtype=np.float64),
+        np.asarray(selected["joint_waypoints"][2], dtype=np.float64),
+        str(selected["contact_mode"]),
+        len(push_group),
+    )
     if diagnostics is not None:
         diagnostics.update(
             {
                 "blocker": blocker.name,
                 "candidate_directions": len(directions),
                 "tested_ik_configurations": tested_ik_configurations,
+                "ik_budget_policy": "per_direction_fair_cap",
+                "max_ik_per_direction": int(max_ik_per_direction),
+                "ik_attempts_by_direction": {
+                    f"reveal_{index}": int(count)
+                    for index, count in sorted(direction_ik_counts.items())
+                },
+                "risk_mode": bool(risk_mode),
                 "feasible_candidates": len(candidates),
                 "selected_edge": edge,
                 "blocked_edges": dict(blocked_edges),
                 "rejection_counts": rejection_counts,
+                "platform_gates": platform_gates,
                 "contact_site": _push_position_site_name(
                     model,
                     contact_profile,
@@ -7465,6 +10633,22 @@ def plan_target_reveal_push(
                 "solution_wrist_roll": float(
                     selected["solution_wrist_roll"]
                 ),
+                "observed_posture_clearance": float(
+                    selected["observed_clearance"]
+                ),
+                "auxiliary_root_precontact_risk": bool(
+                    root_precontact["risk"]
+                ),
+                "root_first_contact_fraction": root_precontact[
+                    "root_first_contact_fraction"
+                ],
+                "pad_first_contact_fraction": root_precontact[
+                    "pad_first_contact_fraction"
+                ],
+                "root_contact_lead_fraction": root_precontact[
+                    "root_contact_lead_fraction"
+                ],
+                "root_precontact_diagnostics": root_precontact,
                 "joint_travel": float(selected["joint_travel"]),
                 "reveal_score": float(selected["reveal_score"]),
                 "direction": direction.tolist(),
@@ -7519,4 +10703,5 @@ def plan_target_reveal_push(
         ik_seed_index=int(selected["seed_index"]),
         ik_seed_wrist_roll=float(selected["ik_seed_wrist_roll"]),
         solution_wrist_roll=float(selected["solution_wrist_roll"]),
+        risk_mode=bool(risk_mode),
     )

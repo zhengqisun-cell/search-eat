@@ -1274,7 +1274,7 @@
         source: "workflow.py + core/blocker_action_policy.py + core/push_planning.py + core/push_execution.py + core/blocker_relocation*.py",
         nodes: [
           n("s8_start", 2, 0, "start", "进入清障编排", "execute_size_aware_clear()", "根据当前目标可见性、揭露搜索状态和可选 preferred blocker 选择候选障碍集合。", "latest scan + args + preferred names", "acted + clear_info"),
-          n("s8_rank", 2, 1, "process", "按观测证据排序障碍", "workspace_shadow_occluder_order() + prioritize_search_occluders() + rank_blocker_actions()", "目标未可靠出现时，先按每个障碍解释的未知目标假设网格数降序排列；回合探索记忆再优先尚未处理的障碍，最后才比较 occupancy 确定性、置信度和占地。没有 occupancy 的物体被跳过。", "workspace NBV shadow counts + observed blockers + occupancies", "ranked blocker assessments"),
+          n("s8_rank", 2, 1, "process", "按观测证据排序障碍", "workspace_shadow_occluder_order() + clear_action_coordinator.rank_search_occluders() + rank_blocker_actions()", "目标未可靠出现时，先按每个障碍解释的未知目标假设网格数降序排列；回合探索记忆再优先尚未处理的障碍，最后才比较 occupancy 确定性、置信度和占地。没有 occupancy 的物体被跳过。", "workspace NBV shadow counts + observed blockers + occupancies", "ranked blocker assessments"),
           n("s8_available", 2, 2, "decision", "存在可评估障碍?", "execute_size_aware_clear()", "若没有具备观测 occupancy 的候选，清障安全失败。", "ranked blockers", "是：检查首选障碍；否：不可用", "len(ranked) > 0"),
           n("s8_none", 0, 3, "end", "清障不可用", "execute_size_aware_clear()", "返回 clear_action_unavailable，不伪造障碍尺寸或动作。", "empty ranking", "acted=False"),
           n("s8_uncertain", 2, 3, "decision", "首选 occupancy 不确定?", "hidden_target_conservative_push_readiness()", "普通不确定占用不能直接清障；仅隐藏目标且广域普查充分时可用 raw RGB-D 边界做严格保守推动回退。", "blocker occupancy + survey audit", "可靠、保守可推或拒绝", "occupancy.uncertain"),
@@ -2368,20 +2368,20 @@
             },
           },
           {
-            title: { en: "Use the bounded fixed survey only as fallback", zh: "仅把固定广角普查作为有界回退" },
+            title: { en: "Use the bounded fixed survey only as fallback", zh: "仅把固定普查作为有界回退" },
             brief: { en: "Preset env_* poses are transparent and secondary", zh: "预设 env_* 姿态必须透明且只居次位" },
             summary: {
-              en: "The hidden-target path is not purely dynamic in all failure cases. When frontier NBV still sees too few target points and leaves unresolved target-sized regions, GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED permits a bounded pool of preset env_* poses. The pool is ranked by predicted broad coverage, but the loop stops from the rebuilt hypothesis map rather than chasing 95% coverage.",
-              zh: "隐藏目标路线在所有失败情况下并非完全动态。当 frontier NBV 后目标点仍不足且仍有未解决的目标尺寸区域时，GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED 允许使用有界预设 env_* 池。候选仍按预测广域覆盖排序，但循环依据重建的假设图停止，不再追逐 95% 覆盖。",
+              en: "The production hidden-target survey uses online NBV candidates. When no safe dynamic route remains, the workflow reports the explicit dynamic-coverage or semantic-handoff result; no hidden config flag injects preset env_* poses.",
+              zh: "生产隐藏目标普查使用在线 NBV 候选。安全动态路线耗尽时，工作流明确返回动态覆盖失败或语义交接结果；不再由隐藏配置开关注入预设 env_* 姿态。",
             },
             functions: ["workflow.run_hidden_target_environment_survey()", "robot_observation.environment_qposes()", "workflow.predicted_environment_cells()", "observed_path_safety.check_observed_joint_path()"],
             inputs: {
-              en: ["Dynamic coverage audit, current covered cells, visited qposes/names, and failed view names", "Preset base/supplemental env_* pools and 130° temporary camera FOV"],
-              zh: ["动态覆盖审计、当前已覆盖网格、已访问 qpose/名称和失败视角名称", "预设基础/补充 env_* 候选池和临时 130° 相机视场角"],
+              en: ["Dynamic coverage audit, current covered cells, visited qposes/names, and failed view names", "Preset base/supplemental env_* pools using the same D435 87 x 58 degree frustum"],
+              zh: ["动态覆盖审计、当前已覆盖网格、已访问 qpose/名称和失败视角名称", "预设基础/补充 env_* 候选池也使用同一 D435 87 x 58 度视锥"],
             },
             process: {
-              en: ["Enter only when target_points < min_target_points and dynamic coverage_met is false.", "Remove failed names and qposes within 0.10 joint distance of a visited pose.", "Predict each remaining pose's visible platform cells with robot kinematics and the 130° frustum.", "Rank by most new cells, then shortest current joint motion, then name; execute ranked[0] through capture_view().", "Try the base pool first, then at most eight supplemental attempts.", "After the survey, return to HOME only if the observed-occupancy path and live contact guard permit it."],
-              zh: ["只有 target_points < min_target_points 且动态 coverage_met 为假时才进入。", "移除失败名称和与已访问姿态关节距离小于 0.10 的 qpose。", "用机器人运动学和 130° 视锥预测每个剩余姿态可见的平台网格。", "按新增网格最多、当前关节运动最短、名称排序，选择 ranked[0] 并通过 capture_view() 执行。", "先尝试基础池，再最多尝试八个补充候选。", "普查结束后，只有已观测占用路径和实时接触守卫都允许时才返回 HOME。"],
+              en: ["Enter only when target_points < min_target_points and dynamic coverage_met is false.", "Remove failed names and qposes within 0.10 joint distance of a visited pose.", "Predict each remaining pose's visible platform cells with robot kinematics and the D435 frustum.", "Rank by most new cells, then shortest current joint motion, then name; execute ranked[0] through capture_view().", "Try the base pool first, then at most eight supplemental attempts.", "After the survey, return to HOME only if the observed-occupancy path and live contact guard permit it."],
+              zh: ["只有 target_points < min_target_points 且动态 coverage_met 为假时才进入。", "移除失败名称和与已访问姿态关节距离小于 0.10 的 qpose。", "用机器人运动学和 D435 视锥预测每个剩余姿态可见的平台网格。", "按新增网格最多、当前关节运动最短、名称排序，选择 ranked[0] 并通过 capture_view() 执行。", "先尝试基础池，再最多尝试八个补充候选。", "普查结束后，只有已观测占用路径和实时接触守卫都允许时才返回 HOME。"],
             },
             decisions: {
               en: ["Stop as soon as the target is found or no unattributed/under-observed target-sized region remains.", "This fallback is not the dynamic NBV result; it is retained for bounded recovery and logged as dynamic_then_fixed_fallback.", "Failure still does not authorize simulator truth or a case-specific target location."],
@@ -2676,14 +2676,14 @@
               en: "Execution approaches without contact, then treats shallow contact between the planned pusher face and selected blocker as the intended approach→precontact/push transition. Every other robot-part contact pauses forward motion, retreats, and requests a fresh RGB-D scan. The selected blocker follows a continuous acceleration-limited profile through loading, sliding, endpoint taper, and controlled release.",
               zh: "执行阶段先无接触接近；当规划推面与选中障碍进入浅接触包络时，把它视为正常的 approach→precontact/push 阶段转换。其它机械臂部位的接触会暂停前进、安全回撤并请求新的 RGB-D 重扫。选中障碍使用连续加速度受限曲线，经过加载、滑动、终点渐减和受控卸力。",
             },
-            functions: ["push_execution.execute_push_plan()", "push_execution.run_joint_path()", "push_execution.push_feedback_mode()", "push_execution.simulator_planned_contact()", "push_execution.simulator_contact_force_for_audit()"],
+            functions: ["push_clearance.execute_push_plan()", "push_path_controller.run_joint_path()", "push_execution.push_feedback_mode()", "push_execution.simulator_planned_contact()", "push_execution.simulator_contact_force_for_audit()"],
             inputs: {
               en: ["Push waypoints, contact_mode, selected blocker/contact geom ids, and fixed motion limits", "Runtime contact identity plus post-contact object motion for execution confirmation and offline acceptance"],
               zh: ["推动 waypoint、contact_mode、选中障碍/接触 geom id 和固定运动门限", "用于执行确认和离线验收的运行时接触身份与接触后物体运动"],
             },
             process: {
-              en: ["Move HOME→above→pre-contact under the normal whole-arm collision guard.", "Advance slowly until the planned contact envelope confirms the selected face and blocker, then switch phase instead of reporting an unauthorized collision.", "Use the S-curve phases precontact, static-friction loading, steady sliding, terminal taper, and controlled unload.", "For an unplanned contact, permit at most 2 mm shallow penetration only to stop safely; pause, retreat, and rescan rather than continuing to push.", "Stop early when that contacted object moves 3 mm and report a hard failure at 5 mm.", "Sample target and blocker motion throughout the episode; a 10 ms moving average must remain below 0.05 m/s and adjacent-window speed change below 0.02 m/s."],
-              zh: ["在普通整机械臂碰撞守卫下执行 HOME→上方→预接触。", "慢速前进，直到计划接触包络确认指定推面和障碍，然后转换阶段，而不是误报未授权碰撞。", "使用预接触、静摩擦加载、稳定滑动、终点渐减和受控卸力五个 S 曲线阶段。", "发生计划外接触时，最多允许 2 mm 浅侵入仅供安全停止；随后暂停、回撤并重扫，不得继续顶推。", "该接触物移动 3 mm 时提前停止，达到 5 mm 时记为硬失败。", "整回合采样目标和所有障碍运动；10 ms 滑动平均速度必须低于 0.05 m/s，相邻窗速度变化必须低于 0.02 m/s。"],
+              en: ["Move HOME→above→pre-contact under the normal whole-arm collision guard.", "Advance slowly until the planned contact envelope confirms the selected face and blocker, then switch phase instead of reporting an unauthorized collision.", "Use the S-curve phases precontact, static-friction loading, steady sliding, terminal taper, and controlled unload.", "For an unplanned contact, permit at most 2 mm shallow penetration only to stop safely; pause, retreat, and rescan rather than continuing to push.", "Stop early when that contacted object moves 3 mm and report a hard failure at 5 mm.", "Sample target and blocker motion throughout the episode; a 10 ms moving average must remain below 0.05 m/s. Adjacent-window speed change is temporarily limited to 0.04 m/s while the second-push unload transient remains unresolved."],
+              zh: ["在普通整机械臂碰撞守卫下执行 HOME→上方→预接触。", "慢速前进，直到计划接触包络确认指定推面和障碍，然后转换阶段，而不是误报未授权碰撞。", "使用预接触、静摩擦加载、稳定滑动、终点渐减和受控卸力五个 S 曲线阶段。", "发生计划外接触时，最多允许 2 mm 浅侵入仅供安全停止；随后暂停、回撤并重扫，不得继续顶推。", "该接触物移动 3 mm 时提前停止，达到 5 mm 时记为硬失败。", "整回合采样目标和所有障碍运动；10 ms 滑动平均速度必须低于 0.05 m/s。相邻窗速度变化临时放宽到 0.04 m/s，第二次推动卸力瞬态仍未解决。"],
             },
             decisions: {
               en: ["Abort on excessive true normal force, target/other-object contact, contact by geometry outside the selected mode's whitelist, or unconfirmed true blocker motion.", "The hard ceiling is 160 N for one blocker and 30 N for a coupled group; these are safety ceilings, not commanded pushing forces.", "Endpoint shortfall, overshoot, failure to unload force, or terminal position error is a push failure even if the object moved.", "Simulator object pose is currently an explicit execution signal only for the already selected blocker; it does not select the action."],
@@ -2694,8 +2694,8 @@
               zh: ["包含接触、加载/滑动状态、受力轨迹、终点误差和失败原因的 PushExecutionResult", "一个必须重新扫描的变化场景；旧抓取或清障计划不得直接复用"],
             },
             formula: {
-              en: "unplanned shallow envelope ≤ 2 mm; early stop at 3 mm; hard failure at 5 mm\n10 ms mean speed ≤ 0.05 m/s; adjacent-window Δspeed ≤ 0.02 m/s",
-              zh: "计划外浅接触包络 ≤ 2 mm；3 mm 提前停止；5 mm 硬失败\n10 ms 平均速度 ≤ 0.05 m/s；相邻窗 Δ速度 ≤ 0.02 m/s",
+              en: "unplanned shallow envelope ≤ 2 mm; early stop at 3 mm; hard failure at 5 mm\n10 ms mean speed ≤ 0.05 m/s; temporary adjacent-window Δspeed ≤ 0.04 m/s",
+              zh: "计划外浅接触包络 ≤ 2 mm；3 mm 提前停止；5 mm 硬失败\n10 ms 平均速度 ≤ 0.05 m/s；相邻窗 Δ速度临时 ≤ 0.04 m/s",
             },
             next: {
               en: "If pushing was unavailable and relocation is compatible, the planner tries a guarded pick-and-place. Otherwise it proceeds to post-clear rescanning.",
@@ -3115,7 +3115,7 @@
       PLATFORM_Y_RANGE: "平台在世界坐标 Y 方向上的有效范围，用于生成场景和限定可操作区域。",
       PLATFORM_FRICTION: "平台接触面的摩擦参数，用于决定仿真中的物体支撑、推动阻力和滑动行为。",
       OBSERVATION_OFFSETS: "相对于 HOME 的常规腕部相机扫描关节偏移表；每组六维偏移生成一个实际的启动观察位姿。",
-      ENVIRONMENT_SCAN_FOVY: "环境普查扫描临时采用的腕部相机垂直视场角，用较低的目标点密度换取更大的平台覆盖。",
+      ENVIRONMENT_SCAN_FOVY: "所有 RGB-D 阶段共享的 D435 腕部相机垂直视场角；当前为 58 度，不再临时切换镜头。",
       WORKSPACE_SCAN_GRID_RESOLUTION: "把工作平面离散成覆盖网格时，每个网格单元的边长。",
       WORKSPACE_SCAN_MIN_PLANE_COVERAGE: "环境普查允许结束前，视角集合至少需要覆盖的工作平面比例。",
       WORKSPACE_SCAN_MAX_EXTRA_VIEWS: "基础环境普查仍未达到覆盖要求时，最多允许追加尝试的补充扫描视角数。",

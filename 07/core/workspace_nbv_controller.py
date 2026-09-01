@@ -63,6 +63,11 @@ class WorkspaceNBVRequest:
         scan_policy: workflow handoff policy, currently ``dynamic_only``.
         backend_name: stable backend name written to the audit.
         bootstrap_view_count: number of views captured before dynamic NBV.
+        requested_max_views: optional CLI request that may raise, but never
+            silently lower, the camera-specific workspace survey default.
+
+        requested_max_views：可选的命令行上调值。它可增加工作区
+            扫描次数，但不会悄悄降低相机对应的默认预算。
 
     Output / 输出:
         Immutable request consumed by ``run_workspace_survey``.
@@ -73,6 +78,7 @@ class WorkspaceNBVRequest:
     scan_policy: str
     backend_name: str
     bootstrap_view_count: int
+    requested_max_views: int = 0
 
 
 @dataclass
@@ -123,6 +129,231 @@ class _SurveyState:
     low_gain_count: int = 0
     dynamic_index: int = 0
     stop_reason: str = "view_budget_exhausted"
+
+
+def _view_supports_platform_edge(
+    observed_cells: set[int],
+    outside_cells: set[int],
+    edge: Mapping[str, object],
+    grid_centers: np.ndarray,
+    resolution: float,
+) -> bool:
+    """Return whether one RGB-D view directly supports one final edge line.
+
+    Inputs / 输入:
+        observed_cells: platform-top cells measured in this view.
+        outside_cells: cells measured beyond the platform in this view.
+        edge: one final observed edge line from platform reconstruction.
+        grid_centers/resolution: public exploration-grid geometry.
+
+    Output / 输出:
+        ``True`` only when this view contains nearby platform and outside
+        evidence with overlapping tangential spans. This audit calculation
+        never changes NBV ranking or stopping.
+
+        只有同一视角同时看到边缘内侧台面和外侧非台面网格时才返回
+        ``True``；它只用于结果审计，不参与 NBV 决策。
+    """
+
+    normal = np.asarray(edge.get("normal_xy", ()), dtype=np.float64).reshape(-1)
+    if normal.size != 2 or not observed_cells or not outside_cells:
+        return False
+    norm = float(np.linalg.norm(normal))
+    if norm <= 1e-9:
+        return False
+    normal = normal / norm
+    offset = float(edge.get("offset", 0.0)) / norm
+    tangent = np.array([-normal[1], normal[0]], dtype=np.float64)
+    tolerance = max(float(resolution) * 1.75, 1e-6)
+
+    observed_xy = grid_centers[
+        np.fromiter(sorted(observed_cells), dtype=np.int64)
+    ]
+    outside_xy = grid_centers[
+        np.fromiter(sorted(outside_cells), dtype=np.int64)
+    ]
+    observed_signed = observed_xy @ normal - offset
+    outside_signed = outside_xy @ normal - offset
+    observed_near = observed_xy[
+        (observed_signed >= -2.25 * tolerance)
+        & (observed_signed <= 0.75 * tolerance)
+    ]
+    outside_near = outside_xy[
+        (outside_signed >= -0.75 * tolerance)
+        & (outside_signed <= 2.25 * tolerance)
+    ]
+    if not len(observed_near) or not len(outside_near):
+        return False
+    observed_t = observed_near @ tangent
+    outside_t = outside_near @ tangent
+    return bool(
+        min(float(observed_t.max()), float(outside_t.max()))
+        + 2.0 * tolerance
+        >= max(float(observed_t.min()), float(outside_t.min()))
+    )
+
+
+def _build_view_coverage_audit(
+    view_outputs: Sequence[Mapping[str, object]],
+    final_state: workspace_nbv.WorkspaceCoverageState,
+) -> dict[str, object]:
+    """Attribute measured platform cells and final edges to camera views.
+
+    Inputs / 输入:
+        view_outputs: exact RGB-D records captured during this survey.
+        final_state: fused, observation-only workspace coverage state.
+
+    Output / 输出:
+        JSON-safe grid metadata, final belief cell sets, edge lines, and one
+        record per captured view. Each record distinguishes newly resolved
+        cells from cells already explained by older views and lists the final
+        platform edges directly supported by that view.
+
+        返回可直接写入 JSON 的网格、最终信念、边缘与逐视角归属。
+        “新增”指该视角首次解释的网格，“重叠”指旧视角已解释的网格。
+    """
+
+    grid_centers, grid_shape = clutter_perception.workplane_grid()
+    resolution = float(
+        getattr(final_state, "resolution", cfg.WORKPLANE_GRID_RESOLUTION)
+    )
+    edge_lines = [
+        dict(edge)
+        for edge in getattr(final_state, "observed_platform_edge_lines", ())
+    ]
+    edge_ids = [f"E{index + 1}" for index in range(len(edge_lines))]
+    seen_observed: set[int] = set()
+    seen_resolved: set[int] = set()
+    seen_edges: set[str] = set()
+    records: list[dict[str, object]] = []
+
+    for index, view in enumerate(view_outputs):
+        evidence = view.get("platform_view_evidence")
+        if evidence is None or not hasattr(evidence, "observed_cells"):
+            continue
+        observed = {int(cell) for cell in evidence.observed_cells}
+        outside = {int(cell) for cell in evidence.outside_cells}
+        resolved = {int(cell) for cell in evidence.resolved_cells}
+        open_cells = {int(cell) for cell in evidence.open_cells}
+        new_observed = observed - seen_observed
+        repeated_observed = observed & seen_observed
+        new_resolved = resolved - seen_resolved
+        repeated_resolved = resolved & seen_resolved
+        detected_edges = {
+            edge_id
+            for edge_id, edge in zip(edge_ids, edge_lines)
+            if _view_supports_platform_edge(
+                observed,
+                outside,
+                edge,
+                grid_centers,
+                resolution,
+            )
+        }
+        new_edges = detected_edges - seen_edges
+        repeated_edges = detected_edges & seen_edges
+        resolved_count = len(resolved)
+        records.append(
+            {
+                "index": int(index),
+                "name": str(view.get("name", f"view_{index}")),
+                "mode": str(view.get("mode", "unknown")),
+                "view_reason": str(view.get("view_reason", "")),
+                "camera_fovy": (
+                    float(view["camera_fovy"])
+                    if view.get("camera_fovy") is not None
+                    else None
+                ),
+                "camera_position": (
+                    np.asarray(view["camera_position"], dtype=np.float64)
+                    .reshape(3)
+                    .tolist()
+                    if view.get("camera_position") is not None
+                    else None
+                ),
+                "qpos": (
+                    np.asarray(view["qpos"], dtype=np.float64).reshape(-1).tolist()
+                    if view.get("qpos") is not None
+                    else None
+                ),
+                "observed_cells": sorted(observed),
+                "outside_cells": sorted(outside),
+                "resolved_cells": sorted(resolved),
+                "open_cells": sorted(open_cells),
+                "new_observed_cells": sorted(new_observed),
+                "repeated_observed_cells": sorted(repeated_observed),
+                "new_resolved_cells": sorted(new_resolved),
+                "repeated_resolved_cells": sorted(repeated_resolved),
+                "resolved_overlap_ratio": (
+                    float(len(repeated_resolved) / resolved_count)
+                    if resolved_count
+                    else 0.0
+                ),
+                "detected_edge_ids": sorted(detected_edges),
+                "new_edge_ids": sorted(new_edges),
+                "repeated_edge_ids": sorted(repeated_edges),
+                "target_points": int(
+                    len(np.asarray(view.get("target_points", ())))
+                ),
+                "clutter_names": sorted(
+                    str(item.name) for item in view.get("clutter", ())
+                ),
+            }
+        )
+        seen_observed.update(observed)
+        seen_resolved.update(resolved)
+        seen_edges.update(detected_edges)
+
+    return {
+        "schema_version": 1,
+        "camera_model": {
+            "name": "RealSense D435 depth",
+            "vertical_fov_degrees": float(cfg.RGBD_CAMERA_FOVY),
+            "nominal_horizontal_fov_degrees": 87.0,
+            "image_width": int(cfg.RGBD_WIDTH),
+            "image_height": int(cfg.RGBD_HEIGHT),
+        },
+        "grid_shape": [int(grid_shape[0]), int(grid_shape[1])],
+        "grid_resolution": resolution,
+        "grid_x_range": [
+            float(cfg.WORKPLANE_DISCOVERY_X_RANGE[0]),
+            float(cfg.WORKPLANE_DISCOVERY_X_RANGE[1]),
+        ],
+        "grid_y_range": [
+            float(cfg.WORKPLANE_DISCOVERY_Y_RANGE[0]),
+            float(cfg.WORKPLANE_DISCOVERY_Y_RANGE[1]),
+        ],
+        "platform_plane_z": getattr(final_state, "platform_plane_z", None),
+        "final_cells": {
+            "platform_domain": sorted(
+                getattr(final_state, "platform_domain_cells", ())
+            ),
+            "observed_platform": sorted(
+                getattr(final_state, "observed_plane_cells", ())
+            ),
+            "obstacle_footprint": sorted(
+                getattr(final_state, "obstacle_footprint_cells", ())
+            ),
+            "unknown": sorted(getattr(final_state, "unknown_cells", ())),
+            "outside_platform": sorted(
+                getattr(final_state, "outside_platform_cells", ())
+            ),
+            "unattributed_target_hypothesis": sorted(
+                getattr(final_state, "unattributed_target_hypothesis_cells", ())
+            ),
+            "unverified_shadow": sorted(
+                getattr(final_state, "unverified_shadow_hypothesis_cells", ())
+            ),
+            "resolved_shadow": sorted(
+                getattr(final_state, "resolved_shadow_hypothesis_cells", ())
+            ),
+        },
+        "edges": [
+            {"id": edge_id, **edge}
+            for edge_id, edge in zip(edge_ids, edge_lines)
+        ],
+        "views": records,
+    }
 
 
 def _merged_scan(
@@ -344,23 +575,44 @@ def _finalize_survey(
         }
     )
     survey_gate = nbv_policy.evaluate_workspace_survey(
-        coverage_ratio=final_state.accounted_coverage_ratio,
+        coverage_ratio=final_state.free_space_coverage_ratio,
         successful_views=final_state.successful_distinct_views,
         coverage_goal=coverage_goal,
         minimum_views=minimum_views,
         semantic_coverage_floor=float(cfg.NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR),
         semantic_minimum_views=int(cfg.NBV_SEMANTIC_SHADOW_MIN_VIEWS),
-        unresolved_target_regions=len(final_state.search_priority_cells),
+        unresolved_target_regions=int(final_state.unresolved_target_regions),
         unattributed_target_regions=int(final_state.unattributed_target_regions),
         likely_occluders=final_state.likely_occluders,
         blocked_open_frontier=bool(state.blocked_view_occluders),
         safe_candidates_exhausted=safe_candidates_exhausted,
+        platform_boundary_complete=bool(
+            getattr(final_state, "platform_boundary_complete", True)
+        ),
+        platform_boundary_inferred=bool(
+            getattr(final_state, "platform_boundary_inferred", False)
+        ),
+        platform_boundary_inference_confidence=float(
+            getattr(
+                final_state,
+                "platform_boundary_inference_confidence",
+                0.0,
+            )
+        ),
+        platform_boundary_inference_min_confidence=float(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_MIN_CONFIDENCE
+        ),
+        target_evidence_sufficient=bool(
+            final_state.target_detected
+            and final_state.target_search_complete
+            and final_state.target_search_reason == "target_evidence_sufficient"
+        ),
     )
     stop_reason = state.stop_reason
     if survey_gate.ready_for_physical_action:
         stop_reason = survey_gate.reason
     elif request.scan_policy == "dynamic_only":
-        stop_reason = "dynamic_coverage_unreachable"
+        stop_reason = survey_gate.reason
     elapsed = float(time.perf_counter() - survey_started_at)
     result = {
         "enabled": True,
@@ -371,10 +623,12 @@ def _finalize_survey(
         "coverage_met": survey_gate.ready_for_physical_action,
         "survey_ready": survey_gate.ready_for_physical_action,
         "full_coverage_met": survey_gate.full_coverage_met,
+        "semantic_target_ready": survey_gate.semantic_target_ready,
         "semantic_shadow_ready": survey_gate.semantic_shadow_ready,
         "survey_gate_reason": survey_gate.reason,
         "coverage_ratio": final_state.accounted_coverage_ratio,
         "plane_coverage_ratio": final_state.plane_coverage_ratio,
+        "free_space_coverage_ratio": final_state.free_space_coverage_ratio,
         "successful_views": final_state.successful_distinct_views,
         "successful_dynamic_views": len(state.successful_names),
         "minimum_dynamic_views": minimum_views,
@@ -384,7 +638,8 @@ def _finalize_survey(
         "target_detected": final_state.target_detected,
         "target_search_complete": final_state.target_search_complete,
         "target_search_reason": final_state.target_search_reason,
-        "unresolved_target_regions": len(final_state.search_priority_cells),
+        "target_hypothesis_regions": int(final_state.target_hypothesis_regions),
+        "unresolved_target_regions": int(final_state.unresolved_target_regions),
         "unattributed_target_regions": int(final_state.unattributed_target_regions),
         "likely_occluders": [
             {"name": name, "hypothesis_cells": count}
@@ -392,6 +647,60 @@ def _finalize_survey(
         ],
         "blocked_open_frontier": bool(state.blocked_view_occluders),
         "safe_candidates_exhausted": safe_candidates_exhausted,
+        "platform_boundary_complete": bool(
+            getattr(final_state, "platform_boundary_complete", True)
+        ),
+        "platform_boundary_inferred": bool(
+            getattr(final_state, "platform_boundary_inferred", False)
+        ),
+        "platform_boundary_inference_confidence": float(
+            getattr(
+                final_state,
+                "platform_boundary_inference_confidence",
+                0.0,
+            )
+        ),
+        "platform_boundary_inference_threshold": float(
+            cfg.PLATFORM_BOUNDARY_INFERENCE_MIN_CONFIDENCE
+        ),
+        "platform_domain_cells": len(
+            getattr(final_state, "platform_domain_cells", ())
+        ),
+        "pending_platform_frontier_cells": len(
+            getattr(final_state, "open_workplane_boundary_cells", ())
+        ),
+        "observed_platform_bounds_xy": getattr(
+            final_state, "observed_platform_bounds_xy", None
+        ),
+        "inferred_platform_bounds_xy": getattr(
+            final_state, "inferred_platform_bounds_xy", None
+        ),
+        "observed_platform_edge_sides": list(
+            getattr(final_state, "observed_platform_edge_sides", ())
+        ),
+        "observed_platform_edge_count": len(
+            getattr(final_state, "observed_platform_edge_lines", ())
+        ),
+        "observed_platform_edge_lines": list(
+            getattr(final_state, "observed_platform_edge_lines", ())
+        ),
+        "view_coverage_audit": _build_view_coverage_audit(
+            runtime.view_outputs,
+            final_state,
+        ),
+        "inferred_platform_polygon_xy": getattr(
+            final_state, "inferred_platform_polygon_xy", None
+        ),
+        "platform_boundary_missing_ratio": float(
+            final_scan.get("platform_boundary_missing_ratio", 1.0)
+        ),
+        "platform_boundary_inference_reason": str(
+            final_scan.get(
+                "platform_boundary_inference_reason",
+                "insufficient_evidence",
+            )
+        ),
+        "platform_plane_z": getattr(final_state, "platform_plane_z", None),
         "view_blockers": sorted(
             state.blocked_view_occluders,
             key=lambda name: (-state.blocked_view_occluders[name], name),
@@ -412,15 +721,40 @@ def _finalize_survey(
     runtime.log_stage(
         "workspace nbv summary",
         {
-            "coverage": f"{result['coverage_ratio']:.3f}",
+            "accounted": f"{result['coverage_ratio']:.3f}",
             "plane": f"{result['plane_coverage_ratio']:.3f}",
+            "free": f"{result['free_space_coverage_ratio']:.3f}",
             "target_found": final_state.target_detected,
-            "target_regions": len(final_state.search_priority_cells),
+            "target_regions": int(final_state.unresolved_target_regions),
             "search_reason": final_state.target_search_reason,
             "views": len(state.successful_names),
             "stop": stop_reason,
             "full_coverage": survey_gate.full_coverage_met,
+            "target_ready": survey_gate.semantic_target_ready,
             "shadow_ready": survey_gate.semantic_shadow_ready,
+            "platform_boundary": bool(
+                getattr(final_state, "platform_boundary_complete", True)
+            ),
+            "platform_edges": len(
+                getattr(final_state, "observed_platform_edge_lines", ())
+            ),
+            "platform_boundary_inferred": bool(
+                getattr(final_state, "platform_boundary_inferred", False)
+            ),
+            "platform_inference_confidence": f"{float(getattr(final_state, 'platform_boundary_inference_confidence', 0.0)):.3f}",
+            "platform_missing_ratio": f"{float(final_scan.get('platform_boundary_missing_ratio', 1.0)):.3f}",
+            "platform_inference_reason": str(
+                final_scan.get(
+                    "platform_boundary_inference_reason",
+                    "insufficient_evidence",
+                )
+            ),
+            "platform_cells": len(
+                getattr(final_state, "platform_domain_cells", ())
+            ),
+            "platform_frontier": len(
+                getattr(final_state, "open_workplane_boundary_cells", ())
+            ),
         },
     )
     return result
@@ -452,9 +786,12 @@ def run_workspace_survey(
     roadmap = workspace_nbv.WorkspaceRoadmapMemory()
     roadmap.record(np.asarray(runtime.data.qpos[:6], dtype=np.float64))
     state = _SurveyState([], [], {}, roadmap)
-    coverage_goal = float(cfg.GLOBAL_ACCOUNTED_COVERAGE_GOAL)
+    coverage_goal = float(cfg.GLOBAL_FREE_SPACE_COVERAGE_GOAL)
     minimum_views = max(1, int(cfg.GLOBAL_MIN_DISTINCT_VIEWS))
-    max_views = max(0, int(cfg.GLOBAL_VIEW_MAX_VIEWS))
+    max_views = _workspace_view_budget(
+        float(cfg.ENVIRONMENT_SCAN_FOVY),
+        requested_views=int(request.requested_max_views),
+    )
     planning_attempt_limit = max(1, max_views) * 4
 
     while (
@@ -467,11 +804,19 @@ def run_workspace_survey(
             scene_epoch=request.scene_epoch,
             min_target_points=request.min_target_points,
         )
+        target_regions_resolved = bool(
+            int(coverage_before.unresolved_target_regions) == 0
+            and int(coverage_before.unattributed_target_regions) == 0
+        )
         if (
-            coverage_before.accounted_coverage_ratio >= coverage_goal
-            and coverage_before.successful_distinct_views >= minimum_views
+            coverage_before.free_space_coverage_ratio >= coverage_goal
+            and target_regions_resolved
+            and bool(
+                getattr(coverage_before, "platform_boundary_complete", True)
+                or getattr(coverage_before, "platform_boundary_inferred", False)
+            )
         ):
-            state.stop_reason = "accounted_coverage_reached"
+            state.stop_reason = "free_space_coverage_resolved"
             break
         decision = workspace_nbv.plan_next_workspace_view(
             runtime.mujoco,
@@ -483,6 +828,8 @@ def run_workspace_survey(
             {str(view.get("name", "")) for view in runtime.view_outputs}
             | runtime.failed_names,
             route_policy="safe_roadmap",
+            verified_route_prefixes=state.roadmap.verified_backtrack_prefixes,
+            observed_qposes=runtime.visited_qposes,
         )
         decision_record = {
             "index": state.dynamic_index,
@@ -566,10 +913,22 @@ def run_workspace_survey(
                 "resolved_target_regions": actual_search_gain,
                 "remaining_target_regions": len(coverage_after.search_priority_cells),
                 "accounted": f"{coverage_after.accounted_coverage_ratio:.3f}",
+                "free": f"{coverage_after.free_space_coverage_ratio:.3f}",
                 "unknown": len(coverage_after.unknown_cells),
                 "planning_s": f"{decision.planning_time_s:.3f}",
+                "cartesian_tested": decision.cartesian_candidates_tested,
+                "joint_tested": decision.joint_candidates_tested,
+                "ik_cache_hits": int(getattr(decision, "ik_cache_hits", 0)),
+                "route_cache_hits": int(getattr(decision, "route_cache_hits", 0)),
+                "visibility_cache_hits": int(
+                    getattr(decision, "visibility_cache_hits", 0)
+                ),
                 "route": candidate.route_mode,
                 "route_cost": f"{candidate.route_cost:.3f}",
+                "boundary_cells": candidate.predicted_boundary_cells,
+                "camera_diversity": f"{candidate.camera_diversity:.3f}",
+                "joint_step": f"{candidate.joint_step_distance:.3f}",
+                "small_step_penalty": f"{candidate.small_step_penalty:.3f}",
                 "captured": view_captured,
             },
         )
@@ -606,19 +965,12 @@ def run_workspace_survey(
                 continue
         state.dynamic_index += 1
 
-    # Return edge by edge to the verified survey root before physical action.
-    # 转入物理动作前，沿已验证边逐层回到扫描根节点。
+    # A successful survey hands off at its latest verified camera pose. Branch
+    # exhaustion and low-gain recovery already backtrack edge by edge above;
+    # repeating that operation here would turn HOME into a mandatory transit.
+    # 成功普查在最新已验证相机姿态直接交接。候选耗尽和低收益分支已在上方
+    # 按真实路线边回退；此处不再重复回到根节点，避免把 HOME 变成固定中转。
     recovery_records: list[dict[str, object]] = []
-    while state.roadmap.parent is not None:
-        recovery_audit: dict[str, object] = {}
-        recovery_records.append(recovery_audit)
-        if not _backtrack_one_node(
-            runtime,
-            state,
-            recovery_audit,
-            next_action="handoff_to_next_stage",
-        ):
-            break
 
     return _finalize_survey(
         runtime,
@@ -629,3 +981,33 @@ def run_workspace_survey(
         minimum_views=minimum_views,
         recovery_records=recovery_records,
     )
+
+
+def _workspace_view_budget(
+    vertical_fov_degrees: float,
+    *,
+    requested_views: int = 0,
+) -> int:
+    """Return the successful-view budget for the configured camera FOV.
+
+    Wide-camera behavior remains frozen at ``GLOBAL_VIEW_MAX_VIEWS``. A
+    D435-like narrow camera receives the independent eight-view default. A
+    positive episode request may raise that default, but cannot lower it.
+
+    宽视场保持原预算；D435 类窄视场默认使用 8 次成功观察。
+    回合级正数请求可以上调该默认值，但不能将它降低。
+    """
+
+    narrow_view = bool(
+        float(vertical_fov_degrees)
+        <= float(cfg.GLOBAL_VIEW_NARROW_FOVY_THRESHOLD)
+    )
+    camera_default = max(
+        0,
+        int(
+            cfg.GLOBAL_VIEW_NARROW_MAX_VIEWS
+            if narrow_view
+            else cfg.GLOBAL_VIEW_MAX_VIEWS
+        ),
+    )
+    return max(camera_default, max(0, int(requested_views)))

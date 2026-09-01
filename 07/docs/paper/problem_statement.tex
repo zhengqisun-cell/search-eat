@@ -1,116 +1,73 @@
+\clearpage
+
 \section{Problem Statement}
 \label{sec:problem-statement}
 
-We consider a cluttered tabletop scene containing one designated target and an
-unknown arrangement of movable non-target objects. An SO-101 manipulator uses
-a wrist-mounted RGB-D camera and a parallel-jaw gripper to observe and interact
-with the scene. Because the target and nearby free space may be occluded, the
-robot may need to acquire additional views or move an obstructing object before
-attempting the final grasp.
+We consider a five-degree-of-freedom robotic manipulator equipped with a
+wrist-mounted RGB-D camera and a parallel-jaw gripper. The task is to retrieve
+a unique target \(x_T\) from an initially unknown, cluttered tabletop, where
+the target may be partially visible or completely hidden. The robot may
+acquire additional viewpoints or move non-target objects that obstruct target
+observation or grasping. We assume a rigid, stationary platform and rigid,
+platform-supported objects with simple geometric shapes. Robot-model and
+camera-calibration errors are assumed to remain within the safety clearance
+reserved during planning.
 
-\subsection{Available Information}
-
-At time \(t\), the system may use the following information:
-
-\begin{itemize}
-  \item current and historical RGB images, depth images, and target,
-  non-target, and platform segmentation;
-  \item camera poses, robot joint state, calibrated kinematics and collision
-  geometry, joint limits, and fixed platform bounds;
-  \item a task-level target prior, supplied before the episode, that identifies
-  the designated target class and gives a coarse admissible physical-size
-  interval;
-  \item point clouds, observed occupancy, visible free space, occlusion
-  evidence, and uncertainty derived from the RGB-D observation history;
-  \item executed actions, visited views, and the measured contribution of each
-  view;
-  \item tracking error and calibrated joint-effort or motor-current residuals
-  during physical interaction; in the present MuJoCo evaluation only, a
-  disclosed privileged execution adapter may instead read selected-contact
-  identity, normal contact force, and selected-blocker displacement.
-\end{itemize}
-
-We denote this static prior by
+Given a natural-language target name \(q\), an external grounding module
+provides the target specification
 \begin{equation}
-  p_T = \bigl(\ell_T,
-  [\underline{\mathbf{s}}_T,\overline{\mathbf{s}}_T]\bigr),
+  p_T = \bigl(q,[\underline{\mathbf{s}}_T,
+  \overline{\mathbf{s}}_T]\bigr),
 \end{equation}
-where \(\ell_T\) is the target identity or class and the interval gives coarse
-three-dimensional extent bounds. The prior is part of the task specification;
-it does not contain the target's exact instance dimensions, orientation, pose,
-or location.
-
-Let \(o_t\) collect the time-varying robot-observable quantities and let
+where the two vectors are coarse lower and upper bounds on the target's
+length, width, and height. Grounding itself is outside the scope of this work.
+Let \(H_t\) denote the history of wrist-camera RGB-D observations, measured
+joint states and torques, and executed actions up to time \(t\). From
+\((H_t,p_T)\), the controller maintains an object-level map
 \begin{equation}
-  H_t = \{o_0,a_0,o_1,a_1,\ldots,o_t\}
+  \mathcal{M}^{\mathrm{obj}}_t
+  = \{x_i=(\mathcal{P}_i,\ell_i)\}_{i=1}^{N_t},
 \end{equation}
-denote the available history. The nominal controller may derive geometric
-beliefs from \((H_t,p_T)\), but it may not use hidden object poses, complete
-unobserved geometry, true mass or friction, counterfactual simulator rollouts,
-scene-specific scripts, or offline labels. The privileged simulator adapter is
-strictly below nominal action selection: it cannot generate a view, rank a
-blocker, select a push face or direction, or set push distance. It may confirm
-the planned contact, regulate an already selected push, stop unsafe execution,
-and report whether the selected blocker truly moved.
-
-\subsection{Assumptions}
-
-The formulation adopts the following assumptions:
-
-\begin{enumerate}
-  \item The robot model, camera calibration, platform geometry, and coordinate
-  transformations are known with sufficient accuracy.
-  \item The target and obstacles are rigid, platform-supported objects with
-  simple geometric shapes. The true target extent lies within the declared
-  interval in \(p_T\), and the designated target is graspable and liftable by
-  the parallel-jaw gripper.
-  \item Target, non-target, and platform segmentation are available, and valid
-  depth measurements can be transformed into the robot frame. Unobserved space
-  remains unknown rather than being treated as free.
-  \item New RGB-D observations are available after camera motion and physical
-  interaction, so every scene modification can be followed by replanning.
-  \item Execution feedback is synchronized with robot state. The present
-  evaluation assumes privileged MuJoCo contact and selected-blocker motion
-  truth for push execution; the retained current-residual adapter is not the
-  evaluated default. Transfer to a physical robot therefore requires a
-  separately validated force/current and object-motion observer.
-\end{enumerate}
-
-\subsection{Target Problem}
-
-The available action set is
+where \(\mathcal{P}_i\subset\mathbb{R}^3\) is an observed object point cloud
+and \(\ell_i\in\{\mathrm{target},\mathrm{non\text{-}target}\}\) is its
+estimated task label. A volumetric map \(\mathcal{M}^{\mathrm{vol}}_t\)
+represents observed free, occupied, and unobserved space. Together these maps
+form the scene belief
 \begin{equation}
-  \begin{aligned}
-    \mathcal{A}
-    &=
-    \mathcal{A}_{\mathrm{view}}
-    \cup
-    \mathcal{A}_{\mathrm{push}}
-    \cup
-    \mathcal{A}_{\mathrm{relocate}}
-    \\
-    &\quad\cup
-    \mathcal{A}_{\mathrm{grasp}}
-    \cup
-    \{\mathrm{stop\text{-}failure}\}.
-  \end{aligned}
+  b_t = \bigl(\mathcal{M}^{\mathrm{obj}}_t,
+  \mathcal{M}^{\mathrm{vol}}_t\bigr).
 \end{equation}
-The problem is to construct a policy
-\begin{equation}
-  a_t = \pi(H_t,p_T;\theta), \qquad a_t \in \mathcal{A},
-\end{equation}
-that selects informative and executable views, performs only necessary local
-clearing, and finally grasps the target using the least practical sensing and
-manipulation effort. A successful episode requires a stable target lift with
-bilateral finger support, no unplanned non-target disturbance, no hard safety
-or runtime failure, and compliance with finite view, clearing, and grasp
-budgets. When no safe action remains, the required outcome is an explicit safe
-failure rather than a nominal action selected from unobserved or privileged
-scene state. Privileged simulator feedback may only regulate an action that
-was already selected from the observation-derived belief.
+Online planning uses only information derived from \(p_T\), \(H_t\), the
+calibrated robot model, camera calibration, collision geometry, and joint
+limits; hidden simulator scene states are unavailable to the planner.
 
-\noindent\textbf{In summary, the problem addressed in this work is to enable
-an SO-101 manipulator, using wrist-camera observations as the sole
-exteroceptive scene information for high-level decision making, to clear
-necessary obstacles and grasp a designated target in a complex cluttered
-environment.}
+At each step, a feedback policy selects an action from
+\begin{equation}
+  \mathcal{A}
+  = \mathcal{A}_{\mathrm{view}}
+  \cup \mathcal{A}_{\mathrm{push}}
+  \cup \mathcal{A}_{\mathrm{grasp}},
+\end{equation}
+where grasp actions include both blocker relocation and target retrieval.
+The admissible set \(\mathcal{A}_{\mathrm{adm}}(b_t)\subseteq\mathcal{A}\)
+contains actions that satisfy joint-limit, reachability, clearance, and
+collision checks. Clearing actions operate only on target-relevant blockers
+and must not cause unplanned contact with or motion of other scene objects.
+The task succeeds when the robot stably lifts \(x_T\), and terminates safely
+when no admissible action remains or an applicable action budget is exhausted.
+Among successful policies satisfying these constraints, the objective is
+\begin{equation}
+  \pi^{*}
+  = \arg\min_{\pi\in\Pi_{\mathrm{success}}}
+  \left(w_a N_{\mathrm{act}}(\pi)+w_t T_{\mathrm{plan}}(\pi)\right),
+\end{equation}
+where \(N_{\mathrm{act}}\) is the number of executed actions,
+\(T_{\mathrm{plan}}\) is the accumulated online planning time, and
+\(w_a,w_t>0\) are their weights.
+
+\begin{problem}[Efficient Wrist-Camera Retrieval in Clutter]
+Given \(p_T\) and \(H_t\), find a minimum-cost feedback policy that locates
+\(x_T\), clears the target-relevant obstacles required to provide a feasible
+grasping workspace, and stably retrieves the target while satisfying the
+execution constraints above.
+\end{problem}

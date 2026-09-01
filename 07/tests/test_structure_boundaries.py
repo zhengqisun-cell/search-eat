@@ -11,6 +11,7 @@ Outputs:
 from __future__ import annotations
 
 import ast
+import inspect
 import unittest
 from pathlib import Path
 import sys
@@ -24,8 +25,43 @@ import workflow
 
 
 class StructureBoundaryTests(unittest.TestCase):
-    def test_push_execution_is_split_without_breaking_legacy_imports(self) -> None:
-        """Require focused implementations behind the stable push interface."""
+    def test_core_module_import_graph_is_acyclic(self) -> None:
+        """Keep core module ownership one-way. / 保持核心模块依赖单向。"""
+
+        module_paths = {
+            path.stem: path for path in (ROOT_07 / "core").glob("*.py")
+        }
+        graph: dict[str, set[str]] = {name: set() for name in module_paths}
+        for name, path in module_paths.items():
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    candidates = [alias.name.split(".")[-1] for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    candidates = [node.module.split(".")[-1]]
+                else:
+                    continue
+                graph[name].update(
+                    candidate for candidate in candidates if candidate in module_paths
+                )
+
+        cycles: list[str] = []
+        for origin in graph:
+            pending = list(graph[origin])
+            visited: set[str] = set()
+            while pending:
+                current = pending.pop()
+                if current == origin:
+                    cycles.append(origin)
+                    break
+                if current in visited:
+                    continue
+                visited.add(current)
+                pending.extend(graph[current])
+        self.assertEqual([], cycles, "Core import cycles")
+
+    def test_push_execution_is_split_behind_one_stable_interface(self) -> None:
+        """Require focused implementations without duplicate execution entry points."""
 
         core_dir = ROOT_07 / "core"
         if str(core_dir) not in sys.path:
@@ -44,14 +80,8 @@ class StructureBoundaryTests(unittest.TestCase):
             push_clearance.execute_push_plan,
             push_plan_executor.execute_push_plan,
         )
-        self.assertIs(
-            push_execution.run_joint_path,
-            push_path_controller.run_joint_path,
-        )
-        self.assertIs(
-            push_execution.execute_push_plan,
-            push_plan_executor.execute_push_plan,
-        )
+        self.assertFalse(hasattr(push_execution, "run_joint_path"))
+        self.assertFalse(hasattr(push_execution, "execute_push_plan"))
         self.assertNotIn(
             "def run_joint_path(",
             (core_dir / "push_execution.py").read_text(encoding="utf-8"),
@@ -87,6 +117,26 @@ class StructureBoundaryTests(unittest.TestCase):
         )
         for token in forbidden:
             self.assertNotIn(token, source)
+
+    def test_task_supervisor_is_the_only_high_level_state_owner(self) -> None:
+        """Reject legacy dual decision paths. / 拒绝旧高层决策与监督器并行运行。"""
+
+        workflow_source = (ROOT_07 / "workflow.py").read_text(encoding="utf-8")
+        supervisor_source = (
+            ROOT_07 / "core" / "task_supervisor.py"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(3, workflow_source.count("task_controller.decide("))
+        self.assertNotIn(
+            "clear_action_coordinator.ClearActionCoordinator()",
+            workflow_source,
+        )
+        self.assertNotIn("def can_reactive_clear(", workflow_source)
+        self.assertNotIn("shadow_mode", workflow_source)
+        self.assertNotIn("shadow_mode", supervisor_source)
+        self.assertIn(
+            "self.clear = clear_action_coordinator.ClearActionCoordinator()",
+            supervisor_source,
+        )
 
     def test_historical_modules_are_outside_active_tree(self) -> None:
         """Keep inactive code out while allowing manifest-backed rollback data."""
@@ -130,6 +180,24 @@ class StructureBoundaryTests(unittest.TestCase):
         self.assertLessEqual(args.record_width, model.vis.global_.offwidth)
         self.assertLessEqual(args.record_height, model.vis.global_.offheight)
         self.assertEqual((args.record_width, args.record_height), (640, 480))
+        self.assertEqual(args.max_scene_actions, 5)
+        self.assertEqual(args.max_easy_pushes, 5)
+
+    def test_workspace_survey_audit_exit_is_opt_in(self) -> None:
+        """工作区 NBV 诊断退出必须由命令行显式开启。"""
+
+        parser = workflow.make_parser()
+        self.assertFalse(parser.parse_args([]).stop_after_workspace_survey)
+        self.assertTrue(
+            parser.parse_args(
+                ["--stop-after-workspace-survey"]
+            ).stop_after_workspace_survey
+        )
+        perception_source = inspect.getsource(workflow.perceive_easy_scene)
+        self.assertIn(
+            'not bool(getattr(args, "stop_after_workspace_survey", False))',
+            perception_source,
+        )
 
 
 if __name__ == "__main__":

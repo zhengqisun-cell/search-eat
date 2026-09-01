@@ -7,6 +7,9 @@
 
 - `main.tex`：唯一双栏论文编译入口，定义文档类型、通用宏、标题和摘要，并通过
   `\input` 载入各章节。
+- `introduction.tex`：说明遮挡下观测驱动目标抓取的研究动机，概括主动感知、
+  抓取生成与交互清障之间的研究缺口，并介绍本文的闭环架构和方法贡献，
+  不包含尚未经实验确认的性能结论。
 - `problem_statement.tex`：只说明可用信息、基本假设、允许动作和目标问题；不包含
   执行算法、研究问题或论文声明管理说明。
 - `method.tex`：从结构层面描述闭环方法，包括主动感知、场景表示、直接抓取
@@ -62,10 +65,10 @@ xelatex -interaction=nonstopmode -halt-on-error main.tex
 
 ## Verified Build
 
-2026-08-04 已使用 `latexmk 4.83`、XeTeX/TeX Live 2023、BibTeX 和
-`ctexart` 成功编译当前版本。输出为 5 页双栏 A4 PDF，10 条引用均已解析；编译日志
-没有 LaTeX 错误、未定义引用或行溢出。Fandol 字体仅报告不影响当前输出的 CJK
-script 元数据提示。
+2026-08-10 已使用 `latexmk 4.83`、XeTeX/TeX Live 2023、BibTeX 和
+`ctexart` 成功编译当前版本。输出为 6 页双栏 A4 PDF，10 条引用均已解析；编译日志
+没有 LaTeX 错误、未定义引用或行溢出，仅保留不影响输出的行松散警告。Fandol
+字体另报告不影响当前输出的 CJK script 元数据提示。
 
 ## Writing Boundary
 
@@ -86,6 +89,10 @@ script 元数据提示。
   控制器参数和详细执行步骤应在设计与评测方案稳定后再加入。
 
 ## Rollback
+
+如只需移除本次重写的 Introduction，删除 `introduction.tex`，并从 `main.tex`
+删除 `\input{introduction}`。为保持中英文结构一致，英文目录 `../paper/` 中的
+对应两处也应同步回退。
 
 迁移前的 Markdown 草稿保存在：
 

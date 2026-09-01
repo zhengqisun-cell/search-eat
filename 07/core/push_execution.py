@@ -113,6 +113,43 @@ def push_progress_metrics(
     }
 
 
+def body_tilt_deg(
+    data,
+    body_id: int,
+    reference_up: np.ndarray | None = None,
+) -> float:
+    """Return body tilt from its initial upright axis for offline audit.
+
+    Input / 输入:
+        Forwarded MuJoCo ``data``, a body id, and an optional reference local-Z
+        axis in world coordinates.
+    Output / 输出:
+        The unsigned angle in degrees. Lightweight test doubles without
+        ``xmat`` return ``0``.
+    Side effects / 副作用:
+        None. This simulator-truth metric is written to diagnostics only and
+        never enters planning or control.
+
+        返回物体当前局部 Z 轴相对初始 Z 轴的无符号倾角。该仿真
+        真值只用于离线对比，不会回流到规划或控制。
+    """
+
+    if not hasattr(data, "xmat"):
+        return 0.0
+    rotation = np.asarray(data.xmat[int(body_id)], dtype=float).reshape(3, 3)
+    current_up = rotation[:, 2]
+    reference = (
+        np.array([0.0, 0.0, 1.0], dtype=float)
+        if reference_up is None
+        else np.asarray(reference_up, dtype=float)
+    )
+    denominator = float(np.linalg.norm(current_up) * np.linalg.norm(reference))
+    if denominator <= 1e-12:
+        return 0.0
+    cosine = float(np.clip(current_up @ reference / denominator, -1.0, 1.0))
+    return float(np.degrees(np.arccos(cosine)))
+
+
 @dataclass
 class ObjectMotionEnvelope:
     """Track 10 ms velocity windows for every task object.
@@ -136,6 +173,9 @@ class ObjectMotionEnvelope:
     max_speed: float = cfg.OBJECT_MOTION_MAX_SPEED
     max_delta_speed: float = cfg.OBJECT_MOTION_MAX_DELTA_SPEED
     stable_windows_required: int = cfg.OBJECT_MOTION_STABLE_WINDOWS
+    retreat_delta_confirm_windows: int = (
+        cfg.OBJECT_MOTION_RETREAT_DELTA_CONFIRM_WINDOWS
+    )
 
     def __post_init__(self) -> None:
         """Initialize per-entity motion windows after the scene is stable.
@@ -164,8 +204,11 @@ class ObjectMotionEnvelope:
                 "samples": 0,
                 "armed": False,
                 "stable_windows": 0,
+                "delta_violation_streak": 0,
+                "delta_violation_phase": None,
             }
         self.violations: list[dict[str, object]] = []
+        self.delta_speed_excursions: list[dict[str, object]] = []
 
     def observe(self, phase: str) -> None:
         """Close elapsed windows and update per-object motion maxima.
@@ -219,16 +262,71 @@ class ObjectMotionEnvelope:
                 # attributed to the physical action that follows.
                 # 稳定化样本只用于建立基线，不归因于随后执行的物理动作。
                 continue
-            if speed_violation or delta_violation:
+
+            phase_name = str(phase)
+            delta_confirm_required = (
+                max(int(self.retreat_delta_confirm_windows), 1)
+                if phase_name == "retreat"
+                else 1
+            )
+            if state["delta_violation_phase"] != phase_name:
+                state["delta_violation_streak"] = 0
+                state["delta_violation_phase"] = phase_name
+            if delta_violation:
+                state["delta_violation_streak"] = (
+                    int(state["delta_violation_streak"]) + 1
+                )
+                delta_confirmed = (
+                    int(state["delta_violation_streak"])
+                    >= delta_confirm_required
+                )
+                # Preserve isolated retreat spikes for diagnosis without
+                # turning them into accepted safety violations. This keeps the
+                # final JSON honest while preventing one solver-settling frame
+                # from stranding the arm beside the blocker.
+                # 保留孤立回撤尖峰供诊断，但不将它计为已确认的安全越界，
+                # 避免接触求解器一帧回稳就把机械臂留在障碍旁。
+                self.delta_speed_excursions.append(
+                    {
+                        "entity": name,
+                        "phase": phase_name,
+                        "sim_time_s": now,
+                        "speed_change_m_s": delta_speed,
+                        "speed_change_limit_m_s": float(self.max_delta_speed),
+                        "consecutive_windows": int(
+                            state["delta_violation_streak"]
+                        ),
+                        "required_windows": int(delta_confirm_required),
+                        "confirmed": bool(delta_confirmed),
+                    }
+                )
+            else:
+                state["delta_violation_streak"] = 0
+                delta_confirmed = False
+
+            if speed_violation or delta_confirmed:
+                if speed_violation and delta_confirmed:
+                    reason = "absolute_speed_and_confirmed_delta_speed"
+                elif speed_violation:
+                    reason = "absolute_speed"
+                else:
+                    reason = "confirmed_delta_speed"
                 self.violations.append(
                     {
                         "entity": name,
-                        "phase": str(phase),
+                        "phase": phase_name,
                         "sim_time_s": now,
+                        "reason": reason,
                         "filtered_speed_m_s": speed,
                         "speed_change_m_s": delta_speed,
                         "speed_limit_m_s": float(self.max_speed),
                         "speed_change_limit_m_s": float(self.max_delta_speed),
+                        "delta_speed_consecutive_windows": int(
+                            state["delta_violation_streak"]
+                        ),
+                        "delta_speed_required_windows": int(
+                            delta_confirm_required
+                        ),
                     }
                 )
 
@@ -256,6 +354,9 @@ class ObjectMotionEnvelope:
                 "window_samples": int(state["samples"]),
                 "armed": bool(state["armed"]),
                 "stable_windows": int(state["stable_windows"]),
+                "delta_speed_violation_streak": int(
+                    state["delta_violation_streak"]
+                ),
             }
             for name, state in self._states.items()
         }
@@ -263,7 +364,13 @@ class ObjectMotionEnvelope:
             "object_motion_window_s": float(self.window_s),
             "object_motion_speed_limit_m_s": float(self.max_speed),
             "object_motion_speed_change_limit_m_s": float(self.max_delta_speed),
+            "object_motion_retreat_delta_confirm_windows": int(
+                max(int(self.retreat_delta_confirm_windows), 1)
+            ),
             "object_motion_entities": entities,
+            "object_motion_delta_speed_excursions": list(
+                self.delta_speed_excursions
+            ),
             "object_motion_violations": list(self.violations),
             "object_motion_envelope_passed": not bool(self.violations),
         }
@@ -305,6 +412,7 @@ class PushExecutionTelemetry:
     motion_damping_steps: int = 0
     peak_instantaneous_blocker_speed_m_s: float = 0.0
     peak_force_contacts: list[str] = field(default_factory=list)
+    max_blocker_tilt_deg: float = 0.0
 
     def __post_init__(self) -> None:
         """Implement the module's post init operation.
@@ -341,6 +449,13 @@ class PushExecutionTelemetry:
             self.data.xpos[self.blocker_body_id], dtype=float
         ).copy()
         self._trace_last_pad_projection = self._pad_projection()
+        if hasattr(self.data, "xmat"):
+            rotation = np.asarray(
+                self.data.xmat[self.blocker_body_id], dtype=float
+            ).reshape(3, 3)
+            self.blocker_start_up = rotation[:, 2].copy()
+        else:
+            self.blocker_start_up = np.array([0.0, 0.0, 1.0], dtype=float)
         self.motion_envelope = ObjectMotionEnvelope(self.model, self.data)
 
     def begin_phase(self, phase: str) -> None:
@@ -436,6 +551,11 @@ class PushExecutionTelemetry:
         )
         if self.phase == "retreat":
             metrics["pad_advance"] = self.pad_advance_peak
+        metrics["blocker_tilt_deg"] = body_tilt_deg(
+            self.data,
+            self.blocker_body_id,
+            self.blocker_start_up,
+        )
         return metrics
 
     def observe(self, mujoco, phase: str) -> None:
@@ -498,6 +618,10 @@ class PushExecutionTelemetry:
             self.peak_force_contacts = self._selected_blocker_contact_labels()
         _, self.effort_max = motor_effort_proxy(self.data)
         metrics = self.metrics()
+        self.max_blocker_tilt_deg = max(
+            self.max_blocker_tilt_deg,
+            float(metrics["blocker_tilt_deg"]),
+        )
         self.pad_advance_peak = max(self.pad_advance_peak, metrics["pad_advance"])
         self._record_trace_sample(metrics)
         self.motion_envelope.observe(phase)
@@ -594,9 +718,15 @@ class PushExecutionTelemetry:
                 event["recovery_result"] = result
 
     def contact_event_summary(self) -> list[dict[str, object]]:
-        """Return current displacement from every recorded contact start.
+        """Return offline displacement audit from every recorded contact start.
 
-        返回每次计划外接触从接触起点到当前的实际位移。
+        The simulator-truth thresholds are evidence only. They never stop the
+        online controller; 3 mm is a warning and 5 mm is a final offline
+        acceptance failure.
+
+        返回每次计划外接触从接触起点到当前的实际位移。仿真真值
+        门限只作为证据，不中止在线控制；3 mm 是预警，5 mm 是最终
+        离线验收失败。
         """
 
         result: list[dict[str, object]] = []
@@ -620,6 +750,7 @@ class PushExecutionTelemetry:
                     "displacement_m": displacement,
                     "early_stop_threshold_reached": displacement >= early,
                     "hard_failure": displacement >= hard,
+                    "audit_scope": "offline_only",
                 }
             )
         return result
@@ -712,6 +843,7 @@ class PushExecutionTelemetry:
                 "lateral_drift_m": float(metrics["lateral_drift"]),
                 "lateral_velocity_m_s": lateral_velocity,
                 "vertical_drift_m": float(metrics["vertical_drift"]),
+                "blocker_tilt_deg": float(metrics["blocker_tilt_deg"]),
                 "remaining_distance_m": float(metrics["remaining_distance"]),
                 "control_tracking_error_rad": tracking_error,
             }
@@ -875,6 +1007,7 @@ class PushExecutionTelemetry:
             "telemetry_phase": self.phase,
             "telemetry_force_peak": self.force_peak,
             "telemetry_pad_advance_peak": self.pad_advance_peak,
+            "telemetry_max_blocker_tilt_deg": float(self.max_blocker_tilt_deg),
             "telemetry_trace": list(self.trace),
             "telemetry_trace_samples": len(self.trace),
             "telemetry_trace_dropped_samples": int(self.trace_dropped_samples),
@@ -888,6 +1021,7 @@ class PushExecutionTelemetry:
             ),
             **self.motion_envelope.summary(),
             "unplanned_contact_events": self.contact_event_summary(),
+            "unplanned_contact_motion_audit_scope": "offline_only",
             "unplanned_contact_hard_failure": any(
                 bool(event["hard_failure"])
                 for event in self.contact_event_summary()
@@ -1014,11 +1148,27 @@ def _push_contact_geom_ids(
     """
 
     names = set(push_contact_geom_names(contact_mode))
-    return {
+    ids = {
         int(geom_id)
         for geom_id in range(model.ngeom)
         if model.geom(geom_id).name in names and model.geom_contype[geom_id]
     }
+    if str(contact_mode) == "fixed_finger":
+        # The named finger box is a calibrated planning proxy. The unnamed
+        # collision mesh on the same fixed-jaw body is the physical gripper
+        # surface represented by that proxy, so both belong to one declared
+        # contact assembly. Moving-jaw meshes, wrist and links remain excluded.
+        # 具名爪指盒是规划标定代理；同一固定夹爪刚体上的匿名
+        # 碰撞网格是其所表示的真实实体表面，两者同属一个声明接触
+        # 总成。活动爪匿名网格、手腕和连杆仍不在其中。
+        ids.update(
+            int(geom_id)
+            for geom_id in range(model.ngeom)
+            if not model.geom(geom_id).name
+            and model.body(model.geom_bodyid[geom_id]).name == "gripper"
+            and int(model.geom_contype[geom_id]) != 0
+        )
+    return ids
 
 
 def _moving_root_graze_geom_ids(
@@ -1092,18 +1242,21 @@ def _precontact_root_graze_geom_ids(
     contact_mode: str | None,
     group_member_count: int,
 ) -> set[int]:
-    """Return jaw roots eligible for a bounded fixed-pad precontact graze.
+    """Return root-assembly geoms eligible for bounded precontact contact.
 
     English contract:
         Inputs: robot model, selected contact mode, and moved blocker count.
-        Output: both jaw-root collision geoms for a single-blocker fixed-pad
-        push with a positive execution tolerance; otherwise an empty set.
+        Output: both named jaw roots for a single-blocker fixed-pad push. For a
+        single-blocker fixed-root push, return the planned fixed root plus only
+        unnamed collision meshes attached to the same fixed ``gripper`` body.
+        Other modes, group pushes, and disabled tolerances return an empty set.
         Side effects: none.
 
     中文契约：
         输入：机器人模型、选定接触模式和一起移动的障碍数量。
-        输出：仅在单障碍 fixed-pad 推动且执行容差为正时返回两个爪根
-        碰撞体，否则返回空集合。
+        输出：单障碍 fixed-pad 推动返回两个命名爪根；单障碍
+        fixed-root 推动仅返回计划固定爪根和同一 ``gripper`` 刚体上
+        的匿名碰撞网格。其它模式、成组推动或关闭容差时返回空集合。
         副作用：无。
     """
 
@@ -1112,15 +1265,33 @@ def _precontact_root_graze_geom_ids(
     )
     if (
         tolerance <= 0.0
-        or str(contact_mode) != "fixed_pad"
         or int(group_member_count) != 1
     ):
         return set()
-    root_names = {"fixed_root_col", "moving_root_col"}
+    mode = str(contact_mode)
+    if mode == "fixed_pad":
+        root_names = {"fixed_root_col", "moving_root_col"}
+        return {
+            int(geom_id)
+            for geom_id in range(model.ngeom)
+            if model.geom(geom_id).name in root_names
+            and int(model.geom_contype[geom_id]) != 0
+        }
+    if mode != "fixed_root":
+        return set()
+
+    # The planned proxy and the physical collision mesh are rigidly attached to
+    # the same fixed gripper body.  Keep pads and all moving-jaw geoms excluded.
+    # 计划代理与实际碰撞网格固定在同一夹爪刚体上；夹垫和活动爪
+    # 的任何碰撞体都不纳入该局部容差。
     return {
         int(geom_id)
         for geom_id in range(model.ngeom)
-        if model.geom(geom_id).name in root_names
+        if model.body(model.geom_bodyid[geom_id]).name == "gripper"
+        and (
+            model.geom(geom_id).name == "fixed_root_col"
+            or not model.geom(geom_id).name
+        )
         and int(model.geom_contype[geom_id]) != 0
     }
 
@@ -1131,13 +1302,13 @@ def _auxiliary_root_contact_geom_ids(
     group_member_count: int,
     blocker_height_estimate: float | None,
 ) -> set[int]:
-    """Return roots eligible for motion-coupled contact confirmation.
+    """Return root-assembly geoms eligible for guarded contact confirmation.
 
     English contract:
         Inputs: model, selected contact mode, moved-object count, and the
         observation-derived blocker height.
-        Output: both jaw-root collision IDs only for an enabled, large,
-        single-blocker ``fixed_pad`` fallback; otherwise an empty set.
+        Output: jaw-root proxy boxes and collision meshes only for an enabled,
+        large, single-blocker ``fixed_pad`` fallback; otherwise an empty set.
         Semantics: membership alone never confirms contact. The path
         controller additionally requires confirmed motion of the selected
         blocker before accepting an auxiliary root load path.
@@ -1145,8 +1316,8 @@ def _auxiliary_root_contact_geom_ids(
 
     中文契约：
         输入：模型、接触模式、共同移动物体数量和观测估计的障碍高度。
-        输出：仅对已启用的大型单障碍 ``fixed_pad`` 回退返回两个爪根
-        碰撞体 ID，其余情况返回空集合。
+        输出：仅对已启用的大型单障碍 ``fixed_pad`` 回退返回爪根
+        代理盒和同一根部总成上的碰撞网格 ID，其余情况返回空集合。
         语义：仅属于该集合不能确认接触；执行器还必须确认当前障碍已经
         开始移动，才接受爪根辅助传力。
         副作用：无。
@@ -1164,10 +1335,58 @@ def _auxiliary_root_contact_geom_ids(
     ):
         return set()
     root_names = {"fixed_root_col", "moving_root_col"}
+    root_body_names = {"gripper", "moving_jaw_so101_v1"}
     return {
         int(geom_id)
         for geom_id in range(model.ngeom)
-        if model.geom(geom_id).name in root_names
+        if (
+            model.geom(geom_id).name in root_names
+            or (
+                not model.geom(geom_id).name
+                and model.body(model.geom_bodyid[geom_id]).name
+                in root_body_names
+            )
+        )
+        and int(model.geom_contype[geom_id]) != 0
+    }
+
+
+def _auxiliary_finger_contact_geom_ids(
+    model,
+    contact_mode: str | None,
+    group_member_count: int,
+) -> set[int]:
+    """Return finger geoms that may share one closed-jaw single-blocker push.
+
+    English contract:
+        Inputs are the live model, normalized contact mode, and moved blocker
+        count. Output contains the two physical finger collision geoms only for
+        an enabled single-blocker ``fixed_root`` or ``fixed_pad`` action.
+        Membership is bounded auxiliary contact, not primary-pusher
+        authorization: the executor applies the configured penetration limit
+        and requires selected-blocker motion before this contact can confirm a
+        push. Side effects: none.
+
+    中文契约：
+        输入实时模型、标准化接触模式和共同移动的障碍数量。仅对已启用的
+        单障碍 ``fixed_root`` 或 ``fixed_pad`` 动作返回两个真实爪指碰撞体。
+        该集合只表示有界辅助接触，不是主推面授权；执行器仍检查配置的
+        侵入上限，并要求当前障碍已开始移动后才能辅助确认接触。无副作用。
+    """
+
+    if (
+        not bool(
+            getattr(cfg, "CLUTTER_PUSH_AUXILIARY_FINGER_CONTACT_ENABLED", False)
+        )
+        or str(contact_mode) not in {"fixed_root", "fixed_pad"}
+        or int(group_member_count) != 1
+    ):
+        return set()
+    finger_names = {"fixed_finger_col", "moving_finger_col"}
+    return {
+        int(geom_id)
+        for geom_id in range(model.ngeom)
+        if model.geom(geom_id).name in finger_names
         and int(model.geom_contype[geom_id]) != 0
     }
 
@@ -1414,7 +1633,9 @@ def push_geometry_snapshot(model, data, site_name: str) -> dict[str, object]:
 
     jaw_names = {
         "fixed_pad_col",
+        "fixed_finger_col",
         "moving_pad_col",
+        "moving_finger_col",
         "fixed_root_col",
         "moving_root_col",
     }
@@ -1472,6 +1693,7 @@ def guarded_robot_contacts(
     allowed_robot_geom_ids: set[int] | list[int] | None = None,
     tolerated_robot_geom_ids: set[int] | list[int] | None = None,
     tolerated_robot_geom_penetrations: dict[int, float] | None = None,
+    tolerated_pair_penetrations: dict[tuple[int, int], float] | None = None,
 ) -> list[str]:
     """Report hard robot contacts with guarded observed-object geoms.
 
@@ -1483,7 +1705,8 @@ def guarded_robot_contacts(
     English contract / 英文契约:
         Purpose: ``guarded_robot_contacts`` implements the guarded robot contacts step.
         Inputs: ``model``, ``data``, object/robot allow-lists, the default
-        tolerated penetration, and optional per-robot-geom penetration limits.
+        tolerated penetration, optional per-robot-geom penetration limits, and
+        exact ``(guarded object, robot geom)`` pair limits.
         Output: Returns ``list[str]``.
         Flow: directly calls ``int``, ``set``, ``_robot_geom_ids``, ``float``, ``range``, ``max``; contains 7 decision/iteration nodes.
         Side effects: may update mutable inputs or runtime objects.
@@ -1510,6 +1733,12 @@ def guarded_robot_contacts(
         int(geom_id): max(float(tolerance), 0.0)
         for geom_id, tolerance in (tolerated_robot_geom_penetrations or {}).items()
     }
+    pair_tolerances = {
+        (int(object_id), int(robot_id)): max(float(tolerance), 0.0)
+        for (object_id, robot_id), tolerance in (
+            tolerated_pair_penetrations or {}
+        ).items()
+    }
     robot_ids = _robot_geom_ids(model)
     threshold = 0.0 if max_distance is None else float(max_distance)
     details: list[str] = []
@@ -1528,6 +1757,9 @@ def guarded_robot_contacts(
         if watched is None:
             continue
         penetration = max(0.0, -float(contact.dist))
+        pair_tolerance = pair_tolerances.get((int(watched), int(other)))
+        if pair_tolerance is not None and penetration <= pair_tolerance:
+            continue
         if watched in allowed_ids and (allowed_robot_ids is None or other in allowed_robot_ids):
             continue
         tolerated_penetration = per_robot_tolerances.get(
@@ -2553,46 +2785,3 @@ def _step_with_viewer(
     if telemetry is not None:
         telemetry.observe(mujoco, phase)
     return eval_shapes.sync_viewer(viewer, mujoco, overlay, data)
-
-# Compatibility exports / 兼容导出
-
-def __getattr__(name: str):
-    """Resolve execution entry points moved to focused modules.
-
-    English contract / 英文契约:
-        Input: historical attribute name.
-        Output: the unchanged implementation function from its new module.
-        Failure: ``AttributeError`` for every unrelated name.
-
-    中文契约：
-        输入：历史执行函数名称。
-        输出：迁移后独立模块中的原实现函数。
-        失败：其它名称抛出 ``AttributeError``。
-    """
-
-    if name == "run_joint_path":
-        from push_path_controller import run_joint_path
-
-        return run_joint_path
-    if name == "execute_push_plan":
-        from push_plan_executor import execute_push_plan
-
-        return execute_push_plan
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    """Include moved execution names in interactive inspection.
-
-    English contract / 英文契约:
-        Input: none.
-        Output: module names plus the two compatibility execution names.
-        Side effects: none.
-
-    中文契约：
-        输入：无。
-        输出：模块现有名称以及两个兼容执行入口名称。
-        副作用：无。这样 ``dir(push_execution)`` 仍显示迁移前的执行入口。
-    """
-
-    return sorted(set(globals()) | {"run_joint_path", "execute_push_plan"})

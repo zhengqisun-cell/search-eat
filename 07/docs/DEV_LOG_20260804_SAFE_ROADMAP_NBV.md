@@ -93,8 +93,13 @@ inside a checked corner. `core/scan_motion.py` now provides the sole NBV motion
 interface:
 
 - synchronize stale control to measured qpos before every segment;
-- advance commands in 1 mrad increments;
-- withhold or relax the next command while arm tracking error exceeds 1 mrad;
+- generate 1/3/5 mrad interpolation targets for short, medium, and long
+  segments, while keeping every issued command inside the unchanged 0.8 mrad
+  measured-joint lead envelope;
+- count healthy lead-limited progress separately from abnormal waiting;
+- withhold or relax the next command while arm tracking error exceeds 1 mrad,
+  and consume the bounded wait budget only for that condition or no measured
+  progress;
 - wait for the measured endpoint before accepting a camera view;
 - on contact or timeout, reverse measured joint history instead of creating a
   direct recovery shortcut;
@@ -104,8 +109,10 @@ interface:
 碰撞检查器验证的是关节空间折线，但旧扫描执行器每 2 ms 就更新
 `data.ctrl`，没有等待 `data.qpos`。各关节滞后量不同时，真实路径会从
 已检查拐角内侧“抄近路”。`core/scan_motion.py` 现在是 NBV 唯一扫描运动
-接口：每段先同步旧指令与实测 qpos，以 1 毫弧度递进，误差超限时等待
-或收回指令，实测终点到达后才采集；接触或超时后倒放实测历史。
+接口：每段先同步旧指令与实测 qpos，按行程用 1/3/5 毫弧度生成内部目标，
+但每次真实指令仍被限制在实测关节前方 0.8 毫弧度以内。正常追赶只记遥测，
+不消耗异常等待预算；只有误差超过 1 毫弧度或实测无进展才计为等待。
+实测终点到达后才采集；接触或真实超时后倒放实测历史。
 
 Runtime failures suppress both the generated `__safe_prefix_NN` name and its
 base planner family. Failed qposes are also remembered so two frontier names
@@ -115,6 +122,36 @@ capture does not consume low-gain patience.
 运行失败会同时禁用 `__safe_prefix_NN` 执行名和基础规划家族，并记住失败
 qpose，防止不同 frontier 名称重试同一物理终点。采集前安全中止不再
 消耗 low-gain 耐心。
+
+### 2026-08-14 Adaptive Scan Steps / 自适应扫描步长
+
+The former total-wait counter charged every lead-limited servo step even when
+measured joints were continuously approaching the target. On seed 5006 this
+misclassified 22 healthy first-waypoint traversals as
+`path_tracking_total_wait_budget`. The executor now uses distance-dependent
+`1/3/5 mrad` interpolation targets and separates `lead_limited_steps` from
+`tracking_wait_steps`. Only a tracking-gate exceedance or no measured progress
+consumes the latter. The issued-command lead, collision-checked route, runtime
+contact guard, and measured-history retrace are unchanged.
+
+原累计等待计数会把所有受超前包络限制的伺服步骤都算作异常，即使实测关节
+一直在接近目标。seed 5006 因此有 22 条健康路线在第一个路点被误判为
+`path_tracking_total_wait_budget`。执行器现在按行程使用 `1/3/5 mrad`
+内部目标，并把 `lead_limited_steps` 与 `tracking_wait_steps` 分开；只有超过
+跟踪门限或实测无进展才消耗后者。真实指令超前包络、已检查路线、运行时
+接触守卫和实测历史回撤均未改变。
+
+Verification: `384 passed, 3 subtests passed`. The frozen seed 5006 run reached
+`88.9%` pre-action coverage, exposed 1015 target points with `83.3%` observed
+surface, cleared the workspace in one push, and ended `grasp_ready` with no
+unplanned contacts or motion-envelope violations. Its result is
+`results/diagnostics/seed5006_nbv_adaptive_motion_20260814.json`. Rollback files
+and checksums are under `backups/scan_motion_adaptive_20260814_164718/`.
+
+验证结果：`384 passed, 3 subtests passed`。冻结 seed 5006 在物理动作前达到
+`88.9%` 覆盖，获得 1015 个目标点和 `83.3%` 观测表面，一次推动后工作区
+清空并返回 `grasp_ready`，没有计划外接触或运动包络违规。结果与回退位置
+见上述路径。
 
 ### Verification Evidence / 验证证据
 
@@ -154,3 +191,29 @@ Restore the snapshot and commands in:
 
 To restore only the minimal branch-recovery change, use:
 `backups/nbv_simple_backtracking_20260804-184759/`.
+
+## 2026-08-21 Start-Margin Escape And Tangent Fallback / 起点余量逃离与切向备用
+
+- Root cause: seeds 5002/5005 rejected every dynamic route at sample zero.
+  `fixed_finger_col` had `5.554 mm` positive clearance against a conservative
+  `6 mm` planning margin; there was no penetration.
+- The workspace-NBV route checker now accepts only a monotonic, same-pair
+  departure from at most `1 mm` start-margin debt. The endpoint must satisfy
+  the full margin. All other robot parts, blockers, penetrations, and later
+  route samples retain the original hard checks.
+- Frontier-tangent look targets are a fallback after ordinary Cartesian and
+  joint candidates. Duplicate qposes are removed before route checking.
+- Host evidence: seed 5002 reached `95.5%` accounted coverage; seed 5005
+  reached `96.2%`. Both closed the RGB-D-derived platform boundary and observed
+  all three clutter objects. No physical action was enabled in these scan-only
+  runs.
+
+- 根因：seed 5002/5005 的所有动态路线都在第一采样点被拒绝。
+  `fixed_finger_col` 对障碍仍有 `5.554 mm` 正净空，只是略小于
+  `6 mm` 保守规划余量，并没有穿入。
+- 新规则只允许同一接触对从最多 `1 mm` 起点余量债务中单调离开，
+  终点必须恢复完整余量；穿入、其他部件/障碍和后续路段均不放宽。
+- frontier 切向注视点只在普通候选不可用时启用；贵的路线检查前先对
+  重复关节姿态去重。
+- 本机证据：seed 5002/5005 分别达到 `95.5%`/`96.2%` 已解释覆盖，
+  闭合平台边界并观测到三个障碍；专项扫描未启用任何物理动作。

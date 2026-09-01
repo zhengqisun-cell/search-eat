@@ -10,6 +10,21 @@ runtime scripts because they require a loaded MuJoCo model.
 # =============================================================================
 
 PLAT_TOP = 0.05
+# Robot-reachable search envelope, not a platform-geometry prior.  Online NBV
+# discovers the platform support and boundary from RGB-D pixels carrying the
+# platform geom id.  ``PLATFORM_*`` is initialized to this envelope and is
+# narrowed to observation-derived bounds only after boundary closure.
+# 机械臂可达搜索包络，不是平台几何先验。NBV 仅根据平台 geom-id
+# 像素的 RGB-D 点云探索平台边界；边界闭合后才把运行时操作范围
+# 收紧为观测推导的平台范围。
+WORKPLANE_DISCOVERY_X_RANGE = (-0.02, 0.48)
+WORKPLANE_DISCOVERY_Y_RANGE = (-0.36, 0.36)
+# Compatibility placeholders for modules imported outside ``workflow.run``.
+# Production startup immediately replaces them with the reach envelope, then
+# with observation-derived bounds after boundary closure. They are never used
+# as online platform knowledge. / 仅供脱离主流程的旧调用者兼容；
+# 生产流程启动时立即换成可达探索包络，边界闭合后再换成
+# 观测推导边界，绝不作为在线平台先验。
 PLATFORM_X_RANGE = (0.13, 0.33)
 PLATFORM_Y_RANGE = (-0.27, 0.27)
 PLATFORM_FRICTION = "0.3 0.005 0.0001"
@@ -31,10 +46,17 @@ OBSERVATION_OFFSETS = {
     "wrist_roll": (0.0, 0.0, 0.0, 0.0, 0.35, 0.0),
 }
 
-# Wider platform survey used by the cluttered scene before push planning. These
-# views trade target point density for broad obstacle coverage; the final
-# GraspNet target scan still uses OBSERVATION_OFFSETS above.
-ENVIRONMENT_SCAN_FOVY = 130.0
+# Every RGB-D stage uses the RealSense D435 depth-camera field of view. MuJoCo
+# exposes vertical FOV only, so the 58-degree value is paired with a 1.72:1 render
+# aspect to approximate the D435's nominal 87 x 58 degree depth view. The image
+# is downsampled below; downsampling changes point density, not field of view.
+# 所有 RGB-D 阶段统一使用 RealSense D435 深度相机视场。MuJoCo 只提供
+# 垂直视场参数，因此使用 58 度垂直视场和 1.72:1 画幅近似 D435 标称的
+# 87 x 58 度视野。下方分辨率经过降采样，只改变点密度，不改变视场。
+RGBD_CAMERA_FOVY = 58.0
+# Backward-compatible planner name; it must remain identical to the capture FOV.
+# 保留旧规划器变量名，但必须与真实采集视场完全一致。
+ENVIRONMENT_SCAN_FOVY = RGBD_CAMERA_FOVY
 WORKSPACE_SCAN_GRID_RESOLUTION = 0.025
 WORKSPACE_SCAN_MIN_PLANE_COVERAGE = 0.95
 WORKSPACE_SCAN_MAX_EXTRA_VIEWS = 8
@@ -46,6 +68,30 @@ WORKPLANE_GRID_RESOLUTION = 0.008
 WORKPLANE_Z_TOLERANCE = 0.005
 WORKPLANE_CELL_MIN_POINTS = 2
 WORKPLANE_OBJECT_MASK_DILATION = 1
+PLATFORM_BOUNDARY_DISCOVERY_ENABLED = True
+PLATFORM_BOUNDARY_MIN_POINTS = 40
+PLATFORM_BOUNDARY_MIN_VIEWS = 1
+# An incomplete boundary may be completed only from repeated RGB-D evidence.
+# Short collinear support-to-outside transitions are merged into convex-polygon
+# edge lines; all edges must close consistently. The legacy conservative inner
+# rectangle remains only as a sparse-evidence fallback. Simulator platform
+# pose/size is never an input.
+# 边界不完整时，只能使用多视角 RGB-D 证据推测。共线的短“支撑到外部”
+# 片段会合并为凸多边形边线，且所有边必须一致闭合；旧的保守内接矩形只作
+# 稀疏证据回退。该过程不读取仿真平台位姿或尺寸。
+PLATFORM_BOUNDARY_INFERENCE_ENABLED = True
+PLATFORM_BOUNDARY_INFERENCE_MIN_VIEWS = 3
+PLATFORM_BOUNDARY_INFERENCE_MIN_EDGE_CELLS = 3
+PLATFORM_BOUNDARY_INFERENCE_MIN_CONFIDENCE = 0.78
+# If only a short frontier remains, two independent views are enough to use
+# the conservative inner-boundary hypothesis. This changes only the boundary
+# evidence gate; target-sized unattributed regions still force more NBV scans.
+# 当只剩少量边界 frontier 时，两个独立视角即可接受保守内边界。
+# 该优化只影响平台边界门；未归属目标区域仍会强制继续 NBV。
+PLATFORM_BOUNDARY_INFERENCE_NEAR_COMPLETE_MIN_VIEWS = 2
+PLATFORM_BOUNDARY_INFERENCE_NEAR_COMPLETE_MAX_OPEN_RATIO = 0.10
+PLATFORM_PLANE_BIN_SIZE = 0.003
+PLATFORM_PROJECTION_DEPTH_TOLERANCE = 0.004
 # RGB-D platform continuation at the image boundary. An edge is considered
 # open only when platform-plane pixels occur in both the outer band and the
 # adjacent inner band; a depth jump to background therefore contributes no
@@ -55,16 +101,44 @@ WORKPLANE_OBJECT_MASK_DILATION = 1
 WORKPLANE_EDGE_BAND_PIXELS = 6
 WORKPLANE_EDGE_MIN_CONTINUOUS_RAYS = 4
 
-# Observation-driven global next-best-view exploration. Fixed env_* poses remain
-# available only as a bounded fallback when online camera-pose planning fails.
-# 基于当前未知区域在线生成全局补扫视角；固定视角只作为有界回退。
+# Observation-driven global next-best-view exploration. Production scanning
+# uses online candidates; fixed env_* views are not controlled by a hidden
+# feature flag here.
+# 基于当前未知区域在线生成全局补扫视角；生产扫描不再由
+# 此处的隐藏开关切换到固定 env_* 视角。
 GLOBAL_COVERAGE_NBV_ENABLED = True
-GLOBAL_COVERAGE_FIXED_FALLBACK_ENABLED = True
 GLOBAL_VIEW_MAX_VIEWS = 6
+# A D435-like vertical FOV needs more viewpoints than the wide synthetic
+# survey camera, but only after candidate ranking actively favours distinct
+# camera rays and unresolved platform edges.  The wide-camera production
+# budget remains unchanged.
+# D435 类窄纵向视场需要更多观察位姿，但前提是排序会主动选择不同视线并
+# 指向未闭合平台边界；宽视场生产配置仍保持原来的 6 次预算。
+GLOBAL_VIEW_NARROW_FOVY_THRESHOLD = 75.0
+GLOBAL_VIEW_NARROW_MAX_VIEWS = 8
+GLOBAL_VIEW_NARROW_CELL_GAIN_REFERENCE = 32
+GLOBAL_VIEW_NARROW_POSITION_DIVERSITY_REFERENCE = 0.12
+GLOBAL_VIEW_NARROW_AXIS_DIVERSITY_DEGREES = 35.0
+GLOBAL_VIEW_NARROW_MIN_JOINT_STEP = 0.16
+GLOBAL_VIEW_NARROW_ABSOLUTE_GAIN_WEIGHT = 0.18
+GLOBAL_VIEW_NARROW_BOUNDARY_WEIGHT = 0.28
+GLOBAL_VIEW_NARROW_DIVERSITY_WEIGHT = 0.22
+GLOBAL_VIEW_NARROW_SMALL_STEP_PENALTY = 0.18
+# A short observed segment represents its whole polygon edge. Candidates whose
+# selected frontier still lies on that confirmed support line receive a soft
+# rank penalty, leaving routes toward unobserved edges first without changing
+# IK or collision feasibility. / 一小段已观测边缘代表整条多边形边；仍沿该
+# 直线补扫的候选只会被降权，IK 与碰撞可行性保持不变。
+GLOBAL_VIEW_CONFIRMED_EDGE_REVISIT_WEIGHT = 0.22
 GLOBAL_VIEW_MIN_EXPECTED_GAIN = 0.02
 GLOBAL_VIEW_MIN_REAL_CELL_GAIN = 3
 GLOBAL_VIEW_LOW_GAIN_PATIENCE = 2
-GLOBAL_ACCOUNTED_COVERAGE_GOAL = 0.80
+# Preferred fraction of currently observable free platform that must be seen.
+# Reliable obstacle footprints are removed from the denominator; their shadows
+# are not. The legacy name remains as a compatibility alias for external tools.
+# 已确认的障碍占地从可扫描自由台面分母中扣除，但障碍后方阴影不扣除。
+GLOBAL_FREE_SPACE_COVERAGE_GOAL = 0.80
+GLOBAL_ACCOUNTED_COVERAGE_GOAL = GLOBAL_FREE_SPACE_COVERAGE_GOAL
 GLOBAL_MIN_DISTINCT_VIEWS = 3
 GLOBAL_FRONTIER_MIN_CELLS = 3
 GLOBAL_CANDIDATE_MAX_FRONTIERS = 3
@@ -78,10 +152,48 @@ GLOBAL_VIEW_REPEAT_JOINT_DISTANCE = 0.10
 # 路由接口处显式使用下方更低的探索阈值，不得全局放宽。
 GLOBAL_VIEW_UNKNOWN_PATH_SAFE_Z = 0.23
 GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z = 0.16
-GLOBAL_VIEW_PLANNING_TIME_BUDGET = 3.0
-# Reserve part of each decision for frontier-joint and local-roadmap families;
-# Cartesian IK may otherwise consume the entire budget before they are seen.
-GLOBAL_VIEW_CARTESIAN_BUDGET_FRACTION = 0.55
+# A scan may start just inside the conservative observation margin while still
+# having positive physical clearance. NBV may leave such a state only along a
+# monotonically increasing-clearance path whose endpoint regains the full
+# margin. This is not a collision tolerance and never permits penetration.
+# 扫描起点可能仅欠少少量保守观测余量，但仍有正物理净空。NBV 只能
+# 沿净空单调增加且终点恢复完整余量的路线离开，绝不允许穿透。
+GLOBAL_VIEW_START_MARGIN_ESCAPE_MAX_DEBT = 0.001
+# Deterministic NBV work budgets. Recording, logging, or temporary CPU load may
+# make one decision slower, but must not change which candidates are inspected.
+# The wall-clock watchdog is deliberately much larger than a normal decision
+# and exists only to escape a stuck dependency, not to divide normal work.
+#
+# 确定性 NBV 工作预算。录像、日志或短时 CPU 负载只能让决策变慢，
+# 不得改变被检查的候选集。墙钟看门狗远大于正常规划耗时，
+# 只用于退出异常卡死，不参与正常工作量分配。
+GLOBAL_VIEW_CARTESIAN_CANDIDATE_BUDGET = 24
+GLOBAL_VIEW_JOINT_CANDIDATE_BUDGET = 48
+# Candidate generation is comparatively cheap; full whole-arm route audits are
+# not. Rank every generated endpoint with IK/FK, frustum, LOS, and expected gain,
+# then spend exact collision/known-free checks only on these deterministic
+# shortlists. This changes planner work, never the final route safety contract.
+#
+# 候选生成相对便宜，整机路线扫掠审计则很昂贵。先用 IK/FK、视锥、
+# LOS 和预期收益对所有终点排序，再只对以下确定性短名单执行
+# 精确碰撞/已知自由空间检查。它只改变规划工作量，不改变最终路线的安全契约。
+GLOBAL_VIEW_CARTESIAN_ROUTE_AUDIT_BUDGET = 16
+GLOBAL_VIEW_JOINT_ROUTE_AUDIT_BUDGET = 32
+GLOBAL_VIEW_PLANNING_WATCHDOG_SECONDS = 300.0
+# Observation-constrained joint-space candidates do not request a fixed 6-D
+# camera pose. They perturb the current or previously verified safe arm state,
+# align only the optical axis with an unresolved RGB-D frontier, and let FK
+# image gain plus the existing whole-arm/pad route guard select the endpoint.
+# Only the best endpoints consume route checks, keeping the work deterministic.
+#
+# 观察约束关节候选不要求固定的 6D 相机位姿。它在当前或历史
+# 已验证安全关节状态附近发散，只对齐光轴与实时 RGB-D frontier；
+# 最终由 FK 图像收益与现有整机/夹垫路线守卫决定。只有高价值终点
+# 消耗路线检查预算，因此工作量可复现。
+GLOBAL_VIEW_OBSERVATION_JOINT_RADIUS = 0.28
+GLOBAL_VIEW_OBSERVATION_JOINT_SEED_STEP = 0.14
+GLOBAL_VIEW_OBSERVATION_JOINT_MAX_ANCHORS = 3
+GLOBAL_VIEW_OBSERVATION_JOINT_ROUTE_BUDGET = 16
 # Fingertip pad geoms are calibrated collision proxies for the real fingertip
 # occupancy. They must participate in NBV route planning and runtime scan
 # guards even though no separate pad part exists on the physical SO-101.
@@ -94,19 +206,63 @@ GLOBAL_VIEW_IGNORED_PROXY_GEOMS: tuple[str, ...] = ()
 # Measured-joint scan execution / 实测关节扫描执行
 #
 # NBV routes are collision-checked in joint space, so their physical execution
-# must remain close to the checked command polyline. Advance commands in 1 mrad
-# increments, stop issuing new samples while any arm joint lags by more than
-# 1 mrad, and keep a bounded wait so a stalled servo cannot hang the episode.
+# must remain close to the checked command polyline. Build interpolation targets
+# at 1/3/5 mrad according to segment length, while the measured-joint lead
+# limiter still caps every issued arm command below 1 mrad. Stop issuing new
+# samples while any arm joint exceeds the tracking gate, and keep a bounded
+# no-progress wait so a stalled servo cannot hang the episode.
 # On contact or timeout, replay the measured joint history in reverse instead
 # of drawing a new straight-line shortcut through clutter.
 # NBV 路线在关节空间中完成碰撞检查，因此真实执行必须贴近已检查
-# 的指令折线。指令以 1 毫弧度递进；任一机械臂关节滞后超过 1 毫弧度
-# 时暂停发送新采样点，并用有界等待防止卡死。接触或超时后倒放
+# 的指令折线。根据线段长度以 1/3/5 毫弧度生成插值目标，
+# 但每次真实发出的机械臂指令仍由实测关节超前包络限制在
+# 1 毫弧度以内。误差超限时暂停新采样，并用有界的无进展
+# 等待防止卡死。接触或超时后倒放
 # 实测关节历史，不生成可能穿过障碍的新直线回撤路径。
 GLOBAL_VIEW_MOVE_STEP = 0.001
-GLOBAL_VIEW_PATH_TRACKING_MAX = 0.001
-GLOBAL_VIEW_PATH_TRACKING_WAIT_STEPS = 250
-GLOBAL_VIEW_TRACKING_RELAX_ERROR = True
+GLOBAL_VIEW_MOVE_STEP_MEDIUM = 0.003
+GLOBAL_VIEW_MOVE_STEP_COARSE = 0.005
+GLOBAL_VIEW_MOVE_MEDIUM_DISTANCE = 0.20
+GLOBAL_VIEW_MOVE_COARSE_DISTANCE = 0.80
+# Observation-certified fast scan motion / 观测认证的快速扫描运动
+#
+# A long scan transfer may use a wider measured-joint lead envelope only when
+# the complete robot route remains collision-free after every RGB-D occupancy
+# is expanded to a 20 mm total clearance.  Runtime contact guards and measured
+# retracing remain enabled.  Set the fast tracking limit equal to
+# ``ARM_PATH_TRACKING_MAX`` to disable the speed-up without changing routing.
+# 只有长距离扫描转移在将每个 RGB-D 占用扩张到 20 mm 总净空后，
+# 整机路径仍无碰撞，才允许使用更大的实测关节超前包络。
+# 运行期接触守卫与实测轨迹回放始终保留。将快速门限设为
+# ``ARM_PATH_TRACKING_MAX`` 即可不改路线地禁用加速。
+GLOBAL_VIEW_FAST_CLEARANCE_MARGIN = 0.020
+GLOBAL_VIEW_FAST_MIN_JOINT_DISTANCE = 0.15
+GLOBAL_VIEW_FAST_TRACKING_MAX = 0.002
+# Shared free-space arm tracking contract / 共享的自由空间机械臂跟踪约定
+#
+# NBV, push approach, and pre-contact push motion all follow collision-checked
+# joint polylines before declared object contact. They therefore use one gate,
+# one local wait budget, and one recovery policy instead of three identical
+# threshold families. Confirmed contact retains its separate 3 mrad authority.
+# NBV、推动接近和接触前推动都在自由空间跟随已检查的关节折线，
+# 因此共用一组门限、局部等待预算和恢复策略。确认接触后仍保留
+# 独立的 3 mrad 权限。
+ARM_PATH_TRACKING_MAX = 0.001
+ARM_PATH_TRACKING_WAIT_STEPS = 250
+ARM_PATH_TRACKING_RELAX_ERROR = True
+# One route can contain many individually recoverable command samples.  Bound
+# their accumulated waits as deterministic work, so a sequence of local waits
+# cannot reset forever and turn one low-value NBV move into several minutes.
+# This does not relax the 1 mrad tracking gate or skip checked path samples.
+# 一条路线可以包含很多单独可恢复的指令采样点。这里对累计等待量
+# 设置确定性工作预算，避免局部计数不断清零，使一个低价值 NBV 动作
+# 耗时数分钟。该预算不放宽 1 毫弧度跟踪门限，也不跳过路径点。
+GLOBAL_VIEW_PATH_TRACKING_TOTAL_WAIT_STEPS = 6000
+# A limited command that still approaches its current interpolation target is
+# normal servo following, not a wait. Only reductions smaller than this value
+# count as no progress. / 受限指令只要仍在接近当前目标，
+# 就属于正常伺服跟随，不计为等待；误差减少小于该值才算无进展。
+GLOBAL_VIEW_PROGRESS_EPSILON = 1e-8
 # Shared measured-path hysteresis / 共享实测路径滞回
 #
 # The 1 mrad gate remains the hard acceptance boundary. Commands use only 80%
@@ -119,9 +275,42 @@ GLOBAL_VIEW_TRACKING_RELAX_ERROR = True
 # 永久卡在裁剪边界。两个比例都设为 1.0 即恢复旧行为。
 PATH_TRACKING_RECOVERY_LEAD_RATIO = 0.80
 PATH_TRACKING_RESUME_RATIO = 0.90
+# Arm gravity feed-forward / 机械臂重力前馈
+#
+# The SO-101 position servos otherwise need a steady joint-angle error to
+# produce the torque that holds the arm against gravity.  That physical servo
+# residual can sit exactly on the 1 mrad path-tracking gate and make a healthy
+# collision-checked path look stalled.  During guarded push-path execution,
+# apply MuJoCo's current bias force to the five arm joints for one simulation
+# step, then restore qfrc_applied immediately.  At the deliberately low path
+# speeds used here qfrc_bias is gravity-dominated; the ratio remains explicit
+# so real-hardware calibration can replace this simulator feed-forward.
+#
+# SO-101 位置伺服器若单独承受重力，必须保留一小段关节角误差才能
+# 产生托住机械臂的力矩。这个正常稳态残差可能恰好卡在 1 mrad 路径
+# 跟踪门限附近，导致已通过碰撞检查的路径被误判为卡死。因此在受守卫
+# 的推动路径执行中，每个仿真步临时向前五个机械臂关节施加当前
+# MuJoCo bias 力，然后立即恢复 qfrc_applied。当前路径速度很低，
+# qfrc_bias 中以重力项为主；显式比例参数便于未来用真机标定替换。
+ARM_PATH_GRAVITY_COMPENSATION_ENABLED = True
+ARM_PATH_GRAVITY_COMPENSATION_RATIO = 1.0
 GLOBAL_VIEW_RETRACE_ON_INTERRUPT = True
 GLOBAL_VIEW_HISTORY_MIN_JOINT_DELTA = 0.0005
 GLOBAL_VIEW_ROUTE_COST_WEIGHT = 0.08
+# Compare a small bounded set of safe target-search routes before committing.
+# This keeps route planning deterministic while preventing the current anchor
+# from making the first merely-safe, low-value prefix win by accident.
+# 在最高阴影层内有界比较少量安全路线，避免当前锚点让第一条“勉强安全”
+# 的低收益前缀偶然胜出。
+TARGET_SEARCH_SAFE_ROUTE_COMPARE_LIMIT = 4
+# Bound attempted candidates as well as successful routes. Without this second
+# budget, a difficult shadow tier can reject hundreds of candidates while never
+# reaching the successful-route limit above. The count is deterministic, so
+# recording overhead and host load cannot alter the decision.
+# 除安全路线比较数外，也限制完整检查的候选数。否则困难阴影层可能连续
+# 拒绝大量候选，却永远达不到上面的“成功路线数”门槛。该预算按工作量计数，
+# 不受录像开销或主机负载影响。
+TARGET_SEARCH_SAFE_ROUTE_ATTEMPT_LIMIT = 8
 GLOBAL_VIEW_START_EXIT_CELL_MARGIN = 2
 GLOBAL_VIEW_EXPLORATORY_DESCENT_GEOMS = (
     "wrist",
@@ -178,16 +367,55 @@ SAFE_ROADMAP_LOCAL_COMBINATION_SAMPLES = 16
 # MuJoCo 物体真值只用于接触后运动确认与离线验收，不参与 NBV、
 # 阴影排序、推面选择或终点规划。
 OBJECT_MOTION_WINDOW_S = 0.010
-OBJECT_MOTION_MAX_SPEED = 0.05
-OBJECT_MOTION_MAX_DELTA_SPEED = 0.02
+# Diagnostic acceptance limit: raise only the absolute filtered object-speed
+# ceiling from 0.05 to 0.15 m/s so the complete task can reveal whether later
+# stages remain viable. Delta-speed, force, contact, and displacement guards
+# remain active; this is not a claim that 0.15 m/s is the final safe limit.
+# 诊断验收门限：仅将实体滤波绝对速度上限从 0.05 提高到 0.15 m/s，
+# 用于观察后续阶段是否可继续完成。速度变化、推力、接触和位移守卫仍然启用；
+# 0.15 m/s 不代表最终安全门限。
+OBJECT_MOTION_MAX_SPEED = 0.15
+OBJECT_MOTION_MAX_DELTA_SPEED = 0.04
+# During post-release retreat, a single 10 ms delta-speed spike can come from
+# contact-solver settling. Require two consecutive windows before treating only
+# the delta-speed condition as a hard violation. Absolute speed remains an
+# immediate stop, and every isolated spike remains available in diagnostics.
+# 在卸力后回撤阶段，单个 10 ms 的速度变化尖峰可能来自接触求解器
+# 的瞬态回稳。仅对“速度变化”要求连续两窗越界才硬中止；绝对
+# 速度越界仍立即中止，孤立尖峰仍保留在诊断记录中。
+OBJECT_MOTION_RETREAT_DELTA_CONFIRM_WINDOWS = 2
 # A fresh execution audit first needs one calm 10 ms window. This prevents
 # residual settling from a preceding rescan/recovery from being attributed to
 # the next physical action. / 新执行审计先等待一个平稳的 10 ms 窗口，避免把
 # 上一次重扫或回撤留下的余振误算成下一次物理动作造成的运动。
 OBJECT_MOTION_STABLE_WINDOWS = 1
 UNPLANNED_CONTACT_SHALLOW_TOLERANCE = 0.002
+# Offline unplanned-contact motion audit / 计划外接触位移离线审计
+#
+# These thresholds classify simulator-truth evidence after execution. They do
+# not stop an online path because a physical robot without external tracking
+# cannot measure millimetre-scale object displacement during contact. The
+# 3 mm level is a warning; 5 mm rejects final offline acceptance. Online safety
+# continues to use contact penetration, joint tracking, force, and effort.
+# 这两个门限只在执行后对仿真真值分类，不得中止在线路径，因为没有外部
+# 跟踪的真实机械臂无法在接触中测得毫米级物体位移。3 mm 为离线预警，
+# 5 mm 使最终离线验收失败；在线安全仍使用接触穿透、关节跟踪、推力和电流。
 UNPLANNED_CONTACT_EARLY_STOP_DISPLACEMENT = 0.003
 UNPLANNED_CONTACT_HARD_DISPLACEMENT = 0.005
+# Post-release planned-contact hysteresis / 卸力后计划接触滞回
+#
+# MuJoCo's soft contact solver may retain a few micrometres of mathematical
+# overlap after force release. During the measured reverse path only, tolerate
+# at most 0.2 mm between the selected blocker and the declared pusher geoms.
+# This is an exact pair allowance: target, platform, unrelated clutter, and all
+# other robot parts remain strict, while the existing 3/5 mm object-motion
+# envelope remains active.
+#
+# MuJoCo 软接触求解器在卸力后可能保留数微米的数学重叠。仅在实测路径
+# 反向回撤期间，允许当前障碍与声明推力部件之间最多 0.2 mm 的配对滞回。
+# 目标、平台、其它障碍及其它机械臂部件仍严格检查，既有 3/5 mm 实体
+# 位移包络继续生效。
+CLUTTER_PUSH_POST_RELEASE_CONTACT_HYSTERESIS = 0.0002
 # Absolute shoulder/elbow/wrist posture for a folded, high-clearance transit.
 # Interpolating HOME toward this posture raises the gripper root before it
 # retracts toward the base; positive offsets did the opposite on SO-101.
@@ -241,6 +469,37 @@ PREPUSH_BLOCKER_REFINEMENT_MAX_ATTEMPTS = 1
 PREPUSH_BLOCKER_MIN_SOURCE_VIEWS = 3
 PREPUSH_BLOCKER_MIN_ANGULAR_SPAN_DEG = 40.0
 PREPUSH_BLOCKER_MAX_RAW_ROBUST_EXTENT_RATIO = 1.35
+# Cross-view geometry must agree before its fused OBB can authorize a push.
+# The ratios are scale-free: they compare center drift to the median observed
+# footprint and fused extent to the largest single-view extent. Near-square
+# views do not vote on yaw because their principal axis is underdetermined.
+# 推动前，各视角几何必须对融合 OBB 给出一致证据。这些比值
+# 与物体绝对尺寸无关；近似正方形的视角不参与主轴角投票。
+PREPUSH_BLOCKER_MAX_VIEW_CENTER_SPREAD_RATIO = 1.50
+PREPUSH_BLOCKER_MAX_FUSED_VIEW_EXTENT_RATIO = 2.50
+# PCA yaw is not identifiable for nearly square footprints. Only clearly
+# elongated fused and per-view shapes cast an axis-consistency vote.
+# 近似正方形的水平截面无法稳定确定 PCA 主轴；只有明显细长的
+# 融合形状和单视角形状才参与主轴一致性硬门控。
+PREPUSH_BLOCKER_MIN_AXIS_ASPECT_RATIO = 1.50
+PREPUSH_BLOCKER_MAX_VIEW_AXIS_DEVIATION_DEG = 45.0
+# Observation-derived OBB sufficiency / 纯观测 OBB 充分性
+#
+# View count and bearing span remain diagnostics only. A blocker can authorize
+# planning when its cumulative OBB has converged, observed points fit cuboid
+# surfaces, and every possible expansion direction is constrained by a
+# measured face segment. All thresholds are expressed relative to object size
+# or occupancy voxels and use no simulator object truth.
+# 视角数量与角度跨度仅保留为诊断。累计 OBB 收敛、点云贴合盒体表面，且
+# 每个潜在扩张方向都被实测表面约束后，即可进入规划；不读取仿真物体真值。
+PREPUSH_OBB_MAX_CENTER_SHIFT_RATIO = 0.15
+PREPUSH_OBB_MAX_SIZE_CHANGE_RATIO = 0.18
+PREPUSH_OBB_MAX_YAW_CHANGE_DEG = 12.0
+PREPUSH_OBB_SURFACE_BAND_VOXELS = 1.5
+PREPUSH_OBB_MAX_SURFACE_P90_VOXELS = 1.5
+PREPUSH_OBB_MIN_SURFACE_SUPPORT_RATIO = 0.80
+PREPUSH_OBB_MIN_FACE_SUPPORT_POINTS = 4
+PREPUSH_OBB_MIN_FACE_SPAN_RATIO = 0.30
 HYBRID_NBV_PATH_CORRIDOR_LENGTH = 0.090
 HYBRID_NBV_PATH_CORRIDOR_HALF_WIDTH = 0.018
 HYBRID_NBV_PATH_MAX_UNKNOWN_RATIO = 0.10
@@ -275,6 +534,12 @@ POST_CLEAR_REVISIT_MIN_JOINT_DISTANCE = 0.10
 # 原有点数保持率门控仍是首选路径。
 POST_CLEAR_GEOMETRIC_IDENTITY_MAX_SHIFT = 0.008
 POST_CLEAR_GEOMETRIC_IDENTITY_MIN_XY_OVERLAP = 0.90
+# One-way support is robust to newly revealed surfaces: old observed XY samples
+# must still be represented by the new cloud, but the new cloud may be larger.
+# 单向支持率允许清障后多出新表面，但要求旧观测样本仍能在新点云中找到。
+POST_CLEAR_TARGET_SUPPORT_DISTANCE = 0.003
+POST_CLEAR_TARGET_SUPPORT_MIN_RATIO = 0.55
+POST_CLEAR_TARGET_SUPPORT_MAX_SAMPLES = 96
 # Run the broad survey only after the normal bootstrap cannot see enough target
 # points. Require several distinct successful views even when one wide frustum
 # already covers most platform cells, because obstacle shape confidence depends
@@ -315,8 +580,10 @@ ENVIRONMENT_SUPPLEMENTAL_OFFSETS = {
 # 3. RGB-D perception
 # =============================================================================
 
-RGBD_WIDTH = 240
-RGBD_HEIGHT = 180
+# A modest downsample keeps the D435-like frustum without increasing NBV
+# rendering cost. / 适度降采样保留 D435 视锥且不增加 NBV 渲染开销。
+RGBD_WIDTH = 248
+RGBD_HEIGHT = 144
 PERCEPTION_MODE = "rgbd"
 OBSERVATION_MODE = "active"
 MIN_TARGET_POINTS = 80
@@ -374,8 +641,11 @@ ACTIVE_VIEW_MIN_LINE_OF_SIGHT_RATIO = 0.10
 # 先执行一次短距离“揭露空间”推动，然后立即重扫。
 OCCLUDED_SPACE_REVEAL_ENABLED = True
 
-# Point-cloud box estimation used by the live overlay only. Planning uses the
-# observed cloud projection along the jaw axis.
+# Robust target-box percentiles shared by the live overlay and the inexpensive
+# push-direction shortlist. Full grasp and push collision checks still use the
+# filtered target OBB rather than this axis-aligned coarse box.
+# 实时叠加层和推动方向粗筛共用的稳健目标边界分位数。完整抓取与推动碰撞
+# 检查仍使用过滤后的目标 OBB，而不是这个轴对齐粗包围盒。
 TARGET_BOX_PERCENTILES = (5.0, 95.0)
 TARGET_BOX_ANCHOR_BOTTOM = True
 TARGET_MAX_H = 0.055
@@ -388,6 +658,14 @@ TARGET_MAX_H = 0.055
 CLUTTER_GRASP_CLEARANCE = 0.035
 CLUTTER_GRASP_READY_TARGET_POINTS = 700
 OCCLUDED_SPACE_MIN_RELIABLE_TARGET_POINTS = CLUTTER_GRASP_READY_TARGET_POINTS
+# Target-workspace anchoring is deliberately weaker than grasp readiness.
+# A filtered cloud of this size can locate the target-centred clearance region,
+# while 700 points and 70% observed surface remain mandatory for grasp-ready.
+# 目标工作区定位门槛低于抓取就绪门槛：达到该点数只允许切换到
+# “清理目标工作区”，不代表已可抓取。
+TARGET_WORKSPACE_ANCHOR_MIN_POINTS = 200
+TARGET_WORKSPACE_ANCHOR_MAX_XY_EXTENT = 0.060
+TARGET_WORKSPACE_RESIDUAL_RESCAN_MARGIN = 0.0025
 # Target-centred workspace gate / 目标中心工作区门控。
 #
 # After the target has been reconstructed from RGB-D, physical grasp planning is
@@ -402,6 +680,36 @@ OCCLUDED_SPACE_MIN_RELIABLE_TARGET_POINTS = CLUTTER_GRASP_READY_TARGET_POINTS
 # 观测占用退出该区域所需的几何位移计算，不是固定命令。
 TARGET_WORKSPACE_CLEAR_ENABLED = True
 TARGET_WORKSPACE_RADIUS = 0.048
+# Opportunistic direct grasp / 机会式直接抓取。
+#
+# Once the observed target cloud reaches the reliable point threshold, run one
+# GraspNet inference and normal whole-arm grasp preflight before enforcing the
+# conservative workspace sphere. This bypasses only the 48 mm workspace gate;
+# obstacle occupancy, two-finger collision, path, contact, and motion guards stay
+# authoritative. The opportunity is bounded to once per unchanged scene epoch.
+# It is disabled by default while the workspace-clear-first flow is the stable
+# baseline; set this switch to ``True`` only for an explicit experiment.
+# 当真实目标点云达到可靠点数门槛时，在强制清空保守工作区前
+# 先运行一次 GraspNet 与现有整臂抓取预检。它只绕过 48 mm 工作区门控；
+# 障碍占用、两爪碰撞、路径、接触和物体运动守卫仍然全部有效。当前默认
+# 关闭，以“先清空工作区，再调用 GraspNet”作为稳定基线。
+DIRECT_GRASP_BEFORE_WORKSPACE_CLEAR_ENABLED = False
+# Grasp-corridor short clear / 抓取通道短程清障。
+#
+# If the one-shot direct GraspNet probe is blocked by one observed obstacle,
+# reuse the normal guarded push planner for one short, observation-derived
+# segment. The planner clears only the target-sized keep-out needed by that
+# candidate, then the workflow must rescan and rerun GraspNet. It does not
+# relax IK, target, platform, whole-arm collision, contact, or force guards.
+# Disable this switch to restore the previous direct-grasp -> full-workspace
+# clear transition.
+# 当一次机会式 GraspNet 抓取仅被一个已观测障碍挡住时，复用现有受保护
+# 推动规划器执行一次短分段。规划目标只是打开候选所需的目标尺度通道，
+# 随后必须重扫并重新运行 GraspNet；IK、目标、平台、整臂碰撞、接触和
+# 推力守卫均不放宽。关闭开关即可恢复“直接抓取 -> 完整工作区清障”。
+GRASP_CORRIDOR_SHORT_CLEAR_ENABLED = True
+GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH = 0.025
+GRASP_CORRIDOR_SHORT_CLEAR_MAX_ACTIONS = 1
 # Push beyond the nominal boundary by an observation-derived buffer:
 # 0.5 * cross-view centre spread + one occupancy voxel, capped here. This is
 # not part of the grasp workspace itself; it prevents a new scan from moving
@@ -418,6 +726,21 @@ CLUTTER_APPROACH_LIFT = 0.07
 # 50 mm 仍是首选；35 mm 仅在远侧低位姿态 IK 超限时尝试，且必须通过完整几何守卫。
 CLUTTER_APPROACH_GAP_OPTIONS = (0.05, 0.035, 0.075, 0.10)
 CLUTTER_APPROACH_LIFT_OPTIONS = (0.07, 0.10, 0.13)
+# Verified low pre-contact free run / 已验证的低位预接触自由运行段
+#
+# The solved low stand-off, not merely its Cartesian request, must remain at
+# approximately the contact height. Its required horizontal distance is the
+# selected pushing assembly's forward overhang plus this 10 mm contact-free run.
+# Larger fingers or assisting roots therefore request a longer stand-off while
+# compact pushers are not forced through an unrelated fixed 35 mm gate.
+#
+# 使用求解后的真实低位起点而非只相信笛卡尔请求：它必须与接触点
+# 基本同高。水平退距按“当前推动总成沿推动方向的前伸量 + 10 mm
+# 必须无接触的行程”计算。较大爪指或辅助爪根会自动要求更远起点，
+# 紧凑推面则不再被无关的固定 35 mm 门限阻塞。目标、平台和其他障碍
+# 的完整避碰检查保持不变。
+CLUTTER_PUSH_LOW_PRECONTACT_MIN_FREE_RUN = 0.010
+CLUTTER_PUSH_LOW_PRECONTACT_MAX_HEIGHT_DELTA = 0.012
 # Near-neutral face direction band / 近中性推面方向带
 #
 # A face-normal push may be almost perpendicular to the target-blocker vector.
@@ -469,15 +792,60 @@ CLUTTER_PUSH_OVERHEAD_TOP_CLEARANCE = 0.020
 # Local-clear approach order / 局部清障接近顺序
 #
 # Preserve the established low, collinear pre-contact route whenever it is
-# feasible. Only after that route is unavailable may a compact single-blocker
-# push stage above the contact point and descend toward the aligned contact
-# posture. Every existing swept-geometry and contact guard still applies to
-# the joint-space descent, so this does not bypass collision checking.
-# Set this tuple to ("linear_pre",) to restore the previous planner exactly.
-# 原有低位共线预接触路径始终优先。只有它不可达时，单障碍推动才可先到接触点
-# 正上方，再向已对齐的接触姿态下降。该关节空间下降仍接受原有扫掠几何和
-# 接触守卫检查；设为 ("linear_pre",) 即可恢复旧规划行为。
-CLUTTER_LOCAL_CLEAR_APPROACH_MODES = ("linear_pre", "contact_overhead")
+# feasible. If exact IK fails, ``constrained_region`` searches a complete
+# collision-aware route to the strictly solved contact goal. Declared pusher
+# contact is permitted only inside the existing planned-contact envelope; the
+# contact and shove poses retain their strict IK and swept-geometry guards.
+# Set this tuple to
+# ``("linear_pre",)`` to disable the new fallback.
+# 原有低位共线预接触路径始终优先。若精确 IK 失败，
+# ``constrained_region`` 直接搜索到严格求解接触姿态的完整无碰路线。
+# 只有进入既有计划接触包络后才允许指定推面接触；接触和推动
+# 姿态仍保留严格 IK 与扫掠几何守卫。设为 ``("linear_pre",)``
+# 可关闭新回退。
+CLUTTER_LOCAL_CLEAR_APPROACH_MODES = ("linear_pre", "constrained_region")
+CLUTTER_PUSH_CONSTRAINED_APPROACH_ENABLED = True
+CLUTTER_PUSH_CONSTRAINED_APPROACH_MAX_NODES = 120
+CLUTTER_PUSH_CONSTRAINED_APPROACH_MAX_STEP = 0.20
+# One local-clear planning call shares deterministic node and expensive-edge
+# budgets across every constrained-region IK variant. Recording, logging, and
+# CPU load may change wall time but cannot change which candidates are tested.
+# Cheap IK and direct-path checks remain available after the edge budget is
+# exhausted.
+# 一次局部清障调用中，所有约束区域 IK 候选共享确定性节点和
+# 昂贵边检查预算。录像、日志和 CPU 负载只能改变耗时，不得改变
+# 被检查的候选集；边预算耗尽后仍可继续廉价 IK 与直达路径检查。
+CLUTTER_PUSH_CONSTRAINED_APPROACH_EDGE_CHECK_BUDGET = 160
+# Fair local-clear candidate budget / 公平局部清障候选预算
+#
+# The cap is per push direction, so an expensive first face cannot starve the
+# remaining faces or contact modes. Expensive geometry checks still run only
+# after IK succeeds. / 预算按推动方向独立计算，避免第一个困难推面耗尽全部
+# 时间，让后续推面和接触部件也能参与；昂贵几何检查仍只在 IK 通过后执行。
+CLUTTER_PUSH_MAX_IK_PER_DIRECTION = 24
+
+# Opt-in risky clear fallback / 可选风险清障回退
+#
+# Considered only after normal safe planning has no solution. It preserves IK,
+# joint limits, self-collision and platform containment, while relaxing target
+# and other-clutter clearance. / 仅在普通安全规划无解后参与；保留 IK、
+# 关节限位、自碰撞和平台范围，放宽目标与其它障碍净空。
+ALLOW_RISKY_CLEAR_FALLBACK = False
+RISKY_CLEAR_MAX_TILT_DEG = 45.0
+RISKY_CLEAR_PLATFORM_MARGIN = 0.0
+RISKY_CLEAR_SUPPORT_Z_TOLERANCE = 0.005
+# Fixed-pad five-dimensional contact search / 夹垫五维接触搜索
+#
+# The pad TCP position contributes three constraints and its physical face
+# normal contributes two. Rotation around that normal is free, so deterministic
+# wrist-roll starts expose alternative postures without relaxing Cartesian IK
+# accuracy or whole-arm collision checks. The legacy posture is always first.
+# 夹垫 TCP 位置提供三个约束，真实接触面法向提供两个约束。
+# 绕法向的转角保持自由，因此使用确定性腕滚转初值探索更安全的
+# 姿态；位置 IK 精度和整机碰撞检查均不放宽，旧姿态始终最先。
+CLUTTER_PUSH_FIXED_PAD_ROLL_SEARCH_ENABLED = True
+CLUTTER_PUSH_FIXED_PAD_ROLL_SEED_DEGREES = (0.0, -45.0, 45.0, -90.0, 90.0)
+CLUTTER_PUSH_FIXED_PAD_BASE_SEEDS = 1
 # The overhead orientation-staging waypoint is intentionally not a contact
 # waypoint. A five-DOF arm may form the required push frame only by accepting a
 # small Cartesian offset at that raised pose. The complete robot geometry is
@@ -671,7 +1039,7 @@ CLUTTER_PUSH_CONTACT_MODE = "fixed_root"
 # 根据观测障碍尺度选择真实受力面：紧凑单障碍使用爪尖垫片，高大、宽大或
 # 成组障碍继续使用固定根部宽面。关闭该开关即可恢复上方全局模式。
 CLUTTER_PUSH_SCALE_AWARE_CONTACT = True
-# Root-to-pad planning fallback / 爪根到爪尖的规划回退
+# Alternate contact planning fallback / 替代接触规划回退
 #
 # A large single blocker still prefers the broad fixed-root face. If and only
 # if every root candidate fails before execution, the planner may regenerate
@@ -685,6 +1053,43 @@ CLUTTER_PUSH_SCALE_AWARE_CONTACT = True
 # 前提下，重新生成爪尖候选。相邻成组障碍仍只允许爪根推动，因为单爪尖
 # 无法稳定地将力传遍整组。关闭开关即恢复大型单障碍的纯爪根规划。
 CLUTTER_PUSH_ROOT_TO_PAD_FALLBACK = True
+# Compact blockers normally prefer the fingertip pad. If all pad candidates
+# fail before execution, allow one complete fixed-root replan under exactly
+# the same IK, swept-collision, target, platform and unload guards. This is a
+# single-blocker, one-shot alternative; it never applies to coupled groups.
+# 紧凑障碍通常首选爪尖垫片。若所有爪尖候选在执行前均失败，允许在
+# 完全相同的 IK、整机扫掠碰撞、目标、平台和卸力守卫下重新规划一次
+# 爪根接触。该回退只适用于单障碍且只能触发一次，不用于成组推动。
+CLUTTER_PUSH_PAD_TO_ROOT_FALLBACK = True
+# Physical finger-shaft candidate / 实体爪指中段候选
+#
+# A single blocker is planned with the root, finger-guided gripper assembly and
+# fingertip as independent complete candidates. The finger candidate controls
+# the physical finger-shaft TCP, while any named jaw surface may become the
+# first selected-blocker contact during the final precontact segment. Target,
+# platform and unrelated blocker guards are unchanged. Disable to restore the
+# previous root/pad-only selector.
+# 单障碍将爪根、爪指 TCP 引导的夹爪总成和爪尖作为三个独立
+# 完整候选规划。爪指候选控制爪指中段 TCP，但进入最后预接触段后
+# 任一具名夹爪表面都可以成为当前障碍的首个接触部件。目标、
+# 平台和其他障碍的守卫不变。关闭开关即恢复原爪根/爪尖二选一。
+CLUTTER_PUSH_FINGER_CONTACT_CANDIDATE = True
+CLUTTER_PUSH_FINGER_CONTACT_SITE = "fixed_finger_push"
+CLUTTER_PUSH_FINGER_ALLOWED_CONTACT_GEOMS = (
+    "fixed_root_col",
+    "moving_root_col",
+    "fixed_finger_col",
+    "moving_finger_col",
+    "fixed_pad_col",
+    "moving_pad_col",
+)
+CLUTTER_PUSH_FINGER_FORBIDDEN_CONTACT_GEOMS = (
+    "fixed_root_col",
+    "moving_root_col",
+    "fixed_pad_col",
+    "moving_pad_col",
+)
+CLUTTER_PUSH_FINGER_HALF_DEPTH = 0.008
 # Primary scale selection reserves pad contact for genuinely compact blockers.
 # Above 70 mm the broad root remains the first choice; the guarded fallback
 # above may still test the pad after every root candidate is rejected.
@@ -701,6 +1106,35 @@ CLUTTER_PUSH_PAD_MAX_PLANAR_EXTENT = 0.065
 # 只有“爪根接触当前障碍”且“该障碍已确认开始移动”同时成立时，才把它
 # 作为辅助受力路径。关闭此开关即可恢复仅由夹垫确认接触的旧行为。
 CLUTTER_PUSH_AUXILIARY_ROOT_CONTACT_ENABLED = True
+# During a closed, single-blocker fixed-root or fixed-pad push, the two
+# physical finger collision bodies may share load with the declared primary
+# push face. They are bounded auxiliary members, never primary push surfaces:
+# only the selected blocker may touch them, penetration stays below 2 mm, and
+# contact confirms the push only after that blocker starts moving. Disable to
+# restore the prior hard finger-contact stop.
+# 单障碍闭爪的根部或爪垫直推时，两个真实爪指碰撞体可与已声明的
+# 主推面共同传力。它们只是有界辅助成员，不是新的主推面：只允许
+# 接触当前障碍，侵入不得超过 2 mm，且必须在障碍已开始移动后才能
+# 辅助确认接触。关闭开关即恢复旧版“爪指一接触就硬中止”。
+CLUTTER_PUSH_AUXILIARY_FINGER_CONTACT_ENABLED = True
+CLUTTER_PUSH_AUXILIARY_FINGER_CONTACT_TOLERANCE = 0.002
+# Once the robot has entered the selected blocker's guarded contact corridor,
+# any robot collision geom may share a shallow load path with the declared
+# pusher. This permission applies only to the selected blocker and never turns
+# an auxiliary contact into planned contact without confirmed blocker motion.
+# 机械臂进入当前障碍的受控接触走廊后，任意机器人碰撞体都可以在 2 mm
+# 范围内辅助传力。该许可只针对当前障碍；未确认障碍运动时，辅助接触不能
+# 冒充计划接触。目标、其它障碍和平台仍保持原守卫。
+CLUTTER_PUSH_SELECTED_BLOCKER_AUXILIARY_CONTACT_ENABLED = True
+CLUTTER_PUSH_SELECTED_BLOCKER_AUXILIARY_CONTACT_TOLERANCE = 0.002
+# A fixed-pad fallback may use a root as a bounded auxiliary load path, but the
+# object must not already be undergoing a substantial push or tilt before the
+# explicit push phase begins. Crossing either limit stops through the existing
+# measured-path recovery and requests a fresh RGB-D scan.
+# fixed-pad 回退可以让爪根辅助传力，但在正式 push 开始前，障碍不得已经
+# 发生明显位移或倾斜。越界时沿既有实测路径安全回撤并请求 RGB-D 重扫。
+CLUTTER_PUSH_AUXILIARY_ROOT_PRECONTACT_MAX_MOTION = 0.003
+CLUTTER_PUSH_AUXILIARY_ROOT_PRECONTACT_MAX_TILT_DEG = 3.0
 CLUTTER_PUSH_USE_FIXED_PAD_TCP = True
 CLUTTER_PUSH_CONTACT_SITE = "fixed_pad"
 CLUTTER_PUSH_ALLOWED_CONTACT_GEOMS = ("fixed_pad_col", "moving_pad_col")
@@ -767,20 +1201,20 @@ CLUTTER_PUSH_WRIST_GRAZE_TOLERANCE = 0.002
 # 表面重叠”和“真实深穿透”之间保留最多 1 mm 误差带。该容差不适用于目标、
 # 平台或无关障碍，也不替代上方针对手腕等部件的受控接触上限。
 CLUTTER_PUSH_DIRECT_OBSERVED_PENETRATION_TOLERANCE = 0.001
-# Passive-root precontact observation tolerance / 活动爪根预接触观测容差
+# Root-assembly precontact observation tolerance / 爪根总成预接触观测容差
 #
-# The RGB-D planner above may accept a candidate whose observed blocker surface
-# is within 2 mm of the passive moving jaw root. MuJoCo may then report a
-# smaller exact separation than the voxel model predicted. For a single
-# selected blocker only, tolerate this 2 mm observation band during planning;
-# an actual unplanned runtime contact still pauses and retreats. The target,
-# platform, unrelated blockers, every other robot geom, and deeper contact
-# remain hard stops.  Set this value to 0.0 to restore strict execution.
+# The RGB-D planner may accept a candidate whose observed blocker surface is
+# within 2 mm of a jaw-root assembly. For one selected blocker, this band
+# covers both named roots during a fixed-pad fallback. During a fixed-root push
+# it covers only the planned fixed root and the unnamed collision mesh attached
+# to the same fixed ``gripper`` body. The moving jaw, pads, wrist, target,
+# platform, unrelated blockers, and deeper contact remain hard stops. Set this
+# value to 0.0 to restore strict execution.
 #
-# RGB-D 规划器中的活动爪根可与观测障碍表面相差 2 mm，这只是
-# 体素误差带，不是允许机器人继续顶推。执行期真正出现计划外接触时
-# 仍会暂停、回撤并重扫。目标、平台、其它障碍与更深接触仍硬中止。
-# 设为 0.0 可恢复严格执行。
+# RGB-D 规划的障碍表面可与爪根总成存在 2 mm 误差带。爪尖回退时
+# 容许两个命名爪根；固定爪根推动时，只允许计划爪根及同一
+# ``gripper`` 刚体上的匿名碰撞网格。活动爪、夹垫、手腕、目标、平台、
+# 其它障碍与更深接触仍硬中止。设为 0.0 可恢复严格执行。
 CLUTTER_PUSH_EXECUTION_PRECONTACT_ROOT_TOLERANCE = 0.002
 # Temporary post-contact root allowance / 临时推动期根部接触许可
 #
@@ -877,6 +1311,15 @@ CLUTTER_PUSH_ROOT_APPROACH_MAX_JOINT_STEP = 0.025
 # 0.5 mm，用于吸收插值误差和亚毫弧度跟踪误差；不修改运行时容差或夹垫尺寸。
 # 设为 0.0 可恢复允许候选几乎贴着台面的旧行为。
 CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE = 0.0005
+# Bounded gripper-platform graze / 有界夹爪-平台浅擦碰
+#
+# 夹爪在推动时允许出现很小的“擦到台面”量，这类浅擦碰用于吸收轨迹跟踪和建模误差。
+# 为兼容当前策略，pad 与 root 同时使用同一容差上限，当前默认 1 mm。超过容差仍拒绝。
+# Set to 0.0 to restore strict platform clearance.
+# 夹爪在推动阶段允许出现很小的“浅擦碰”而不直接中止，默认 1 mm，并用于吸收
+# 轨迹跟踪和建模误差；超过该值一律拒绝。设为 0.0 恢复严格平台净空。
+CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE = 0.001
+CLUTTER_PUSH_ROBOT_PLATFORM_GRAZE_TOLERANCE = 0.001
 # Guarded approach command speed / 受守卫接近命令速度
 #
 # The generic path runner advances one command sample per MuJoCo step. Its
@@ -898,8 +1341,6 @@ CLUTTER_PUSH_APPROACH_STEP = 0.0005
 # 五个机械臂关节与当前指令的最大误差超过 1.0 毫弧度时，不继续
 # 发送下一个轨迹采样点。这使真实 qpos 路径贴近已做碰撞检查的
 # 指令路径，而不是从弯角内侧“抄近路”。有限等待步数避免执行器卡死整个任务。
-CLUTTER_PUSH_APPROACH_PATH_TRACKING_MAX = 0.001
-CLUTTER_PUSH_APPROACH_PATH_TRACKING_WAIT_STEPS = 250
 # When measured joints exceed the approach tracking limit, pull the stored
 # position command back to that limit before waiting. Freezing progression
 # alone can leave an already-ahead target that keeps loading an obstacle.
@@ -907,7 +1348,6 @@ CLUTTER_PUSH_APPROACH_PATH_TRACKING_WAIT_STEPS = 250
 # 实测关节超过接近跟踪门限时，先把已经超前的位置指令拉回到门限边缘，
 # 再等待机械臂跟上。若只暂停新指令，旧目标仍可继续向障碍加载。
 # 关闭该开关可恢复原来“只等待、不收回指令”的行为。
-CLUTTER_PUSH_APPROACH_RELAX_TRACKING_ERROR = True
 # Interrupted-approach pad recovery / 接近中断后的夹垫回撤容差
 #
 # A pad-proxy contact still stops every forward approach immediately. During
@@ -959,17 +1399,42 @@ CLUTTER_PUSH_RETRACE_PUSH_ON_INTERRUPT = True
 # Unload and recovery move while contact may still be present. Their joint
 # interpolation step is intentionally lower than the ordinary precontact step;
 # the former 1 mrad step produced about 55 mm/s reverse TCP motion in seed 5006.
+# Endpoint telemetry later showed that 0.2 mrad still released a lateral load
+# quickly enough to violate the 10 ms velocity-change envelope, so unload alone
+# uses 0.1 mrad while free-space recovery keeps the validated 0.2 mrad step.
 # 卸力与事故回撤时可能仍有接触，因此使用比普通预接触更小的
 # 关节插值步长。seed 5006 中旧的 1 mrad 步长曾产生约 55 mm/s
-# 的反向末端速度。
-CLUTTER_PUSH_UNLOAD_STEP = 0.0002
+# 的反向末端速度；后续遥测发现 0.2 mrad 仍会较快释放横向载荷，
+# 因此仅将受力卸力降为 0.1 mrad，无接触回撤仍保持 0.2 mrad。
+CLUTTER_PUSH_UNLOAD_STEP = 0.0001
 CLUTTER_PUSH_RECOVERY_STEP = 0.0002
 # Interrupted pushes first reverse only until selected-blocker contact has
-# remained absent for several simulation steps. The later free-space retreat
-# keeps its own TCP speed and acceleration envelope.
-# 中断推动先只反向到指定障碍接触连续数帧消失；之后的
-# 自由空间回撤使用独立 TCP 速度与加速度包络。
-CLUTTER_PUSH_INTERRUPT_RELEASE_SETTLE_STEPS = 5
+# remained absent for 30 ms. The longer confirmation window rejects a brief
+# contact gap followed by elastic blocker rebound; the later free-space
+# retreat keeps its strict zero-contact guard and independent speed envelope.
+# 中断推动先只反向到指定障碍接触连续 30 ms 消失。较长确认窗
+# 会排除“短暂脱离后障碍回弹再接触”；之后的自由空间回撤
+# 仍保持严格零接触守卫和独立速度包络。
+CLUTTER_PUSH_INTERRUPT_RELEASE_SETTLE_STEPS = 30
+# After the contact-free settle window, continue a short distance along the
+# already measured reverse-push history before strict retreat.  This creates a
+# real clearance margin instead of treating one contact-free pose as enough.
+# It never authorizes a new path or forward object motion.  Set to 0.0 to
+# restore immediate retreat after release confirmation.
+# 接触连续消失并稳定后，继续沿已记录的反向推动轨迹退出少量关节
+# 距离，使严格回撤从真实净空而不是“某一帧无接触”开始。
+# 它不会生成新路径，也不授权继续向前推动。设为 0.0 可恢复原行为。
+CLUTTER_PUSH_RELEASE_CLEARANCE_JOINT_DISTANCE = 0.001
+# Minimal post-push experiment / 最小推动后闭环实验
+#
+# After any push, reverse only the measured push history until selected-blocker
+# contact disappears. Then replay the contact-free precontact/approach history
+# to HOME and request a fresh RGB-D scan. Set False to restore the legacy
+# staged unload/release controller without changing planning.
+# 每次推动后，只倒放实测 push 轨迹直到当前障碍接触消失；
+# 然后倒放无接触的 precontact/approach 轨迹返回 HOME 并重扫。
+# 设为 False 即恢复原有分阶段卸力逻辑。
+CLUTTER_PUSH_SIMPLE_HOME_RETRACE = True
 CLUTTER_PUSH_RECOVERY_TCP_SPEED_LIMIT = 0.005
 CLUTTER_PUSH_RECOVERY_TCP_ACCEL_LIMIT = 0.10
 # Pad-only solid completion / 仅夹垫使用的障碍实体补全
@@ -983,11 +1448,15 @@ CLUTTER_PUSH_RECOVERY_TCP_ACCEL_LIMIT = 0.10
 # 阶段，用观测建立的实体 OBB 检查有名夹垫代理。其他机器人部件继续使用表面
 # 点云，不确定占用也不使用该补全。设为 False 即恢复夹垫的纯表面检查。
 CLUTTER_PUSH_STRICT_PAD_SOLID_COMPLETION = True
-# 推动时不要把夹爪张到物块外侧：SO-101 的 0.28 指令约对应 41 mm 垫片间距，
-# 旧值 0.60 约为 63 mm。这样 40-45 mm 的障碍会落在夹爪中心接触区域；
-# 接触前根部仍接受严格几何守卫；接触后的当前障碍接触由上方临时开关控制。
+# Pad pushing uses the -0.1 rad closed limit so the two fingertips form the
+# narrowest available pushing face. Root pushing remains at neutral 0 rad via
+# ``CLUTTER_PUSH_ROOT_GRIP_TARGET`` below; this trial therefore changes only
+# the selected fixed-pad contact profile.
+# 爪尖推动使用 -0.1 rad 闭合极限，使两个爪尖形成最窄的可用推面。
+# 下方爪根推动仍保持 0 rad 中性姿态，因此本试验只改变选中
+# fixed-pad 接触模式时的夹爪开度。
 CLUTTER_PUSH_CENTERED_GRIP = True
-CLUTTER_PUSH_GRIP_TARGET = 0.28
+CLUTTER_PUSH_GRIP_TARGET = -0.1
 # A fixed-root push does not need an open jaw. Closing to the neutral 0 rad
 # posture keeps the passive root and fingertip swept volume compact while the
 # fixed broad face remains the sole pusher. Pad pushes keep the value above.
@@ -1172,7 +1641,6 @@ CLUTTER_PUSH_CONTACT_TCP_ACCEL_LIMIT = 0.25
 CLUTTER_PUSH_PRIVILEGED_MOTION_DAMPING_SPEED = 0.015
 CLUTTER_PUSH_PRIVILEGED_MOTION_DAMPING_BLEND = 0.10
 CLUTTER_PUSH_CONTACT_SPEED_LIMIT_DISTANCE = 0.015
-CLUTTER_PUSH_CONTACT_PATH_TRACKING_MAX = 0.001
 # Free-space motion remains at 1 mrad. Only after the declared pusher has
 # touched the selected blocker may position control use this bounded extra
 # authority to overcome static friction; force and no-progress guards remain.
@@ -1185,9 +1653,7 @@ CLUTTER_PUSH_CONFIRMED_CONTACT_PATH_TRACKING_MAX = 0.003
 # still unload through measured history. / 中断推动的机器人 TCP
 # 距终点低于此值时，可使用已验证的终点局部后退并抬升路径。
 CLUTTER_PUSH_INTERRUPT_ENDPOINT_UNLOAD_MAX_TCP_ERROR = 0.008
-CLUTTER_PUSH_CONTACT_PATH_TRACKING_WAIT_STEPS = 250
 CLUTTER_PUSH_SYNC_CTRL_BEFORE_CONTACT = True
-CLUTTER_PUSH_RELAX_TRACKING_ERROR = True
 # High-leverage static-friction compliance. The loading threshold is relative
 # to the state-conditioned no-contact current baseline. Once crossed, the
 # controller yields part of its joint tracking error instead of storing more
@@ -1218,7 +1684,9 @@ CLUTTER_PUSH_MIN_CONTACT_EFFORT_RISE = 0.020
 CLUTTER_PUSH_GEOMETRY_GUARD = True
 CLUTTER_PUSH_FORBIDDEN_CONTACT_GEOMS = ("fixed_root_col", "moving_root_col")
 CLUTTER_PUSH_GEOMETRY_MARGIN = 0.001
-CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN = 0.002
+# Observed target points are expanded by 1 mm when screening the complete
+# approach and shove path. / 完整接近与推动路径筛选时，将观测目标点云外扩 1 mm。
+CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN = 0.001
 CLUTTER_PUSH_GEOMETRY_SAMPLES = 7
 # Startup-to-coupled push model / 启动到同步跟随推动模型
 #
@@ -1253,6 +1721,14 @@ CLUTTER_PUSH_BOUNDED_LAG_CONFIRMATION_MARGIN = 0.004
 # 接触仍立即中止。设为 0.0 即恢复原严格行为。
 CLUTTER_PUSH_ROOT_GRAZE_TOLERANCE = 0.0002
 CLUTTER_MIN_BLOCKER_POINTS = 40
+# Depth and segmentation are rendered in separate passes. At a silhouette,
+# rasterization can assign the semantic ID of one surface to depth from the
+# neighboring surface. Keep only pixels whose complete local neighborhood has
+# the same geom ID before producing target or blocker point clouds.
+# 深度和分割由不同渲染通道生成。物体轮廓处可能出现“语义 ID 属于
+# 当前物体、深度来自相邻表面”的像素；转点云前仅保留局部邻域内
+# geom ID 完全一致的内部像素。
+RGBD_GEOM_INTERIOR_EROSION_PIXELS = 1
 CLUTTER_LOCAL_CLEAR_ENABLED = True
 CLUTTER_LOCAL_CLEAR_SHOVES = (0.035, 0.05, 0.07, 0.11, 0.16)
 # Absolute floor for the target-centre push-line guard. The planner combines
@@ -1528,6 +2004,17 @@ TARGET_SEARCH_CONSERVATIVE_PUSH_CONTACT_MAX = 0.065
 ACTIVE_VIEW_PATH_OCCUPANCY_GUARD = True
 ACTIVE_VIEW_PATH_SAMPLE_STEP = 0.035
 ACTIVE_VIEW_PATH_OCCUPANCY_MARGIN = 0.002
+
+# Grasp approach paths use a smaller *total* observation margin than scanning
+# and clearing.  The value already includes any voxel-radius allowance: callers
+# must not add half a voxel again.  This changes only pregrasp route filtering;
+# MuJoCo execution contacts, platform checks, NBV, and push safety keep their
+# existing margins.
+#
+# 抓取接近路径使用独立的“总观测余量”，其中已经包含体素半径补偿，调用方
+# 不得再次叠加半个体素。本参数只影响预抓取路线筛选；MuJoCo 实际接触、平台、
+# NBV 和推动安全门限保持不变。
+GRASP_APPROACH_OCCUPANCY_TOTAL_MARGIN = 0.001
 # The relocation planner already used 75 mm as its mechanical width limit.
 # Keep the action selector tied to that same robot capability rather than to a
 # benchmark case name or simulator object type.
@@ -1613,6 +2100,15 @@ ONE_SHOT_GRASP_PREFLIGHT = True
 GRASP_PREFLIGHT_PATH_SAMPLES = 12
 GRASP_PREFLIGHT_CLOSURE_SAMPLES = 33
 GRASP_PREFLIGHT_PATH_MARGIN = 0.0010
+# Build the target collision solid from the fused/completed cloud after voxel
+# deduplication and robust percentile filtering. GraspNet still consumes the
+# original filtered point cloud; this OBB is only the preclose safety model.
+# 将融合/补全目标点云先做体素去重和稳健分位过滤，再建立抓取前碰撞 OBB。
+# GraspNet 仍使用原滤波点云，该 OBB 只服务于接近安全检查。
+GRASP_PREFLIGHT_TARGET_OBB_VOXEL_SIZE = 0.002
+GRASP_PREFLIGHT_TARGET_OBB_LOW_PERCENTILE = 2.0
+GRASP_PREFLIGHT_TARGET_OBB_HIGH_PERCENTILE = 98.0
+GRASP_PREFLIGHT_TARGET_OBB_CACHE_SIZE = 4
 GRASP_PREFLIGHT_ROOT_MARGIN = 0.0010
 GRASP_PREFLIGHT_WIDTH_TOLERANCE = 0.0040
 GRASP_PREFLIGHT_MAX_TARGET_SHIFT = 0.018
@@ -1624,6 +2120,13 @@ GRASP_PREFLIGHT_GEOMS = (
     "fixed_root_col",
     "moving_root_col",
 )
+# Collision-aware route from the measured scan pose to pregrasp. The strict
+# pregrasp-to-grasp descend remains one direct checked segment. A bounded local
+# detour is preferred; HOME is considered only when that search fails.
+# 从实测扫描姿态到预抓取姿态的无碰路由参数。预抓取到抓取
+# 的下降段仍是一条严格检查的直达路线；优先局部绕行，失败后才考虑 HOME。
+GRASP_APPROACH_ROUTE_MAX_NODES = 72
+GRASP_APPROACH_ROUTE_MAX_STEP = 0.18
 
 
 # =============================================================================

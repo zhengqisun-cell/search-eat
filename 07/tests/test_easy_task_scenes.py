@@ -368,6 +368,23 @@ class EasyMedianSceneTests(unittest.TestCase):
         gap = (TARGET_POS[0] - TARGET_HALF[0]) - (negative.pos[0] + negative.size[0])
         self.assertAlmostEqual(gap, 0.002)
 
+    def test_y_partial_platform_extends_only_away_from_robot(self):
+        """Y 部分遮挡只扩展平台远端，不改靠机械臂边界。"""
+
+        case = CASES["y_partial_occlusion"]
+        self.assertEqual(case.platform_pos, (0.29, 0.0, 0.025))
+        self.assertEqual(case.platform_size, (0.16, 0.27, 0.025))
+        self.assertAlmostEqual(case.platform_pos[0] - case.platform_size[0], 0.13)
+        self.assertAlmostEqual(case.platform_pos[0] + case.platform_size[0], 0.45)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = build_case_xml(case, Path(tmp))
+            root = ET.parse(output).getroot()
+            platform = root.find("./worldbody/geom[@name='platform']")
+            self.assertIsNotNone(platform)
+            self.assertEqual(platform.get("pos"), "0.290000 0.000000 0.025000")
+            self.assertEqual(platform.get("size"), "0.160000 0.270000 0.025000")
+
     def test_complex_demo_has_three_direct_and_two_far_occluders(self):
         case = CASES["complex_five_occluders"]
         self.assertEqual(case.level, "demo")
@@ -408,6 +425,28 @@ class EasyMedianSceneTests(unittest.TestCase):
             sidecar = json.loads(output.with_suffix(".scene.json").read_text(encoding="utf-8"))
             self.assertEqual(sidecar["scene_instance_id"], instance.scene_instance_id)
 
+    def test_median_full_platform_extends_only_away_from_robot(self):
+        """The larger platform preserves every task-object pose.
+
+        扩大的平台只增加机械臂远端支撑区，不移动目标或障碍。
+        """
+
+        case = CASES["median_full_multi_occlusion"]
+        self.assertEqual(case.platform_pos, (0.29, 0.0, 0.025))
+        self.assertEqual(case.platform_size, (0.16, 0.27, 0.025))
+        self.assertAlmostEqual(case.platform_pos[0] - case.platform_size[0], 0.13)
+        self.assertAlmostEqual(case.platform_pos[0] + case.platform_size[0], 0.45)
+        self.assertEqual(case.target_pos, TARGET_POS)
+        np.testing.assert_allclose(
+            np.asarray([item.pos for item in case.objects], dtype=float),
+            (
+                (0.263, 0.032, 0.102),
+                (0.263, -0.036, 0.098),
+                (0.322, 0.037, 0.076),
+            ),
+            atol=1e-12,
+        )
+
     def test_target_search_hypothesis_is_behind_observed_blocker(self):
         blocker = SimpleNamespace(
             name="clutter_00",
@@ -431,6 +470,63 @@ class EasyMedianSceneTests(unittest.TestCase):
         np.testing.assert_allclose(center["blocker_center"], blocker_center)
         overhead_z = max(center["blocker_max_z"] + 0.085, 0.215)
         self.assertGreater(overhead_z, blocker.maxs[2])
+
+    def test_target_search_shadow_uses_rgbd_view_provenance(self):
+        """Survey end posture must not rotate an already observed shadow.
+
+        普查结束时机械臂停在哪里，不得改变已有 RGB-D 观测定义的阴影方向。
+        """
+
+        blocker = SimpleNamespace(
+            name="clutter_00",
+            mins=np.array([0.24, -0.02, 0.05]),
+            maxs=np.array([0.28, 0.02, 0.15]),
+        )
+        reference_camera = np.array([0.19, 0.05, 0.22])
+        scan = {
+            "clutter": [blocker],
+            "views": [
+                {
+                    "source_view_name": "home",
+                    "clutter_names": ["clutter_00"],
+                    "camera_position": reference_camera,
+                }
+            ],
+        }
+
+        first = target_search_hypotheses(scan, np.array([0.40, 0.20, 0.25]))
+        second = target_search_hypotheses(scan, np.array([0.10, -0.25, 0.18]))
+
+        self.assertEqual(len(first), 3)
+        self.assertEqual(len(second), 3)
+        for first_item, second_item in zip(first, second):
+            np.testing.assert_allclose(first_item["center"], second_item["center"])
+            np.testing.assert_allclose(
+                first_item["away_direction"], second_item["away_direction"]
+            )
+            np.testing.assert_allclose(
+                first_item["reference_camera_position"], reference_camera
+            )
+            self.assertEqual(first_item["reference_view_name"], "home")
+
+    def test_target_search_shadow_keeps_current_camera_fallback(self):
+        """Legacy scans without view records retain their original behavior.
+
+        没有逐视角来源记录的旧扫描继续使用调用者提供的当前相机位置。
+        """
+
+        blocker = SimpleNamespace(
+            name="clutter_00",
+            mins=np.array([0.24, -0.02, 0.05]),
+            maxs=np.array([0.28, 0.02, 0.15]),
+        )
+        camera = np.array([0.19, 0.05, 0.22])
+        hypotheses = target_search_hypotheses({"clutter": [blocker]}, camera)
+
+        self.assertEqual(len(hypotheses), 3)
+        for item in hypotheses:
+            np.testing.assert_allclose(item["reference_camera_position"], camera)
+            self.assertEqual(item["reference_view_name"], "current_camera_fallback")
 
 
 if __name__ == "__main__":

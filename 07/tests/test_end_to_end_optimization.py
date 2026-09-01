@@ -28,6 +28,8 @@ import blocker_action_policy
 import blocker_relocation
 import blocker_relocation_execution
 import active_view_planning
+import clear_action_coordinator
+import clutter_perception
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
 from scenes import generate as scene_generator
@@ -48,6 +50,49 @@ from observed_occupancy import build_occupancy, corridor_intersects
 def box_points(center, half, count=600, seed=0):
     rng = np.random.default_rng(seed)
     return rng.uniform(-np.asarray(half), np.asarray(half), size=(count, 3)) + np.asarray(center)
+
+
+def box_surface_points(center, half, samples=13):
+    """Return deterministic samples on all six faces of one cuboid."""
+
+    center = np.asarray(center, dtype=np.float64)
+    half = np.asarray(half, dtype=np.float64)
+    axes = [
+        np.linspace(center[index] - half[index], center[index] + half[index], samples)
+        for index in range(3)
+    ]
+    faces = []
+    for fixed_axis in range(3):
+        free_axes = [index for index in range(3) if index != fixed_axis]
+        first, second = np.meshgrid(
+            axes[free_axes[0]],
+            axes[free_axes[1]],
+            indexing="xy",
+        )
+        for sign in (-1.0, 1.0):
+            points = np.empty((first.size, 3), dtype=np.float64)
+            points[:, fixed_axis] = center[fixed_axis] + sign * half[fixed_axis]
+            points[:, free_axes[0]] = first.ravel()
+            points[:, free_axes[1]] = second.ravel()
+            faces.append(points)
+    return np.vstack(faces)
+
+
+def blocker_view(name, points, camera_position):
+    """Build matching public/raw view records for geometry-evidence tests."""
+
+    return (
+        {
+            "name": name,
+            "source_view_name": name,
+            "clutter_names": ["clutter_00"],
+            "camera_position": camera_position,
+        },
+        {
+            "source_view_name": name,
+            "clutter": [SimpleNamespace(name="clutter_00", points=points)],
+        },
+    )
 
 
 class ObservedOccupancyTests(unittest.TestCase):
@@ -72,6 +117,40 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertGreater(occupancy.raw_maxs[0], 0.50)
         self.assertLess(occupancy.robust_maxs[0], 0.28)
         self.assertLess(occupancy.robust_maxs[1], 0.03)
+
+    def test_segmentation_interior_removes_boundary_and_isolated_ids(self):
+        """Only a stable same-ID neighborhood may produce object depth points.
+
+        只有稳定的同 ID 内部邻域才能生成物体深度点；孤立误标和轮廓
+        像素必须被移除。
+        """
+
+        geom_ids = np.zeros((7, 7), dtype=np.int64)
+        geom_ids[2:5, 2:5] = 41
+        geom_ids[0, 6] = 41
+
+        interior = clutter_perception.segmentation_interior_mask(
+            geom_ids,
+            41,
+            erosion_pixels=1,
+        )
+
+        self.assertEqual(int(interior.sum()), 1)
+        self.assertTrue(bool(interior[3, 3]))
+        self.assertFalse(bool(interior[0, 6]))
+
+    def test_segmentation_interior_can_be_disabled_for_rollback(self):
+        """A zero radius preserves the historical exact-ID mask."""
+
+        geom_ids = np.array([[7, 0], [7, 7]], dtype=np.int64)
+        np.testing.assert_array_equal(
+            clutter_perception.segmentation_interior_mask(
+                geom_ids,
+                7,
+                erosion_pixels=0,
+            ),
+            geom_ids == 7,
+        )
 
     def test_dense_new_top_view_does_not_drown_old_side_geometry(self):
         """A repeated top view must not erase older side/support evidence.
@@ -123,62 +202,223 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertAlmostEqual(float(np.ptp(occupancy.z_range)), 2.0 * half[2], delta=0.005)
         self.assertTrue(np.allclose(2.0 * occupancy.obb_half_xy, 2.0 * half[:2], atol=0.006))
 
-    def test_blocker_geometry_evidence_requires_angular_diversity(self):
-        """同一方位的多帧点云不应冒充完整障碍几何。"""
+    def test_converged_surface_obb_does_not_require_fixed_view_angle(self):
+        """几何已收敛时，固定视角数和角跨度只能作为诊断。"""
 
+        points = box_surface_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040])
         occupancy = build_occupancy(
             "clutter_00",
-            box_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040]),
-            source_views=("home", "near_home", "high_home"),
+            np.vstack([points, points]),
+            source_views=("front_a", "front_b"),
+            support_plane_z=0.05,
         )
-        same_side_scan = {
+        view_a, raw_a = blocker_view("front_a", points, [0.10, -0.004, 0.22])
+        view_b, raw_b = blocker_view("front_b", points, [0.10, 0.004, 0.22])
+        evidence = active_view_planning.blocker_geometry_evidence(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [view_a, view_b],
+                "_raw_view_outputs": [raw_a, raw_b],
+            },
+            "clutter_00",
+        )
+
+        self.assertTrue(evidence["sufficient"])
+        self.assertTrue(evidence["obb_converged"])
+        self.assertTrue(evidence["obb_surface_fit"])
+        self.assertTrue(evidence["obb_expansion_constrained"])
+        self.assertLess(evidence["angular_span_deg"], 40.0)
+        self.assertIn("insufficient_angular_diversity", evidence["diagnostic_warnings"])
+
+    def test_thin_front_plane_keeps_expansion_direction_unconstrained(self):
+        """重复正面薄层不能把未见的物体深度冒充为完整 OBB。"""
+
+        x, z = np.meshgrid(
+            np.linspace(0.215, 0.265, 13),
+            np.linspace(0.05, 0.13, 13),
+            indexing="xy",
+        )
+        points = np.column_stack([x.ravel(), np.full(x.size, -0.020), z.ravel()])
+        occupancy = build_occupancy(
+            "clutter_00",
+            np.vstack([points, points]),
+            source_views=("front_a", "front_b"),
+            support_plane_z=0.05,
+        )
+        view_a, raw_a = blocker_view("front_a", points, [0.10, -0.004, 0.22])
+        view_b, raw_b = blocker_view("front_b", points, [0.10, 0.004, 0.22])
+        evidence = active_view_planning.blocker_geometry_evidence(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [view_a, view_b],
+                "_raw_view_outputs": [raw_a, raw_b],
+            },
+            "clutter_00",
+        )
+
+        self.assertFalse(evidence["sufficient"])
+        self.assertFalse(evidence["obb_expansion_constrained"])
+        self.assertIn("obb_unconstrained_expansion", evidence["reason"])
+
+    def test_interior_cloud_fails_obb_surface_residual(self):
+        """大量盒内点不能冒充由真实表面支持的 OBB。"""
+
+        points = box_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040], count=4000)
+        occupancy = build_occupancy(
+            "clutter_00",
+            np.vstack([points, points]),
+            source_views=("volume_a", "volume_b"),
+            support_plane_z=0.05,
+        )
+        view_a, raw_a = blocker_view("volume_a", points, [0.10, 0.0, 0.22])
+        view_b, raw_b = blocker_view("volume_b", points, [0.10, 0.002, 0.22])
+        evidence = active_view_planning.blocker_geometry_evidence(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [view_a, view_b],
+                "_raw_view_outputs": [raw_a, raw_b],
+            },
+            "clutter_00",
+        )
+
+        self.assertFalse(evidence["sufficient"])
+        self.assertFalse(evidence["obb_surface_fit"])
+        self.assertIn("obb_surface_fit_insufficient", evidence["reason"])
+
+    def test_new_view_that_expands_obb_requires_another_confirmation(self):
+        """最新视角显著扩张 OBB 时必须继续补扫确认。"""
+
+        full = box_surface_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040])
+        partial = full[full[:, 0] <= 0.24]
+        occupancy = build_occupancy(
+            "clutter_00",
+            np.vstack([partial, full]),
+            source_views=("partial", "full"),
+            support_plane_z=0.05,
+        )
+        view_a, raw_a = blocker_view("partial", partial, [0.10, 0.0, 0.22])
+        view_b, raw_b = blocker_view("full", full, [0.10, 0.002, 0.22])
+        evidence = active_view_planning.blocker_geometry_evidence(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [view_a, view_b],
+                "_raw_view_outputs": [raw_a, raw_b],
+            },
+            "clutter_00",
+        )
+
+        self.assertFalse(evidence["sufficient"])
+        self.assertFalse(evidence["obb_converged"])
+        self.assertIn("obb_not_converged", evidence["reason"])
+
+    def test_geometry_sufficiency_only_clears_legacy_uncertainty_flag(self):
+        """新门控只解除旧不确定标志，不得修改任何规划几何。"""
+
+        points = box_surface_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040])
+        occupancy = build_occupancy(
+            "clutter_00",
+            np.vstack([points, points]),
+            source_views=("front_a", "front_b"),
+            support_plane_z=0.05,
+        )
+        occupancy = dataclasses.replace(occupancy, uncertain=True)
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=1,
+            points=occupancy.raw_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        view_a, raw_a = blocker_view("front_a", points, [0.10, -0.004, 0.22])
+        view_b, raw_b = blocker_view("front_b", points, [0.10, 0.004, 0.22])
+        prepared, evidence = easy_runner.blocker_with_verified_observed_obb(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [view_a, view_b],
+                "_raw_view_outputs": [raw_a, raw_b],
+            },
+            blocker,
+        )
+
+        self.assertTrue(evidence["sufficient"])
+        self.assertTrue(blocker.occupancy.uncertain)
+        self.assertFalse(prepared.occupancy.uncertain)
+        self.assertEqual("geometry_sufficient_observed_obb", prepared.planning_geometry)
+        np.testing.assert_array_equal(
+            blocker.occupancy.voxel_points,
+            prepared.occupancy.voxel_points,
+        )
+        np.testing.assert_array_equal(
+            blocker.occupancy.obb_half_xy,
+            prepared.occupancy.obb_half_xy,
+        )
+
+    def test_blocker_geometry_evidence_rejects_disconnected_fused_span(self):
+        """多个离散点团不得被包成一个可推动 OBB。"""
+
+        left_points = box_points(
+            [0.20, -0.01, 0.09],
+            [0.020, 0.015, 0.030],
+            seed=10,
+        )
+        right_points = box_points(
+            [0.40, 0.01, 0.09],
+            [0.020, 0.015, 0.030],
+            seed=11,
+        )
+        occupancy = build_occupancy(
+            "clutter_00",
+            np.vstack([left_points, right_points]),
+            source_views=("front", "left", "right"),
+        )
+        raw_views = [
+            {
+                "source_view_name": name,
+                "clutter": [
+                    SimpleNamespace(name="clutter_00", points=points)
+                ],
+            }
+            for name, points in (
+                ("front", left_points),
+                ("left", right_points),
+                ("right", left_points),
+            )
+        ]
+        scan = {
             "occupancies": {"clutter_00": occupancy},
             "views": [
                 {
-                    "name": f"view_{index}",
-                    "source_view_name": f"view_{index}",
+                    "name": name,
+                    "source_view_name": name,
                     "clutter_names": ["clutter_00"],
-                    "camera_position": [0.10, offset, 0.22],
+                    "camera_position": position,
                 }
-                for index, offset in enumerate((-0.005, 0.0, 0.005))
+                for name, position in (
+                    ("front", [0.08, 0.0, 0.22]),
+                    ("left", [0.30, 0.20, 0.22]),
+                    ("right", [0.30, -0.20, 0.22]),
+                )
             ],
+            "_raw_view_outputs": raw_views,
         }
-        same_side = active_view_planning.blocker_geometry_evidence(
-            same_side_scan,
+
+        evidence = active_view_planning.blocker_geometry_evidence(
+            scan,
             "clutter_00",
         )
-        self.assertFalse(same_side["sufficient"])
-        self.assertIn("insufficient_angular_diversity", same_side["reason"])
 
-        diverse_scan = dict(same_side_scan)
-        diverse_scan["views"] = [
-            {
-                "name": "front",
-                "source_view_name": "front",
-                "clutter_names": ["clutter_00"],
-                "camera_position": [0.10, 0.0, 0.22],
-            },
-            {
-                "name": "left",
-                "source_view_name": "left",
-                "clutter_names": ["clutter_00"],
-                "camera_position": [0.24, 0.15, 0.22],
-            },
-            {
-                "name": "right",
-                "source_view_name": "right",
-                "clutter_names": ["clutter_00"],
-                "camera_position": [0.24, -0.15, 0.22],
-            },
-        ]
-        diverse = active_view_planning.blocker_geometry_evidence(
-            diverse_scan,
-            "clutter_00",
+        self.assertFalse(evidence["sufficient"])
+        self.assertTrue(evidence["geometry_anomalous"])
+        self.assertIn("disconnected_observed_geometry", evidence["reason"])
+        self.assertIn(
+            "fused_view_extent_disagreement",
+            evidence["diagnostic_warnings"],
         )
-        self.assertTrue(diverse["sufficient"])
-        self.assertGreaterEqual(diverse["angular_span_deg"], 40.0)
+        self.assertTrue(evidence["component_check_performed"])
+        self.assertGreaterEqual(evidence["significant_component_count"], 2)
 
-    def test_prepush_refinement_request_is_planning_only_and_one_shot(self):
+    def test_prepush_refinement_request_is_planning_only_and_once_per_epoch(self):
         occupancy = build_occupancy(
             "clutter_00",
             box_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040]),
@@ -187,6 +427,11 @@ class ObservedOccupancyTests(unittest.TestCase):
             "occupancies": {"clutter_00": occupancy},
             "views": [],
             "_raw_view_outputs": [object()],
+            "scene_epoch": 0,
+            "grasp_corridor_clear_request": {
+                "blocker": "clutter_00",
+                "candidate_index": -206,
+            },
         }
         failure = {
             "reason": "blocker_geometry_refinement_required",
@@ -201,11 +446,38 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         self.assertIsNotNone(request)
         self.assertEqual(request["blocker"], "clutter_00")
+        self.assertEqual(
+            request["grasp_corridor_clear_request"],
+            scan["grasp_corridor_clear_request"],
+        )
         self.assertIsNone(
             easy_runner.make_blocker_geometry_refinement_request(
                 scan,
                 {**failure, "pushes": [{"status": "contact_abort"}]},
                 {},
+            )
+        )
+        # Episode-level history must not suppress a planning-only refinement in
+        # the current cycle. / 回合历史推动不得屏蔽当前纯规划补扫。
+        after_prior_push = easy_runner.make_blocker_geometry_refinement_request(
+            scan,
+            {
+                **failure,
+                "current_action_executed": False,
+                "pushes": [{"status": "ok", "from_prior_cycle": True}],
+            },
+            {},
+        )
+        self.assertIsNotNone(after_prior_push)
+        self.assertIsNone(
+            easy_runner.make_blocker_geometry_refinement_request(
+                scan,
+                failure,
+                {
+                    "clutter_00@epoch_0": (
+                        cfg.PREPUSH_BLOCKER_REFINEMENT_MAX_ATTEMPTS
+                    )
+                },
             )
         )
         self.assertIsNone(
@@ -215,9 +487,16 @@ class ObservedOccupancyTests(unittest.TestCase):
                 {"clutter_00": cfg.PREPUSH_BLOCKER_REFINEMENT_MAX_ATTEMPTS},
             )
         )
+        next_epoch_request = easy_runner.make_blocker_geometry_refinement_request(
+            {**scan, "scene_epoch": 1},
+            failure,
+            {"clutter_00@epoch_0": cfg.PREPUSH_BLOCKER_REFINEMENT_MAX_ATTEMPTS},
+        )
+        self.assertIsNotNone(next_epoch_request)
+        self.assertEqual(next_epoch_request["attempt_key"], "clutter_00@epoch_1")
 
-    def test_alternate_blocker_requires_targeted_geometry_verification(self):
-        """切换障碍后必须先定向补扫，补扫仍不完整时不得执行动作。"""
+    def test_alternate_blocker_reuses_sufficient_geometry(self):
+        """第二候选几何充分时直接复用，不得强制执行重复补扫。"""
 
         occupancy = build_occupancy(
             "clutter_01",
@@ -246,8 +525,12 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertTrue(first["allowed"])
 
         alternate = easy_runner.alternate_blocker_geometry_gate(scan, "clutter_01", 1)
-        self.assertFalse(alternate["allowed"])
-        self.assertTrue(alternate["request_refinement"])
+        self.assertTrue(alternate["allowed"])
+        self.assertFalse(alternate["request_refinement"])
+        self.assertEqual(
+            alternate["reason"],
+            "alternate_blocker_geometry_sufficient",
+        )
 
         forced_request = easy_runner.make_blocker_geometry_refinement_request(
             scan,
@@ -263,6 +546,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         self.assertIsNotNone(forced_request)
         self.assertEqual(forced_request["trigger"], "alternate_blocker_test")
+        self.assertTrue(forced_request["force_refinement"])
 
         incomplete = {
             **scan,
@@ -299,7 +583,10 @@ class ObservedOccupancyTests(unittest.TestCase):
             1,
         )
         self.assertTrue(accepted["allowed"])
-        self.assertEqual(accepted["reason"], "alternate_blocker_geometry_verified")
+        self.assertEqual(
+            accepted["reason"],
+            "alternate_blocker_geometry_sufficient",
+        )
 
         later_blocker_is_current = {
             **incomplete,
@@ -325,6 +612,55 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertFalse(retained_rejection["allowed"])
         self.assertFalse(retained_rejection["request_refinement"])
 
+    def test_geometry_anomaly_refines_primary_then_rejects_if_persistent(self):
+        """首选障碍的异常 OBB 也只能补扫，不得直接参与推动。"""
+
+        scan = {
+            "occupancies": {"clutter_00": object()},
+            "_raw_view_outputs": [object()],
+        }
+        anomalous = {
+            "available": True,
+            "sufficient": False,
+            "geometry_anomalous": True,
+            "reason": "disconnected_observed_geometry",
+        }
+        with patch.object(
+            active_view_planning,
+            "blocker_geometry_evidence",
+            return_value=anomalous,
+        ):
+            requested = easy_runner.alternate_blocker_geometry_gate(
+                scan,
+                "clutter_00",
+                0,
+            )
+            persistent = easy_runner.alternate_blocker_geometry_gate(
+                {
+                    **scan,
+                    "blocker_geometry_refinement": {
+                        "requested": True,
+                        "performed": True,
+                        "blocker": "clutter_00",
+                    },
+                },
+                "clutter_00",
+                0,
+            )
+
+        self.assertFalse(requested["allowed"])
+        self.assertTrue(requested["request_refinement"])
+        self.assertEqual(
+            requested["refinement_trigger"],
+            "cross_view_geometry_anomaly",
+        )
+        self.assertFalse(persistent["allowed"])
+        self.assertFalse(persistent["request_refinement"])
+        self.assertEqual(
+            persistent["reason"],
+            "blocker_geometry_anomaly_persists_after_refinement",
+        )
+
     def test_offline_obb_audit_reports_center_size_and_yaw_errors(self):
         import mujoco
 
@@ -341,12 +677,27 @@ class ObservedOccupancyTests(unittest.TestCase):
             geom_id=geom_id,
             occupancy=occupancy,
         )
+        target_geom_id = int(model.geom("target").id)
+        target_center = np.asarray(data.geom_xpos[target_geom_id], dtype=float)
+        target_half = np.asarray(model.geom_size[target_geom_id], dtype=float)
+        target_points = box_points(target_center, target_half * 0.98, count=1000)
+        target_mins = target_center - target_half
+        target_maxs = target_center + target_half
 
         audit = easy_runner.offline_observed_obb_audit(
             mujoco,
             model,
             data,
-            {"clutter": [blocker]},
+            {
+                "clutter": [blocker],
+                "target_points": target_points,
+                "planning_target_points": target_points,
+                "target_completion": {
+                    "enabled": True,
+                    "estimated_mins": target_mins.tolist(),
+                    "estimated_maxs": target_maxs.tolist(),
+                },
+            },
         )
 
         record = audit["objects"]["clutter_00"]
@@ -358,6 +709,95 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("observed_yaw_deg", record)
         self.assertIn("truth_yaw_deg", record)
         self.assertIn("yaw_error_deg", record)
+        target_record = audit["objects"]["target"]
+        self.assertEqual("target", target_record["object_role"])
+        self.assertEqual("target_symmetric_completion", target_record["estimate_source"])
+        self.assertTrue(target_record["estimate_available"])
+        self.assertIn("estimated_center_xyz", target_record)
+        self.assertIn("truth_center", target_record)
+        self.assertIn("actual_center_xyz", target_record)
+        self.assertIn("center_error_xyz_mm", target_record)
+        self.assertIn("estimated_size_xyz", target_record)
+        self.assertIn("truth_size_xyz", target_record)
+        self.assertIn("actual_size_xyz", target_record)
+        self.assertIn("size_error_xyz_mm", target_record)
+        self.assertLess(target_record["center_error_norm_mm"], 1e-6)
+        self.assertLess(target_record["size_error_norm_mm"], 1e-6)
+
+    def test_offline_obb_audit_marks_unobserved_objects_without_fake_estimates(self):
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+
+        audit = easy_runner.offline_observed_obb_audit(
+            mujoco,
+            model,
+            data,
+            {
+                "clutter": [],
+                "target_points": np.empty((0, 3)),
+                "planning_target_points": np.empty((0, 3)),
+                "target_completion": {"enabled": False},
+            },
+        )
+
+        self.assertIn("clutter_00", audit["objects"])
+        self.assertFalse(audit["objects"]["clutter_00"]["estimate_available"])
+        self.assertNotIn("estimated_center_xyz", audit["objects"]["clutter_00"])
+        self.assertFalse(audit["objects"]["target"]["estimate_available"])
+        self.assertCountEqual(
+            ["clutter_00", "target"],
+            audit["missing_estimates"],
+        )
+
+    def test_offline_platform_boundary_audit_reports_estimate_truth_error(self):
+        """Platform truth comparison must remain an explicit offline JSON audit."""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        audit = easy_runner.offline_platform_boundary_audit(
+            mujoco,
+            model,
+            data,
+            {
+                "platform_boundary_complete": False,
+                "platform_boundary_inferred": True,
+                "platform_boundary_inference_confidence": 0.85,
+                "observed_platform_edge_sides": (
+                    "left",
+                    "right",
+                    "bottom",
+                ),
+                "inferred_platform_bounds_xy": (
+                    (0.14, 0.32),
+                    (-0.26, 0.25),
+                ),
+                "platform_plane_z": 0.050,
+            },
+        )
+
+        self.assertEqual("offline_audit_only", audit["truth_usage"])
+        self.assertTrue(audit["estimate_available"])
+        self.assertTrue(audit["boundary_inferred_accepted"])
+        self.assertIn("actual_bounds_xy", audit)
+        self.assertIn("estimated_bounds_xy", audit)
+        self.assertIn("inferred_hypothesis_bounds_xy", audit)
+        self.assertIn("center_error_xy_mm", audit)
+        self.assertIn("size_error_xy_mm", audit)
+        self.assertIn("lower_bound_error_xy_mm", audit)
+        self.assertIn("upper_bound_error_xy_mm", audit)
+        self.assertIn("bounds_iou_xy", audit)
+        self.assertIn("top_z_error_mm", audit)
+        self.assertEqual((2, 2), np.asarray(audit["actual_bounds_xy"]).shape)
+        self.assertLess(
+            audit["actual_bounds_xy"][0][0],
+            audit["actual_bounds_xy"][0][1],
+        )
 
     def test_relocation_requires_both_finger_pads_to_hold_blocker(self):
         moving_only = blocker_relocation_execution.blocker_pad_support(
@@ -660,58 +1100,640 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("adaptive_low_height_fallback", source)
         self.assertIn("_fixed_pad_contact_height_override=float(pz)", source)
 
-    def test_root_to_pad_fallback_is_single_blocker_and_one_shot(self):
-        """爱根候选耗尽后可重建爱尖候选，但不得对成组障碍或递归重试启用。"""
+    def test_alternate_contact_fallback_is_bidirectional_and_one_shot(self):
+        """单障碍可在爪根和爪尖间双向回退，但成组或已重试时禁用。"""
 
-        self.assertTrue(cfg.CLUTTER_PUSH_ROOT_TO_PAD_FALLBACK)
-        self.assertTrue(
-            push_planning.root_to_pad_fallback_allowed(
-                "fixed_root",
-                1,
-                None,
+        self.assertTrue(cfg.CLUTTER_PUSH_PAD_TO_ROOT_FALLBACK)
+        self.assertEqual(
+            push_planning.alternate_contact_fallback_mode(
+                "fixed_root", 1, None
+            ),
+            "fixed_pad",
+        )
+        self.assertEqual(
+            push_planning.alternate_contact_fallback_mode(
+                "fixed_pad", 1, None
+            ),
+            "fixed_root",
+        )
+        self.assertIsNone(
+            push_planning.alternate_contact_fallback_mode(
+                "fixed_pad", 2, None
             )
         )
-        self.assertFalse(
-            push_planning.root_to_pad_fallback_allowed(
-                "fixed_root",
-                2,
-                None,
-            )
-        )
-        self.assertFalse(
-            push_planning.root_to_pad_fallback_allowed(
-                "fixed_pad",
-                1,
-                None,
-            )
-        )
-        self.assertFalse(
-            push_planning.root_to_pad_fallback_allowed(
-                "fixed_root",
-                1,
-                "fixed_pad",
+        self.assertIsNone(
+            push_planning.alternate_contact_fallback_mode(
+                "fixed_pad", 1, "fixed_root"
             )
         )
 
-    def test_root_to_pad_fallback_replans_all_guards(self):
-        """爱尖回退必须重跑完整规划，不得改写已拒绝的爱根轨迹。"""
+    def test_joint_contact_selector_plans_all_modes_and_prefers_clearance(self):
+        """单障碍三种推面都必须完整规划，并优先选择实测净空更大的方案。"""
+
+        calls = []
+
+        def plan_for(mode, diagnostics):
+            calls.append(mode)
+            diagnostics.update(
+                {
+                    "contact_mode": mode,
+                    "observed_posture_clearance": (
+                        0.006
+                        if mode == "fixed_pad"
+                        else 0.004
+                        if mode == "fixed_finger"
+                        else 0.002
+                    ),
+                    "tested_ik_configurations": 4,
+                }
+            )
+            return push_planning.PushPlan(
+                blocker="clutter_00",
+                contact=np.array([0.2, 0.0]),
+                end=np.array([0.24, 0.0]),
+                direction=np.array([1.0, 0.0]),
+                edge="local_0",
+                height=cfg.PLAT_TOP + 0.04,
+                theta=0.0,
+                pre=np.array([0.15, 0.0]),
+                above_pre=np.array([0.15, 0.0, 0.12]),
+                affected_region=(np.zeros(3), np.ones(3)),
+                blocked_edges={},
+                shove_distance=0.04,
+                waypoint_errors=(0.001, 0.001, 0.001, 0.001),
+                joint_waypoints=(np.zeros(6), np.full(6, 0.01)),
+                contact_mode=mode,
+            )
+
+        diagnostics = {}
+        selected = push_planning.select_joint_push_contact_plan(
+            plan_for,
+            "fixed_root",
+            1,
+            0.08,
+            np.zeros(6),
+            diagnostics,
+        )
+
+        self.assertEqual(calls, ["fixed_root", "fixed_finger", "fixed_pad"])
+        self.assertEqual(selected.contact_mode, "fixed_pad")
+        self.assertEqual(
+            diagnostics["joint_contact_selection"]["selected_mode"],
+            "fixed_pad",
+        )
+
+    def test_joint_contact_selector_uses_stability_after_clearance_tie(self):
+        """净空相同时应选择接触更低且更居中的稳定方案。"""
+
+        def plan_for(mode, diagnostics):
+            diagnostics["observed_posture_clearance"] = 0.004
+            return push_planning.PushPlan(
+                blocker="clutter_00",
+                contact=np.array([0.2, 0.0]),
+                end=np.array([0.24, 0.0]),
+                direction=np.array([1.0, 0.0]),
+                edge="local_0",
+                height=cfg.PLAT_TOP + (0.035 if mode == "fixed_pad" else 0.060),
+                theta=0.0,
+                pre=np.array([0.15, 0.0]),
+                above_pre=np.array([0.15, 0.0, 0.12]),
+                affected_region=(np.zeros(3), np.ones(3)),
+                blocked_edges={},
+                shove_distance=0.04,
+                waypoint_errors=(0.001, 0.001, 0.001, 0.001),
+                joint_waypoints=(np.zeros(6),),
+                contact_mode=mode,
+                lateral_offset=0.0 if mode == "fixed_pad" else 0.003,
+            )
+
+        selected = push_planning.select_joint_push_contact_plan(
+            plan_for,
+            "fixed_root",
+            1,
+            0.08,
+            np.zeros(6),
+            {},
+        )
+
+        self.assertEqual(selected.contact_mode, "fixed_pad")
+
+    def test_joint_contact_selector_prefers_safe_root_over_root_first_pad(self):
+        """Pad 方案中爪根先接触时，应优先完整可行的爪根方案。"""
+
+        def plan_for(mode, diagnostics):
+            if mode == "fixed_finger":
+                diagnostics["reason"] = "finger_not_part_of_this_fixture"
+                return None
+            diagnostics.update(
+                {
+                    "observed_posture_clearance": (
+                        0.008 if mode == "fixed_pad" else 0.002
+                    ),
+                    "auxiliary_root_precontact_risk": mode == "fixed_pad",
+                    "root_first_contact_fraction": (
+                        0.50 if mode == "fixed_pad" else None
+                    ),
+                    "pad_first_contact_fraction": (
+                        0.875 if mode == "fixed_pad" else None
+                    ),
+                    "root_contact_lead_fraction": (
+                        0.375 if mode == "fixed_pad" else None
+                    ),
+                }
+            )
+            return push_planning.PushPlan(
+                blocker="clutter_00",
+                contact=np.array([0.2, 0.0]),
+                end=np.array([0.24, 0.0]),
+                direction=np.array([1.0, 0.0]),
+                edge="local_0",
+                height=cfg.PLAT_TOP + 0.04,
+                theta=0.0,
+                pre=np.array([0.15, 0.0]),
+                above_pre=np.array([0.15, 0.0, 0.12]),
+                affected_region=(np.zeros(3), np.ones(3)),
+                blocked_edges={},
+                shove_distance=0.04,
+                waypoint_errors=(0.001, 0.001, 0.001, 0.001),
+                joint_waypoints=(np.zeros(6), np.full(6, 0.01)),
+                contact_mode=mode,
+            )
+
+        diagnostics = {}
+        selected = push_planning.select_joint_push_contact_plan(
+            plan_for,
+            "fixed_pad",
+            1,
+            0.08,
+            np.zeros(6),
+            diagnostics,
+        )
+
+        self.assertEqual(selected.contact_mode, "fixed_root")
+        attempts = diagnostics["joint_contact_selection"]["attempts"]
+        pad_attempt = next(
+            attempt
+            for attempt in attempts
+            if attempt["contact_mode"] == "fixed_pad"
+        )
+        self.assertTrue(pad_attempt["auxiliary_root_precontact_risk"])
+        self.assertEqual(pad_attempt["root_first_contact_fraction"], 0.50)
+        self.assertEqual(pad_attempt["pad_first_contact_fraction"], 0.875)
+
+    def test_joint_contact_selector_keeps_pad_when_root_is_unavailable(self):
+        """爪根方案不可用时，风险 pad 方案仍交给既有执行守卫处理。"""
+
+        def plan_for(mode, diagnostics):
+            if mode in {"fixed_root", "fixed_finger"}:
+                diagnostics["reason"] = "ik_unreachable"
+                return None
+            diagnostics.update(
+                {
+                    "observed_posture_clearance": 0.004,
+                    "auxiliary_root_precontact_risk": True,
+                }
+            )
+            return push_planning.PushPlan(
+                blocker="clutter_00",
+                contact=np.array([0.2, 0.0]),
+                end=np.array([0.24, 0.0]),
+                direction=np.array([1.0, 0.0]),
+                edge="local_0",
+                height=cfg.PLAT_TOP + 0.04,
+                theta=0.0,
+                pre=np.array([0.15, 0.0]),
+                above_pre=np.array([0.15, 0.0, 0.12]),
+                affected_region=(np.zeros(3), np.ones(3)),
+                blocked_edges={},
+                shove_distance=0.04,
+                waypoint_errors=(0.001, 0.001, 0.001, 0.001),
+                joint_waypoints=(np.zeros(6), np.full(6, 0.01)),
+                contact_mode=mode,
+            )
+
+        selected = push_planning.select_joint_push_contact_plan(
+            plan_for,
+            "fixed_root",
+            1,
+            0.08,
+            np.zeros(6),
+            {},
+        )
+
+        self.assertEqual(selected.contact_mode, "fixed_pad")
+
+    def test_joint_contact_modes_do_not_expand_group_contact_policy(self):
+        """相邻障碍组不得因联合选择而新增爪尖推动。"""
+
+        self.assertEqual(
+            push_planning.joint_push_contact_modes("fixed_root", 2),
+            ("fixed_root",),
+        )
+
+    def test_joint_contact_selector_keeps_each_failure_auditable(self):
+        """三种接触都不可行时必须分别保留终止原因。"""
+
+        def reject(mode, diagnostics):
+            diagnostics.update(
+                {
+                    "reason": f"{mode}_unavailable",
+                    "tested_ik_configurations": 3,
+                    "blocked_edges": {"local_0": "ik_unreachable"},
+                    "rejection_counts": {
+                        "local_0": {"ik_unreachable": 3},
+                    },
+                }
+            )
+            return None
+
+        diagnostics = {}
+        selected = push_planning.select_joint_push_contact_plan(
+            reject,
+            "fixed_root",
+            1,
+            0.08,
+            np.zeros(6),
+            diagnostics,
+        )
+
+        self.assertIsNone(selected)
+        attempts = diagnostics["joint_contact_selection"]["attempts"]
+        self.assertEqual(
+            [attempt["reason"] for attempt in attempts],
+            [
+                "fixed_root_unavailable",
+                "fixed_finger_unavailable",
+                "fixed_pad_unavailable",
+            ],
+        )
+        self.assertTrue(all(attempt["failure_summary"] for attempt in attempts))
+
+    def test_joint_contact_selector_can_choose_physical_finger(self):
+        """爪根和爪尖不可行时，完整可行的实体爪指方案必须可被选中。"""
+
+        def plan_for(mode, diagnostics):
+            if mode != "fixed_finger":
+                diagnostics["reason"] = f"{mode}_unavailable"
+                return None
+            diagnostics["observed_posture_clearance"] = 0.003
+            return push_planning.PushPlan(
+                blocker="clutter_00",
+                contact=np.array([0.2, 0.0]),
+                end=np.array([0.24, 0.0]),
+                direction=np.array([1.0, 0.0]),
+                edge="local_0",
+                height=cfg.PLAT_TOP + 0.04,
+                theta=0.0,
+                pre=np.array([0.15, 0.0]),
+                above_pre=np.array([0.15, 0.0, 0.12]),
+                affected_region=(np.zeros(3), np.ones(3)),
+                blocked_edges={},
+                shove_distance=0.04,
+                waypoint_errors=(0.001, 0.001, 0.001, 0.001),
+                joint_waypoints=(np.zeros(6), np.full(6, 0.01)),
+                contact_mode=mode,
+            )
+
+        diagnostics = {}
+        selected = push_planning.select_joint_push_contact_plan(
+            plan_for,
+            "fixed_root",
+            1,
+            0.068,
+            np.zeros(6),
+            diagnostics,
+        )
+
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.contact_mode, "fixed_finger")
+        self.assertEqual(
+            diagnostics["joint_contact_selection"]["selected_mode"],
+            "fixed_finger",
+        )
+
+    def test_local_clear_uses_joint_complete_plan_selector(self):
+        """局部清障必须通过统一入口重建每种模式的全部安全检查。"""
 
         source = inspect.getsource(push_planning.plan_local_clear_push)
-        self.assertIn('"root_to_pad_fallback": True', source)
-        self.assertIn('_contact_mode_override="fixed_pad"', source)
-        self.assertIn('"root_rejection_details": root_details', source)
-        self.assertIn('"fallback_outcome"', source)
+        self.assertIn("select_joint_push_contact_plan(", source)
+        self.assertIn("_contact_mode_override=mode", source)
+        self.assertNotIn("retry_with_alternate_contact", source)
 
-    def test_target_reveal_root_to_pad_fallback_replans_all_guards(self):
-        """隐藏目标揭露推动也必须完整重建爪尖候选并防止递归。"""
+    def test_local_clear_candidate_budget_is_fair_per_direction(self):
+        """困难首方向不得耗尽其它方向和接触模式的 IK 机会。"""
+
+        source = inspect.getsource(push_planning.plan_local_clear_push)
+        self.assertIn("CLUTTER_PUSH_MAX_IK_PER_DIRECTION", source)
+        self.assertIn("direction_ik_counts[direction_index]", source)
+        self.assertIn('"ik_budget_policy": "per_direction_fair_cap"', source)
+        self.assertGreaterEqual(cfg.CLUTTER_PUSH_MAX_IK_PER_DIRECTION, 1)
+
+    def test_risky_clear_fallback_is_opt_in_and_second_tier(self):
+        """风险清障必须默认关闭，且只能排在普通规划耗尽之后。"""
+
+        self.assertFalse(cfg.ALLOW_RISKY_CLEAR_FALLBACK)
+        source = inspect.getsource(easy_runner.execute_local_clear)
+        safe_plan = source.index("plan = push_clearance.plan_local_clear_push(")
+        risk_gate = source.index('getattr(args, "allow_risky_clear_fallback"')
+        risk_plan = source.index("risk_mode=True")
+        self.assertLess(safe_plan, risk_gate)
+        self.assertLess(risk_gate, risk_plan)
+        self.assertIn("selected is None", source[safe_plan:risk_plan])
+
+    def test_risky_clear_accepts_target_change_only_after_passed_audit(self):
+        """风险清障只有后验两项条件通过时才能接受新目标几何。"""
+
+        coordinator_module = easy_runner.clear_action_coordinator
+        controller = easy_runner.task_supervisor.TemporalTaskSupervisor()
+        coordinator = controller.clear
+        authorization = easy_runner.authorize_clear_execution(
+            controller,
+            intent=coordinator_module.ClearIntent.TARGET_WORKSPACE,
+            blocker_names=["clutter_00"],
+            cycle=1,
+        )
+        self.assertTrue(authorization.allowed)
+        transition = easy_runner.record_clear_action_transition(
+            controller,
+            intent=coordinator_module.ClearIntent.TARGET_WORKSPACE,
+            pre_scan={"clutter": []},
+            acted=True,
+            clear_info={
+                "kind": "push",
+                "blocker": "clutter_00",
+                "pushes": [
+                    {
+                        "risk_mode": True,
+                        "actual_push_distance": 0.0,
+                        "lateral_drift": 0.0,
+                        "vertical_drift": 0.0,
+                        "risky_clear_postcondition": {"passed": True},
+                    }
+                ],
+            },
+            target_before={"valid": True, "count": 100},
+            target_revisit_views=[],
+        )
+        self.assertEqual(
+            transition.kind,
+            coordinator_module.DirectiveKind.VERIFY,
+        )
+        self.assertIsNotNone(coordinator.pending)
+        self.assertTrue(coordinator.pending.get("risk_mode"))
+        self.assertTrue(
+            coordinator.pending.get("risky_clear_postcondition_passed")
+        )
+
+        base_verification = {
+            "verify_target_change": True,
+            "target_before": {"valid": True, "count": 100},
+            "target_before_full": {"valid": True, "count": 100},
+            "target_revisit_views": [],
+            "risk_mode": True,
+        }
+
+        def pending(postcondition_passed):
+            return coordinator_module.PendingClearAction(
+                action_id=1,
+                intent=coordinator_module.ClearIntent.TARGET_WORKSPACE,
+                kind="push",
+                blocker="clutter_00",
+                placement_center=None,
+                scene_epoch=1,
+                scene_changed=True,
+                action_budget_cost=1,
+                completed_blockers=("clutter_00",),
+                required_observed_blockers=(),
+                verification={
+                    **base_verification,
+                    "risky_clear_postcondition_passed": postcondition_passed,
+                },
+            )
+
+        scan = {
+            "clutter": [],
+            "target_points": box_points(
+                [0.25, 0.0, 0.075],
+                [0.01, 0.01, 0.01],
+                count=20,
+            ),
+        }
+        args = SimpleNamespace()
+        rejected_change = {
+            "valid": True,
+            "accepted": False,
+            "acceptance_reason": "target_change_rejected",
+        }
+        with patch.object(
+            easy_runner,
+            "observed_target_change",
+            return_value=dict(rejected_change),
+        ):
+            accepted = easy_runner.evaluate_clear_verification(
+                pending(True), scan, args
+            )
+            rejected = easy_runner.evaluate_clear_verification(
+                pending(False), scan, args
+            )
+
+        self.assertTrue(accepted["accepted"])
+        self.assertEqual(
+            accepted["reason"], "risky_clear_target_change_accepted"
+        )
+        self.assertTrue(
+            accepted["target_change"]["accepted_under_risk_mode"]
+        )
+        self.assertFalse(rejected["accepted"])
+        self.assertEqual(
+            rejected["reason"], "local_clear_changed_target_observed"
+        )
+
+    def test_clear_result_requires_prior_temporal_authorization(self):
+        """未授权时不得提交执行结果或修改清障协调器状态。"""
+
+        controller = easy_runner.task_supervisor.TemporalTaskSupervisor()
+        coordinator = controller.clear
+
+        with self.assertRaises(easy_runner.TemporalTransitionRejected):
+            easy_runner.record_clear_action_transition(
+                controller,
+                intent=easy_runner.clear_action_coordinator.ClearIntent.TARGET_SEARCH,
+                pre_scan={"clutter": []},
+                acted=True,
+                clear_info={
+                    "kind": "push",
+                    "blocker": "clutter_00",
+                    "pushes": [{"actual_push_distance": 0.010}],
+                },
+                target_before={"valid": False, "count": 0},
+                target_revisit_views=[],
+            )
+
+        self.assertEqual(0, coordinator.scene_epoch)
+        self.assertEqual(0, coordinator.action_budget_used)
+        self.assertIsNone(coordinator.pending)
+        self.assertEqual(
+            easy_runner.task_supervisor.TaskState.OBSERVE_WORKSPACE,
+            controller.state,
+        )
+
+    def test_every_workflow_clear_executor_has_preceding_authorization(self):
+        """三个清障分支必须分别在物理执行前获得一次监督器授权。"""
+
+        source = inspect.getsource(easy_runner.run)
+        authorization_marker = "authorize_clear_execution("
+        execution_marker = "acted, clear_info = execute_size_aware_clear("
+        authorization_offsets = []
+        execution_offsets = []
+        cursor = 0
+        while (offset := source.find(authorization_marker, cursor)) >= 0:
+            authorization_offsets.append(offset)
+            cursor = offset + len(authorization_marker)
+        cursor = 0
+        while (offset := source.find(execution_marker, cursor)) >= 0:
+            execution_offsets.append(offset)
+            cursor = offset + len(execution_marker)
+
+        self.assertEqual(3, len(authorization_offsets))
+        self.assertEqual(3, len(execution_offsets))
+        previous_execution = -1
+        for authorization, execution in zip(
+            authorization_offsets,
+            execution_offsets,
+            strict=True,
+        ):
+            self.assertLess(previous_execution, authorization)
+            self.assertLess(authorization, execution)
+            previous_execution = execution
+
+    def test_search_clear_authorization_commits_search_before_execution(self):
+        """隐藏目标清障必须显式经过 SEARCH_TARGET 状态。"""
+
+        controller = easy_runner.task_supervisor.TemporalTaskSupervisor()
+        result = easy_runner.authorize_clear_execution(
+            controller,
+            intent=easy_runner.clear_action_coordinator.ClearIntent.TARGET_SEARCH,
+            blocker_names=["clutter_00"],
+            cycle=1,
+        )
+        snapshot = controller.snapshot()
+
+        self.assertTrue(result.allowed)
+        self.assertEqual(
+            ["search_target", "select_clear", "execute_clear"],
+            [item["action"] for item in snapshot["trace"]],
+        )
+        self.assertEqual(
+            easy_runner.task_supervisor.TaskState.EXECUTE_CLEAR,
+            controller.state,
+        )
+
+    def test_push_failure_summary_uses_primary_nested_evidence(self):
+        """替代接触不得把主规划器的逐方向失败细节藏在嵌套字典中。"""
+
+        diagnostics = {
+            "reason": "no_safe_push_candidate",
+            "primary_contact_mode": "fixed_pad",
+            "fallback_contact_mode": "fixed_root",
+            "fallback_reason": "root_contact_surface_too_short",
+            "fallback_outcome": "unavailable",
+            "primary_rejection_details": {
+                "reason": "no_safe_push_candidate",
+                "tested_ik_configurations": 720,
+                "blocked_edges": {
+                    "local_0": "ik_unreachable",
+                    "local_1": "ik_unreachable",
+                },
+                "rejection_counts": {
+                    "local_0": {
+                        "ik_unreachable": 324,
+                        "constrained_goal_invalid:platform_geometry:moving_pad_col": 27,
+                        "constrained_goal_invalid:push_geometry:gripper:clutter_00": 9,
+                    },
+                    "local_1": {"ik_unreachable": 360},
+                },
+                "best_ik_by_edge": {
+                    "local_0": {
+                        "max_error": 0.0085,
+                        "waypoint_errors": [0.0008, 0.0332, 0.0085, 0.0055],
+                        "high_approach_mode": "constrained_region",
+                        "constrained_goal_guard_reason": (
+                            "platform_geometry:moving_pad_col"
+                        ),
+                    },
+                    "local_1": {
+                        "max_error": 0.0136,
+                        "waypoint_errors": [0.0008, 0.0049, 0.0056, 0.0136],
+                        "high_approach_mode": "position_only",
+                    },
+                },
+            },
+        }
+
+        summary = push_planning.summarize_push_planning_failure(diagnostics)
+
+        self.assertEqual(summary["tested_ik_configurations"], 720)
+        self.assertEqual(summary["contact_mode"], "fixed_pad")
+        self.assertEqual(summary["fallback_reason"], "root_contact_surface_too_short")
+        first, second = summary["edges"]
+        self.assertEqual(first["tested_configurations"], 360)
+        self.assertEqual(first["ik_rejected"], 324)
+        self.assertEqual(first["post_ik_rejected"], 36)
+        self.assertTrue(first["best_ik_position_gate_passed"])
+        self.assertEqual(first["worst_raw_waypoint"], "pre_or_stage")
+        self.assertEqual(second["terminal_reason"], "all_candidates_failed_ik_accuracy")
+        self.assertFalse(second["best_ik_position_gate_passed"])
+        self.assertEqual(second["worst_raw_waypoint"], "push_1")
+
+    def test_push_failure_summary_does_not_count_budget_skips_as_ik(self):
+        """公平预算跳过的组合不能计入已执行 IK 数量。"""
+
+        summary = push_planning.summarize_push_planning_failure(
+            {
+                "reason": "no_safe_push_candidate",
+                "tested_ik_configurations": 24,
+                "ik_attempts_by_direction": {"local_0": 24},
+                "blocked_edges": {
+                    "local_0": "direction_candidate_budget_exhausted"
+                },
+                "rejection_counts": {
+                    "local_0": {
+                        "ik_unreachable": 20,
+                        "push_geometry:clutter": 4,
+                        "direction_candidate_budget_exhausted": 216,
+                    }
+                },
+            }
+        )
+
+        edge = summary["edges"][0]
+        self.assertEqual(edge["tested_configurations"], 24)
+        self.assertEqual(edge["ik_rejected"], 20)
+        self.assertEqual(edge["post_ik_rejected"], 4)
+        self.assertNotIn(
+            "direction_candidate_budget_exhausted",
+            edge["post_ik_rejection_counts"],
+        )
+
+    def test_target_reveal_uses_joint_complete_plan_selector(self):
+        """隐藏目标揭露推动也必须统一比较两种完整接触计划。"""
 
         source = inspect.getsource(push_planning.plan_target_reveal_push)
         self.assertIn('_contact_mode_override: str | None = None', source)
-        self.assertIn('_contact_mode_override="fixed_pad"', source)
-        self.assertIn('root_to_pad_fallback_allowed(', source)
-        self.assertIn('"root_rejection_details": root_details', source)
-        self.assertIn('"fallback_outcome"', source)
+        self.assertIn('_contact_mode_override=mode', source)
+        self.assertIn('select_joint_push_contact_plan(', source)
+        self.assertNotIn('retry_with_alternate_contact', source)
         self.assertIn('"no_safe_reveal_push_candidate"', source)
+        self.assertIn("CLUTTER_PUSH_MAX_IK_PER_DIRECTION", source)
+        self.assertIn("direction_ik_counts[direction_index]", source)
+        self.assertIn("risk_mode: bool = False", source)
+        self.assertIn("approach_start_q=seed_q", source)
+        self.assertIn("np.asarray(seed_q, dtype=float)", source)
+
+    def test_straight_push_only_is_enabled(self):
+        """默认只沿观测 OBB 侧面法向推动，不生成斜推。"""
+
+        self.assertTrue(cfg.CLUTTER_STRAIGHT_PUSH_ONLY)
 
     def test_adjacent_large_group_contacts_the_taller_blocker(self):
         """相邻大型障碍必须由较高者直接接触，并朝较低者传力。"""
@@ -851,8 +1873,8 @@ class ObservedOccupancyTests(unittest.TestCase):
             )
         )
 
-    def test_straight_push_uses_face_normals_and_face_centres(self):
-        """默认推动只能沿侧面法向，并在对应侧面中心接触。"""
+    def test_straight_push_keeps_centre_contact_and_face_normals(self):
+        """只正推模式保留中心接触并走观测侧面法向分支。"""
 
         self.assertTrue(cfg.CLUTTER_STRAIGHT_PUSH_ONLY)
         self.assertFalse(cfg.CLUTTER_PUSH_EDGE_CONTACT_ENABLED)
@@ -860,6 +1882,8 @@ class ObservedOccupancyTests(unittest.TestCase):
         source = inspect.getsource(push_clearance.plan_local_clear_push)
         self.assertIn('getattr(cfg, "CLUTTER_STRAIGHT_PUSH_ONLY", False)', source)
         self.assertIn("direction_candidates.extend(face_first_directions)", source)
+        reveal_source = inspect.getsource(push_clearance.plan_target_reveal_push)
+        self.assertIn("straight_reveal_direction_candidates(blocker, away)", reveal_source)
         variants = push_clearance._reveal_search_variants(
             None,
             np.zeros(6, dtype=float),
@@ -1136,13 +2160,41 @@ class ObservedOccupancyTests(unittest.TestCase):
         np.testing.assert_allclose(position_targets, [above_contact])
         np.testing.assert_allclose(push_targets[0], above_contact)
         np.testing.assert_allclose(push_targets[1], [0.31, 0.04, 0.08])
-        self.assertEqual(
-            push_planning.local_clear_approach_options(1)[-1],
-            (0.0, "contact_overhead"),
+        self.assertTrue(
+            all(
+                mode in {"position_only", "constrained_region"}
+                for _, mode in push_planning.local_clear_approach_options(1)
+            )
+        )
+        self.assertTrue(
+            any(
+                mode == "constrained_region"
+                for _, mode in push_planning.local_clear_approach_options(1)
+            )
         )
         self.assertNotIn(
-            (0.0, "contact_overhead"),
-            push_planning.local_clear_approach_options(2),
+            "constrained_region",
+            {mode for _, mode in push_planning.local_clear_approach_options(2)},
+        )
+        self.assertNotIn(
+            "contact_overhead",
+            {mode for _, mode in push_planning.local_clear_approach_options(1)},
+        )
+        self.assertNotIn(
+            "contact_overhead",
+            {mode for _, mode in push_planning.local_clear_approach_options(2)},
+        )
+        position_only = push_planning.local_clear_approach_options(
+            1,
+            position_only=True,
+        )
+        self.assertTrue(position_only)
+        self.assertEqual(position_only[0][1], "position_only")
+        self.assertTrue(
+            all(
+                mode in {"position_only", "constrained_region"}
+                for _, mode in position_only
+            )
         )
 
     def test_contact_overhead_has_separate_non_contact_stage_error_gate(self):
@@ -1180,6 +2232,48 @@ class ObservedOccupancyTests(unittest.TestCase):
                 )[0]
             )
 
+    def test_constrained_region_replaces_staging_but_keeps_contact_strict(self):
+        """Route vertices are geometric; contact and shove remain strict IK."""
+
+        with patch.object(
+            push_planning.cfg,
+            "CLUTTER_PUSH_IK_MAX_ERR",
+            0.010,
+        ):
+            accepted, decision_error, region_error = (
+                push_planning.push_waypoint_errors_acceptable(
+                    (0.050, 0.080, 0.009, 0.008),
+                    "constrained_region",
+                )
+            )
+            self.assertTrue(accepted)
+            self.assertAlmostEqual(decision_error, 0.009)
+            self.assertAlmostEqual(region_error, 0.0)
+            self.assertFalse(
+                push_planning.push_waypoint_errors_acceptable(
+                    (0.050, 0.080, 0.0101, 0.008),
+                    "constrained_region",
+                )[0]
+            )
+
+    def test_constrained_push_approach_uses_deterministic_work_budgets(self):
+        """Recording or CPU load must not change constrained candidate coverage.
+
+        约束接近只能由节点和边检查数量终止，不得使用墙钟时间
+        决定候选是否会被检查。
+        """
+
+        source = inspect.getsource(push_planning.plan_local_clear_push)
+        self.assertNotIn("time.perf_counter", source)
+        self.assertNotIn("CLUTTER_PUSH_CONSTRAINED_APPROACH_TIME_BUDGET", source)
+        self.assertIn("CLUTTER_PUSH_CONSTRAINED_APPROACH_MAX_NODES", source)
+        self.assertIn("CLUTTER_PUSH_CONSTRAINED_APPROACH_EDGE_CHECK_BUDGET", source)
+        self.assertIn('constrained_budget_reason = "edge_check_budget"', source)
+        self.assertIn("direct_only=bool", source)
+        self.assertIn("constrained_route_deferred_for_fair_sweep", source)
+        self.assertIn('"bounded_detour_replay"', source)
+        self.assertIn("_constrained_direct_sweep=True", source)
+
     def test_contact_overhead_orientation_exception_is_local_to_planner_call(self):
         """The overhead mode skips only pre-contact orientation, not geometry."""
 
@@ -1195,6 +2289,36 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertEqual([phase for phase, _ in phases], ["contact", "shove_1"])
         np.testing.assert_allclose(phases[0][1], q_contact)
         np.testing.assert_allclose(phases[1][1], q_push)
+
+    def test_constrained_region_applies_hard_orientation_from_contact_onward(self):
+        """A free precontact region must not weaken contact/shove alignment."""
+
+        q_pre = np.full(6, 1.0)
+        q_contact = np.full(6, 2.0)
+        q_push = np.full(6, 3.0)
+        phases = push_planning._push_orientation_audit_waypoints(
+            q_pre,
+            q_contact,
+            [q_push],
+            require_pre_orientation=False,
+        )
+
+        self.assertEqual([phase for phase, _ in phases], ["contact", "shove_1"])
+
+    def test_constrained_approach_keeps_free_space_collision_tolerance_zero(self):
+        """The selected-blocker tolerance starts only in the contact envelope.
+
+        当前障碍的观测误差容差只能用于计划接触包络，不得放宽
+        全局自由空间路线。
+        """
+
+        source = inspect.getsource(
+            push_planning.guarded_push_approach_edge_reason
+        )
+        self.assertIn(
+            "if is_direct and inside_contact_envelope",
+            source,
+        )
 
     def test_uncertain_blocker_is_rejected_for_push(self):
         points = box_points([0.25, 0.0, 0.08], [0.02, 0.02, 0.03])
@@ -1486,6 +2610,8 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         proxy = push_clearance.conservative_push_proxy(blocker)
 
+        self.assertTrue(push_clearance._is_complete_conservative_push_proxy(proxy))
+
         prepared, reason = push_clearance._prepared_group_members(proxy, None, True)
 
         self.assertIsNone(reason)
@@ -1494,9 +2620,78 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIs(prepared[0], proxy)
 
         unmarked = dataclasses.replace(proxy, planning_geometry="observed_occupancy")
+        self.assertFalse(
+            push_clearance._is_complete_conservative_push_proxy(unmarked)
+        )
         prepared, reason = push_clearance._prepared_group_members(unmarked, None, True)
         self.assertIsNone(prepared)
         self.assertEqual(reason, "group_occupancy_missing:clutter_00")
+
+        # Root/pad selection recursively re-enters the local planner with the
+        # proxy. Reaching target geometry proves that the planner accepted the
+        # prevalidated internal proxy instead of returning occupancy_missing.
+        # 爪根/爪尖联合选择会递归进入局部规划器；能走到目标几何步骤即可
+        # 证明内部代理没有再次被误判为 occupancy_missing。
+        diagnostics: dict[str, object] = {}
+        with patch.object(push_clearance, "_target_aabb", return_value=None):
+            plan = push_clearance.plan_local_clear_push(
+                object(),
+                object(),
+                proxy,
+                np.zeros((3, 3), dtype=np.float64),
+                np.zeros(6, dtype=np.float64),
+                diagnostics=diagnostics,
+                allow_conservative_uncertain=True,
+            )
+        self.assertIsNone(plan)
+        self.assertNotEqual(diagnostics.get("reason"), "occupancy_missing")
+
+        rejected_diagnostics: dict[str, object] = {}
+        plan = push_clearance.plan_local_clear_push(
+            object(),
+            object(),
+            unmarked,
+            np.zeros((3, 3), dtype=np.float64),
+            np.zeros(6, dtype=np.float64),
+            diagnostics=rejected_diagnostics,
+            allow_conservative_uncertain=True,
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(rejected_diagnostics.get("reason"), "occupancy_missing")
+
+        # Reveal-push root/pad selection recursively re-enters its planner with
+        # the same proxy. It must reach shadow validation, while an unmarked
+        # occupancy-missing obstacle must still stop at the readiness gate.
+        # 揭露推动的爪根/爪尖选择也会递归进入规划器。合法代理
+        # 应继续到阴影校验，未标记的缺失占用仍必须在入口拒绝。
+        reveal_diagnostics: dict[str, object] = {}
+        reveal_plan = push_clearance.plan_target_reveal_push(
+            object(),
+            object(),
+            proxy,
+            np.zeros(6, dtype=np.float64),
+            [],
+            diagnostics=reveal_diagnostics,
+            allow_conservative_uncertain=True,
+        )
+        self.assertIsNone(reveal_plan)
+        self.assertEqual(reveal_diagnostics.get("reason"), "missing_search_shadow")
+
+        rejected_reveal_diagnostics: dict[str, object] = {}
+        reveal_plan = push_clearance.plan_target_reveal_push(
+            object(),
+            object(),
+            unmarked,
+            np.zeros(6, dtype=np.float64),
+            [],
+            diagnostics=rejected_reveal_diagnostics,
+            allow_conservative_uncertain=True,
+        )
+        self.assertIsNone(reveal_plan)
+        self.assertEqual(
+            rejected_reveal_diagnostics.get("reason"),
+            "occupancy_missing",
+        )
 
     def test_sparse_target_with_unresolved_space_requests_reveal_push(self):
         """少量目标点不得掩盖“安全视角已耗尽且遮挡空间仍未知”。"""
@@ -1537,7 +2732,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         scan["target_points"] = np.asarray(scan["target_points"])[:79]
         self.assertFalse(easy_runner.target_clear_geometry_ready(scan, args))
 
-    def test_workspace_clear_waits_for_full_target_observation_gate(self):
+    def test_target_observation_gate_requires_points_and_surface_evidence(self):
         """584 点目标仍应揭露阴影；达到 700 点和 70% 表面后才清工作区。"""
 
         args = SimpleNamespace(
@@ -1555,7 +2750,7 @@ class ObservedOccupancyTests(unittest.TestCase):
             "space_search": {"reveal_required": False},
         }
         self.assertTrue(easy_runner.target_clear_geometry_ready(scan, args))
-        self.assertFalse(easy_runner.target_workspace_clear_ready(scan, args))
+        self.assertFalse(easy_runner.target_observation_ready(scan, args)["ready"])
 
         scan["target_points"] = box_points(
             [0.30, 0.0, 0.065],
@@ -1563,10 +2758,83 @@ class ObservedOccupancyTests(unittest.TestCase):
             count=700,
             seed=152,
         )
-        self.assertTrue(easy_runner.target_workspace_clear_ready(scan, args))
+        self.assertTrue(easy_runner.target_observation_ready(scan, args)["ready"])
 
+    def test_target_points_anchor_workspace_before_surface_is_complete(self):
+        """可靠定位点云可切换工作区清理，但不会越过抓取门。"""
+
+        args = SimpleNamespace(
+            min_target_points=80,
+            min_exposure_surface_ratio=0.70,
+        )
+        scan = {
+            "target_points": box_points(
+                [0.30, 0.0, 0.065],
+                [0.012, 0.012, 0.012],
+                count=300,
+                seed=155,
+            ),
+            "target_uncertainty": {"unknown_surface_ratio": 0.50},
+            "space_search": {"reveal_required": False},
+        }
+
+        self.assertTrue(easy_runner.target_workspace_anchor_ready(scan, args))
+        self.assertFalse(easy_runner.target_observation_ready(scan, args)["ready"])
+
+        # 阴影搜索的旧标志不得把已经稳定定位的目标拉回揭露推动。
         scan["space_search"]["reveal_required"] = True
-        self.assertFalse(easy_runner.target_workspace_clear_ready(scan, args))
+        self.assertTrue(easy_runner.target_workspace_anchor_ready(scan, args))
+
+        scan["target_points"] = np.asarray(scan["target_points"])[:199]
+        self.assertFalse(easy_runner.target_workspace_anchor_ready(scan, args))
+
+    def test_located_clear_workspace_requests_one_target_refinement(self):
+        args = SimpleNamespace(
+            min_target_points=80,
+            min_exposure_surface_ratio=0.70,
+        )
+        scan = {
+            "target_points": box_points(
+                [0.30, 0.0, 0.065],
+                [0.012, 0.012, 0.012],
+                count=639,
+                seed=156,
+            ),
+            "target_uncertainty": {"unknown_surface_ratio": 0.45},
+        }
+        self.assertTrue(
+            easy_runner.target_completion_refinement_required(
+                scan, args, [], 2, set()
+            )
+        )
+        self.assertFalse(
+            easy_runner.target_completion_refinement_required(
+                scan, args, [], 2, {2}
+            )
+        )
+
+    def test_two_millimetre_workspace_residual_gets_one_rescan(self):
+        blocker = SimpleNamespace(name="clutter_00")
+        self.assertTrue(
+            easy_runner.workspace_residual_refinement_required(
+                [(blocker, 0.046)],
+                workspace_radius=0.048,
+                actions_used=5,
+                action_limit=5,
+                scene_epoch=3,
+                attempted_epochs=set(),
+            )
+        )
+        self.assertFalse(
+            easy_runner.workspace_residual_refinement_required(
+                [(blocker, 0.040)],
+                workspace_radius=0.048,
+                actions_used=5,
+                action_limit=5,
+                scene_epoch=3,
+                attempted_epochs=set(),
+            )
+        )
 
     def test_exposure_audit_requires_points_surface_and_clear_workspace(self):
         """暴露成功必须同时满足点数、70% 表面估计和空工作区。"""
@@ -1643,6 +2911,67 @@ class ObservedOccupancyTests(unittest.TestCase):
         state = easy_runner.occluded_space_search_state(scan, args)
         self.assertFalse(state["reveal_required"])
         self.assertEqual(state["reason"], "target_evidence_sufficient")
+
+    def test_reliable_target_points_with_incomplete_surface_keep_search_context(self):
+        """753 个点但仅 50% 表面时，交接仍需要阴影几何。"""
+
+        scan = {
+            "target_points": box_points(
+                [0.30, 0.0, 0.065],
+                [0.012, 0.012, 0.012],
+                count=753,
+                seed=153,
+            ),
+            "target_uncertainty": {
+                "unknown_surface_ratio": 0.50,
+                "occluded_by": "clutter_00",
+            },
+            "active_view_search": {"exhausted": True},
+            "clutter": [],
+        }
+        args = SimpleNamespace(
+            min_target_points=80,
+            max_unknown_surface_ratio=0.35,
+            min_exposure_surface_ratio=0.70,
+        )
+
+        state = easy_runner.occluded_space_search_state(scan, args)
+
+        self.assertFalse(state["reveal_required"])
+        self.assertEqual(state["occluders"], ["clutter_00"])
+        self.assertTrue(easy_runner.target_search_context_required(scan, args, state))
+
+    def test_incomplete_surface_does_not_clear_an_empty_target_workspace(self):
+        """60 mm 工作区已空时，仅表面不足不得再推障碍。"""
+
+        scan = {
+            "target_points": box_points(
+                [0.30, 0.0, 0.065],
+                [0.012, 0.012, 0.012],
+                count=753,
+                seed=154,
+            ),
+            "target_uncertainty": {
+                "unknown_surface_ratio": 0.50,
+                "occluded_by": "clutter_00",
+            },
+        }
+        args = SimpleNamespace(
+            min_target_points=80,
+            max_unknown_surface_ratio=0.35,
+            min_exposure_surface_ratio=0.70,
+        )
+
+        self.assertTrue(
+            easy_runner.stop_surface_recovery_without_clear(scan, args, [])
+        )
+        self.assertFalse(
+            easy_runner.stop_surface_recovery_without_clear(
+                scan,
+                args,
+                [(object(), 0.021)],
+            )
+        )
 
     def test_unresolved_space_waits_until_safe_view_search_is_exhausted(self):
         """仍有安全视角可探索时不得提前推动。"""
@@ -1768,11 +3097,46 @@ class ObservedOccupancyTests(unittest.TestCase):
             (),
         )
 
+    def test_verified_scan_start_anchor_requires_current_terminal(self):
+        """清障锚点只能复用机器人当前仍停留的成功扫描终点。"""
+
+        terminal = np.full(6, 0.4, dtype=float)
+        scan = {"verified_scan_terminal_qpose": terminal}
+        np.testing.assert_allclose(
+            easy_runner.verified_scan_start_anchor(scan, terminal),
+            terminal,
+        )
+        self.assertIsNone(
+            easy_runner.verified_scan_start_anchor(scan, terminal + 0.03)
+        )
+
+    def test_push_return_anchor_prefers_plan_and_falls_back_to_home(self):
+        """执行器应返回计划锚点；无效锚点必须显式回退 HOME。"""
+
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-1.0, 1.0]], dtype=float), (6, 1))
+        )
+        plan = SimpleNamespace(
+            start_anchor_qpose=np.array([0.2, -0.3, 0.4, 0.5, -0.6, 0.7]),
+            start_anchor_mode="verified_scan_anchor",
+        )
+        anchor, mode = push_plan_executor.resolve_push_return_anchor(model, plan)
+        np.testing.assert_allclose(anchor, plan.start_anchor_qpose)
+        self.assertEqual("verified_scan_anchor", mode)
+
+        invalid = SimpleNamespace(start_anchor_qpose=np.array([np.nan] * 6))
+        fallback, fallback_mode = push_plan_executor.resolve_push_return_anchor(
+            model,
+            invalid,
+        )
+        np.testing.assert_allclose(fallback, eval_shapes.HOME)
+        self.assertEqual("home_fallback_invalid_anchor", fallback_mode)
+
     def test_search_exploration_memory_prefers_unprocessed_occluders(self):
         """推动过一个障碍后，应先探索当前列表中尚未处理的障碍。"""
 
         observed = ["clutter_00", "clutter_01", "clutter_02"]
-        prioritized = easy_runner.prioritize_search_occluders(
+        prioritized = clear_action_coordinator.rank_search_occluders(
             observed,
             {"clutter_00": 1},
         )
@@ -1785,7 +3149,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         """所有当前障碍处理次数相同时，应恢复最新观测顺序。"""
 
         observed = ["clutter_02", "clutter_00", "clutter_01", "clutter_02"]
-        prioritized = easy_runner.prioritize_search_occluders(
+        prioritized = clear_action_coordinator.rank_search_occluders(
             observed,
             {
                 "clutter_00": 1,
@@ -1803,12 +3167,12 @@ class ObservedOccupancyTests(unittest.TestCase):
         """定向诊断只能提前已观测障碍，不得凭空插入仿真真值名称。"""
 
         observed = ["clutter_00", "clutter_01", "clutter_02"]
-        forced = easy_runner.prioritize_search_occluders(
+        forced = clear_action_coordinator.rank_search_occluders(
             observed,
             {"clutter_00": 0, "clutter_01": 1},
             "clutter_01",
         )
-        unseen = easy_runner.prioritize_search_occluders(
+        unseen = clear_action_coordinator.rank_search_occluders(
             observed,
             {},
             "clutter_99",
@@ -1932,13 +3296,13 @@ class ObservedOccupancyTests(unittest.TestCase):
                 (False, "not_needed"),
             ],
         ):
-            selected, rejected = easy_runner.select_clearable_blocker(
+            candidates, rejected = easy_runner.clearable_blocker_candidates(
                 {"target_points": np.empty((0, 3))},
                 [(first, first_assessment), (second, second_assessment)],
             )
 
-        self.assertIsNotNone(selected)
-        self.assertIs(selected[0], second)
+        self.assertEqual(len(candidates), 1)
+        self.assertIs(candidates[0][0], second)
         self.assertEqual([item["blocker"] for item in rejected], ["clutter_00"])
 
     def test_clear_executor_receives_only_the_gate_approved_blocker(self):
@@ -2059,8 +3423,137 @@ class ObservedOccupancyTests(unittest.TestCase):
             [["clutter_00"], ["clutter_01"]],
         )
 
-    def test_planning_failure_refines_alternate_before_second_action(self):
-        """备选障碍即使表面证据看似充分，也应先定向验证而非直接动作。"""
+    def test_route_blocker_dependency_uses_only_structured_clutter_evidence(self):
+        """前置清障只能由已观测障碍的结构化路线碰撞证据触发。"""
+
+        result = {
+            "planning_failures": [
+                {
+                    "planning_diagnostics": {
+                        "clutter_02": {
+                            "blocked_edges": {
+                                "local_0": "direction_candidate_budget_exhausted",
+                                "local_1": "clutter:clutter_00",
+                                "local_2": "workspace_exit_unavailable",
+                            },
+                            "rejection_counts": {
+                                "local_1": {"clutter:clutter_00": 8},
+                                "local_2": {"clutter:unobserved": 99},
+                            },
+                        }
+                    }
+                }
+            ]
+        }
+
+        self.assertEqual(
+            easy_runner.clear_route_blocker_dependencies(
+                result,
+                ["clutter_02"],
+                ["clutter_00", "clutter_01", "clutter_02"],
+            ),
+            ["clutter_00"],
+        )
+
+    def test_route_blocker_dependency_executes_at_most_one_physical_action(self):
+        """主障碍纯规划失败后，可短推一个挡路障碍并交由外层重扫。"""
+
+        blocker_0 = SimpleNamespace(name="clutter_00")
+        blocker_2 = SimpleNamespace(name="clutter_02")
+        primary_failure = {
+            "reason": "clear_action_unavailable",
+            "planning_failures": [
+                {
+                    "planning_diagnostics": {
+                        "clutter_02": {
+                            "blocked_edges": {"local_1": "clutter:clutter_00"},
+                            "rejection_counts": {
+                                "local_1": {"clutter:clutter_00": 4}
+                            },
+                        }
+                    }
+                }
+            ],
+            "pushes": [],
+            "relocations": [],
+        }
+        dependency_success = {
+            "reason": "local_clear_done",
+            "kind": "push",
+            "blocker": "clutter_00",
+            "pushes": [{"status": "ok"}],
+            "relocations": [],
+        }
+        scan = {
+            "clutter": [blocker_0, blocker_2],
+            "target_points": np.ones((700, 3)),
+        }
+        with (
+            patch.object(easy_runner, "target_workspace_anchor_ready", return_value=True),
+            patch.object(
+                easy_runner,
+                "_execute_size_aware_clear_once",
+                side_effect=[(False, primary_failure), (True, dependency_success)],
+            ) as execute_once,
+        ):
+            acted, result = easy_runner.execute_size_aware_clear(
+                object(),
+                object(),
+                object(),
+                scan,
+                SimpleNamespace(),
+                preferred_blocker_names=["clutter_02"],
+                prefer_push=True,
+            )
+
+        self.assertTrue(acted)
+        self.assertEqual(result["blocker"], "clutter_00")
+        self.assertEqual(
+            result["route_blocker_prerequisite"]["primary_blockers"],
+            ["clutter_02"],
+        )
+        self.assertEqual(execute_once.call_count, 2)
+        dependency_call = execute_once.call_args_list[1]
+        self.assertEqual(
+            dependency_call.kwargs["preferred_blocker_names"],
+            ["clutter_00"],
+        )
+        self.assertEqual(
+            dependency_call.args[3]["grasp_corridor_clear_request"],
+            {
+                "blocker": "clutter_00",
+                "source": "clear_route_dependency",
+            },
+        )
+
+    def test_route_blocker_dependency_never_replans_after_action_record(self):
+        """主路径已产生动作记录时，不得继续使用过期点云规划前置动作。"""
+
+        interrupted = {
+            "reason": "push_interrupted",
+            "pushes": [{"status": "contact_guard"}],
+            "relocations": [],
+        }
+        with patch.object(
+            easy_runner,
+            "_execute_size_aware_clear_once",
+            return_value=(False, interrupted),
+        ) as execute_once:
+            acted, result = easy_runner.execute_size_aware_clear(
+                object(),
+                object(),
+                object(),
+                {"clutter": []},
+                SimpleNamespace(),
+                preferred_blocker_names=["clutter_02"],
+            )
+
+        self.assertFalse(acted)
+        self.assertIs(result, interrupted)
+        execute_once.assert_called_once()
+
+    def test_planning_failure_tries_geometry_sufficient_alternate(self):
+        """首选规划失败后，应直接尝试几何充分的第二候选。"""
 
         first = SimpleNamespace(
             name="clutter_00",
@@ -2117,13 +3610,14 @@ class ObservedOccupancyTests(unittest.TestCase):
             )
 
         self.assertFalse(acted)
-        self.assertEqual(result["reason"], "blocker_geometry_refinement_required")
-        self.assertEqual(result["blocker"], "clutter_01")
-        self.assertTrue(result["force_geometry_refinement"])
-        clear_mock.assert_called_once()
+        self.assertEqual(result["reason"], "clear_action_unavailable")
+        self.assertEqual(clear_mock.call_count, 2)
         self.assertEqual(
-            clear_mock.call_args.kwargs["preferred_blocker_names"],
-            ["clutter_00"],
+            [
+                call.kwargs["preferred_blocker_names"]
+                for call in clear_mock.call_args_list
+            ],
+            [["clutter_00"], ["clutter_01"]],
         )
 
     def test_failed_execution_does_not_plan_another_blocker_from_stale_scan(self):
@@ -2372,6 +3866,66 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIsNotNone(farther_required)
         self.assertGreater(closer_required, farther_required + 0.006)
 
+    def test_workspace_exit_allows_safe_lateral_pass_before_moving_away(self):
+        """先从目标侧面经过再远离时，应由连续 OBB 扫掠决定可行性。"""
+
+        target_min = np.array([0.283899, -0.005796, 0.050000])
+        target_max = np.array([0.307899, 0.018204, 0.075000])
+        target_center = 0.5 * (target_min + target_max)
+        blocker = ClutterAABB(
+            name="clutter_02",
+            geom_id=2,
+            points=np.empty((0, 3)),
+            mins=np.array([0.244752, -0.011291, 0.050000]),
+            maxs=np.array([0.280898, 0.033893, 0.147442]),
+        )
+        diagnostics: dict[str, object] = {}
+
+        required = push_clearance.required_workspace_exit_distance(
+            blocker,
+            target_center,
+            np.array([0.0, -1.0]),
+            radius=0.060,
+            target_bounds=(target_min, target_max),
+            diagnostics=diagnostics,
+        )
+
+        self.assertIsNotNone(required)
+        self.assertGreater(required, 0.080)
+        self.assertEqual("workspace_exit_found", diagnostics["reason"])
+        self.assertFalse(diagnostics["target_swept_obb_collision"])
+
+    def test_workspace_exit_rejects_direction_whose_obb_sweep_hits_target(self):
+        """终点虽可退出，但中途穿过目标的方向必须拒绝。"""
+
+        target_min = np.array([0.283899, -0.005796, 0.050000])
+        target_max = np.array([0.307899, 0.018204, 0.075000])
+        target_center = 0.5 * (target_min + target_max)
+        blocker = ClutterAABB(
+            name="clutter_02",
+            geom_id=2,
+            points=np.empty((0, 3)),
+            # Only 0.5 mm nominal X clearance remains; the configured 1 mm
+            # target geometry margin therefore makes the lateral pass unsafe.
+            # X 向名义净空只剩 0.5 mm，小于 1 mm 目标几何余量。
+            mins=np.array([0.247253, -0.011291, 0.050000]),
+            maxs=np.array([0.283399, 0.033893, 0.147442]),
+        )
+        diagnostics: dict[str, object] = {}
+
+        required = push_clearance.required_workspace_exit_distance(
+            blocker,
+            target_center,
+            np.array([0.0, -1.0]),
+            radius=0.060,
+            target_bounds=(target_min, target_max),
+            diagnostics=diagnostics,
+        )
+
+        self.assertIsNone(required)
+        self.assertEqual("target_swept_obb_collision", diagnostics["reason"])
+        self.assertTrue(diagnostics["target_swept_obb_collision"])
+
     def test_group_workspace_exit_allows_guarded_lateral_pass(self):
         """整组可横向经过目标，但不得侵入最小目标间隙。"""
 
@@ -2605,6 +4159,10 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn('"endpoint_local"', source)
         self.assertIn("guard_geom_ids=guard_ids", source)
         self.assertIn('"retreat_status"', source)
+        self.assertIn('"retreat_offline_safety_contacts"', source)
+        self.assertIn('"retreat_shallow_target_contact_allowed"', source)
+        self.assertIn('"retreat_shallow_target_contact_tolerance"', source)
+        self.assertIn('"retreat_motion_envelope_enforced"', source)
         self.assertIn("unload_force_threshold = float(", source)
         self.assertIn("else cfg.CLUTTER_FORCE_ABORT_THRESH", source)
         self.assertIn(
@@ -2614,6 +4172,41 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn(
             "cfg.CLUTTER_PUSH_EFFORT_ABORT_RESIDUAL",
             source,
+        )
+        self.assertIn("allow_shallow_target_contact=False", source)
+        self.assertIn("enforce_recovery_motion_envelope=True", source)
+        self.assertIn("UNPLANNED_CONTACT_SHALLOW_TOLERANCE", source)
+        self.assertIn("record_tolerated_contacts=(", source)
+        self.assertIn("allow_shallow_target_contact", source)
+        self.assertIn("or allow_shallow_selected_blocker_contact", source)
+
+        controller_source = inspect.getsource(push_path_controller.run_joint_path)
+        self.assertEqual(controller_source.count("def contact_guard_abort()"), 1)
+        self.assertNotIn("early_stop_threshold_reached", controller_source)
+        self.assertNotIn("unplanned_contact_displacement_3mm", controller_source)
+        self.assertNotIn("unplanned_contact_displacement_5mm", controller_source)
+
+    def test_unplanned_object_displacement_is_offline_audit_only(self):
+        """Object truth may reject final acceptance, never stop online motion.
+
+        物体真值位移只能否决最终离线验收，不得中止在线路径。
+        """
+
+        controller_source = inspect.getsource(
+            push_path_controller.run_joint_path
+        )
+        executor_source = inspect.getsource(push_plan_executor._push_result)
+        workflow_source = inspect.getsource(easy_runner.run)
+        summary_source = inspect.getsource(
+            push_clearance.PushExecutionTelemetry.contact_event_summary
+        )
+
+        self.assertNotIn("early_stop_threshold_reached", controller_source)
+        self.assertNotIn("unplanned_contact_hard_failure", executor_source)
+        self.assertIn('"audit_scope": "offline_only"', summary_source)
+        self.assertIn(
+            '"unplanned_contact_displacement_5mm_offline_audit"',
+            workflow_source,
         )
 
     def test_push_end_snapshot_separates_push_from_retreat_motion(self):
@@ -2652,6 +4245,97 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertAlmostEqual(summary["push_end_vertical_drift"], 0.0)
         self.assertAlmostEqual(summary["lateral_drift"], 0.20)
         self.assertAlmostEqual(summary["vertical_drift"], -0.25)
+
+    def test_body_tilt_audit_uses_initial_up_axis(self):
+        """倾角审计应测量物体局部 Z 轴相对初始姿态的夹角。"""
+
+        angle = np.deg2rad(25.0)
+        rotation = np.array(
+            [
+                [np.cos(angle), 0.0, np.sin(angle)],
+                [0.0, 1.0, 0.0],
+                [-np.sin(angle), 0.0, np.cos(angle)],
+            ],
+            dtype=float,
+        )
+        data = SimpleNamespace(xmat=np.array([rotation.reshape(-1)]))
+        self.assertAlmostEqual(
+            push_clearance.body_tilt_deg(data, 0, np.array([0.0, 0.0, 1.0])),
+            25.0,
+        )
+
+    def test_body_tilt_audit_supports_lightweight_test_data(self):
+        """无 ``xmat`` 的轻量测试替身应安全返回零倾角。"""
+
+        self.assertEqual(
+            push_clearance.body_tilt_deg(SimpleNamespace(), 0),
+            0.0,
+        )
+
+    def test_risky_clear_postcondition_allows_yaw_but_rejects_tip_or_off_table(self):
+        """风险模式允许平面旋转，但倾倒或完整足迹离台必须失败。"""
+
+        class Named:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeModel:
+            nbody = 3
+            ngeom = 2
+            geom_bodyid = np.array([1, 2], dtype=int)
+            geom_size = np.array(
+                [[0.02, 0.02, 0.02], [0.03, 0.02, 0.04]],
+                dtype=float,
+            )
+
+            @staticmethod
+            def body(index):
+                return Named(("world", "target_body", "clutter_00")[index])
+
+        yaw = np.array(
+            [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            dtype=float,
+        )
+        data = SimpleNamespace(
+            xmat=np.array([np.eye(3).reshape(-1), yaw.reshape(-1), np.eye(3).reshape(-1)]),
+            xpos=np.array([[0.0, 0.0, 0.0], [0.20, 0.00, 0.07], [0.26, 0.00, 0.09]]),
+            geom_xmat=np.array([yaw.reshape(-1), np.eye(3).reshape(-1)]),
+            geom_xpos=np.array([[0.20, 0.00, 0.07], [0.26, 0.00, 0.09]]),
+        )
+        with (
+            patch.object(cfg, "PLATFORM_X_RANGE", (0.10, 0.35)),
+            patch.object(cfg, "PLATFORM_Y_RANGE", (-0.20, 0.20)),
+            patch.object(cfg, "PLAT_TOP", 0.05),
+        ):
+            audit = push_plan_executor.risky_clear_postcondition_audit(
+                FakeModel(), data
+            )
+            self.assertTrue(audit["passed"])
+            self.assertAlmostEqual(
+                audit["objects"]["target_body"]["tilt_deg"], 0.0
+            )
+
+            angle = np.deg2rad(60.0)
+            tipped = np.array(
+                [[np.cos(angle), 0.0, np.sin(angle)], [0.0, 1.0, 0.0], [-np.sin(angle), 0.0, np.cos(angle)]],
+                dtype=float,
+            )
+            data.xmat[2] = tipped.reshape(-1)
+            data.geom_xmat[1] = tipped.reshape(-1)
+            self.assertFalse(
+                push_plan_executor.risky_clear_postcondition_audit(
+                    FakeModel(), data
+                )["passed"]
+            )
+
+            data.xmat[2] = np.eye(3).reshape(-1)
+            data.geom_xmat[1] = np.eye(3).reshape(-1)
+            data.geom_xpos[1, 0] = 0.34
+            self.assertFalse(
+                push_plan_executor.risky_clear_postcondition_audit(
+                    FakeModel(), data
+                )["passed"]
+            )
 
     def test_startup_force_guard_only_applies_before_stable_sliding(self):
         """启动力守卫只拦截刚接触时的大力脉冲。"""
@@ -2783,6 +4467,107 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertEqual(violation["entity"], "clutter_00")
         self.assertGreater(violation["filtered_speed_m_s"], 0.05)
 
+    def test_runtime_motion_envelope_keeps_absolute_speed_guard(self):
+        """临时放宽速度变化时，不得同时放宽绝对速度上限。"""
+
+        self.assertEqual(cfg.OBJECT_MOTION_WINDOW_S, 0.010)
+        self.assertEqual(cfg.OBJECT_MOTION_MAX_SPEED, 0.15)
+        self.assertEqual(cfg.OBJECT_MOTION_MAX_DELTA_SPEED, 0.04)
+        self.assertEqual(
+            cfg.OBJECT_MOTION_RETREAT_DELTA_CONFIRM_WINDOWS,
+            2,
+        )
+
+    def test_retreat_delta_speed_requires_two_consecutive_windows(self):
+        """Isolated retreat spikes are audited; two consecutive spikes stop.
+
+        回撤阶段孤立速度变化尖峰只记录，连续两窗才硬中止。
+        """
+
+        class Named:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeModel:
+            nbody = 2
+
+            @staticmethod
+            def body(body_id):
+                return Named(("world", "clutter_00")[int(body_id)])
+
+        data = SimpleNamespace(time=0.0, xpos=np.zeros((2, 3), dtype=float))
+        envelope = push_clearance.ObjectMotionEnvelope(
+            FakeModel(),
+            data,
+            window_s=0.010,
+            max_speed=1.0,
+            max_delta_speed=0.02,
+            retreat_delta_confirm_windows=2,
+        )
+        # First calm window arms the monitor.
+        data.time = 0.010
+        envelope.observe("retreat")
+
+        # One 30 mm/s velocity change is retained as an unconfirmed excursion.
+        data.time = 0.020
+        data.xpos[1, 0] = 0.0003
+        envelope.observe("retreat")
+        self.assertIsNone(envelope.latest_violation())
+        first_summary = envelope.summary()
+        self.assertEqual(
+            len(first_summary["object_motion_delta_speed_excursions"]),
+            1,
+        )
+        self.assertFalse(
+            first_summary["object_motion_delta_speed_excursions"][0][
+                "confirmed"
+            ]
+        )
+        self.assertTrue(first_summary["object_motion_envelope_passed"])
+
+        # A second consecutive violating window confirms the abnormal change.
+        data.time = 0.030
+        data.xpos[1, 0] = 0.0009
+        envelope.observe("retreat")
+        violation = envelope.latest_violation()
+        self.assertIsNotNone(violation)
+        self.assertEqual(violation["reason"], "confirmed_delta_speed")
+        self.assertEqual(violation["delta_speed_consecutive_windows"], 2)
+
+    def test_retreat_absolute_speed_violation_remains_immediate(self):
+        """回撤阶段绝对速度越界仍必须在第一个时间窗中止。"""
+
+        class Named:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeModel:
+            nbody = 2
+
+            @staticmethod
+            def body(body_id):
+                return Named(("world", "clutter_00")[int(body_id)])
+
+        data = SimpleNamespace(time=0.0, xpos=np.zeros((2, 3), dtype=float))
+        envelope = push_clearance.ObjectMotionEnvelope(
+            FakeModel(),
+            data,
+            window_s=0.010,
+            max_speed=0.05,
+            max_delta_speed=0.02,
+            retreat_delta_confirm_windows=2,
+        )
+        data.time = 0.010
+        envelope.observe("retreat")
+        data.time = 0.020
+        data.xpos[1, 0] = 0.0006
+        envelope.observe("retreat")
+
+        violation = envelope.latest_violation()
+        self.assertIsNotNone(violation)
+        self.assertEqual(violation["reason"], "absolute_speed")
+        self.assertEqual(violation["delta_speed_consecutive_windows"], 1)
+
     def test_object_motion_envelope_ignores_residual_motion_until_stable(self):
         """重扫余振应先稳定，之后的动作速度才进入硬门控。"""
 
@@ -2867,7 +4652,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertTrue(easy_runner.target_observation_ready(enough, args)["ready"])
 
     def test_sparse_target_keeps_cross_blocker_shadow_search_enabled(self):
-        """未达最小点数的目标碎片不得把 NBV 缩成单障碍目标视角。"""
+        """未达抓取就绪点数的目标碎片不得提前退出障碍阴影搜索。"""
 
         source = inspect.getsource(
             active_view_planning.rank_active_view_candidates
@@ -2875,10 +4660,19 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("len(target_points) < reliable_minimum", source)
         self.assertIn("_rank_target_search_candidates", source)
         workflow_source = inspect.getsource(easy_runner.perceive_easy_scene)
-        self.assertIn(
-            "minimum_target_points=int(args.min_target_points)",
-            workflow_source,
-        )
+        self.assertIn("minimum_target_points=max(", workflow_source)
+        self.assertIn("CLUTTER_GRASP_READY_TARGET_POINTS", workflow_source)
+
+    def test_target_shadow_route_work_is_bounded_and_cached(self):
+        """阴影搜索应限制完整路线尝试数并复用单轮审计缓存。"""
+
+        workflow_source = inspect.getsource(easy_runner.perceive_easy_scene)
+        self.assertEqual(8, cfg.TARGET_SEARCH_SAFE_ROUTE_ATTEMPT_LIMIT)
+        self.assertIn("SafeCameraRoutePlanningSession.create", workflow_source)
+        self.assertIn("TARGET_SEARCH_SAFE_ROUTE_ATTEMPT_LIMIT", workflow_source)
+        self.assertIn("tier_candidates[:route_attempt_limit]", workflow_source)
+        self.assertIn("planning_session=shadow_route_planning_session", workflow_source)
+        self.assertIn("route_attempt_budget_exhausted", workflow_source)
 
     def test_episode_motion_summary_keeps_earlier_push_violations(self):
         """回合汇总不得丢失早期推动的速度越界或计划外接触。"""
@@ -3284,9 +5078,10 @@ class ObservedOccupancyTests(unittest.TestCase):
 
         source = inspect.getsource(push_plan_executor._execute_push_plan_impl)
         self.assertIn(
-            "single_shove_tolerated_robot_ids - postcontact_allowed_robot_ids",
+            "single_shove_tolerated_robot_ids\n            | precontact_root_graze_ids",
             source,
         )
+        self.assertIn(") - postcontact_allowed_robot_ids", source)
         self.assertIn("postcontact_tolerated_robot_ids or None", source)
         self.assertTrue(cfg.CLUTTER_PUSH_POSTCONTACT_ROOT_CONTACT_RELAXED)
 
@@ -3519,6 +5314,125 @@ class ObservedOccupancyTests(unittest.TestCase):
             )
         )
 
+    def test_face_first_defers_initially_approaching_side_pass_to_obb_sweep(self):
+        """方向投影不能提前删除具有横向净空的侧面经过方案。"""
+
+        occupancy = build_occupancy(
+            "clutter_02",
+            box_points(
+                [0.262825, 0.011301, 0.098721],
+                [0.018073, 0.022592, 0.048721],
+                seed=509,
+            ),
+        )
+        blocker = ClutterAABB(
+            name="clutter_02",
+            geom_id=2,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        target_min = np.array([0.283899, -0.005796, 0.050000])
+        target_max = np.array([0.307899, 0.018204, 0.075000])
+        diagnostics: dict[str, object] = {}
+
+        directions = push_clearance.face_first_push_directions(
+            blocker,
+            0.5 * (target_min[:2] + target_max[:2]),
+            0.014,
+            "fixed_root",
+            target_bounds=(target_min, target_max),
+            contact_height=0.124,
+            target_top=float(target_max[2]),
+            diagnostics=diagnostics,
+        )
+
+        self.assertTrue(any(float(direction[1]) < -0.95 for direction in directions))
+        deferred = [
+            face
+            for face in diagnostics["face_evaluations"]
+            if face.get("direction_projection_deferred_to_swept_obb")
+        ]
+        self.assertGreaterEqual(len(deferred), 1)
+
+    def test_face_first_push_diagnostics_explain_every_rejected_face(self):
+        """正推面全部失败时，日志必须说明四个面分别为何被拒绝。"""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_points([0.265, 0.0, 0.10], [0.020, 0.025, 0.050], seed=92),
+        )
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        diagnostics: dict[str, object] = {}
+
+        directions = push_clearance.face_first_push_directions(
+            blocker,
+            np.array([0.265, 0.0]),
+            1.0,
+            "fixed_root",
+            contact_height=0.080,
+            target_top=0.080,
+            diagnostics=diagnostics,
+        )
+
+        self.assertEqual(directions, [])
+        self.assertEqual(diagnostics["evaluated_faces"], 4)
+        self.assertEqual(diagnostics["accepted_faces"], 0)
+        self.assertEqual(diagnostics["rejected_faces"], 4)
+        self.assertEqual(
+            diagnostics["rejection_counts"],
+            {"approach_enters_target_keepout": 4},
+        )
+        self.assertTrue(
+            all(
+                "approach_distance_to_target" in face
+                and "target_keepout" in face
+                for face in diagnostics["face_evaluations"]
+            )
+        )
+
+    def test_push_target_bounds_ignore_sparse_rgbd_outliers(self):
+        """孤立目标噪点不得放大清障保护半径或目标顶部。"""
+
+        clean = box_points(
+            [0.299, 0.0, 0.0625],
+            [0.012, 0.012, 0.0125],
+            count=1200,
+            seed=203,
+        )
+        noisy = np.vstack(
+            (
+                clean,
+                np.array(
+                    [
+                        [0.440, 0.180, 0.130],
+                        [np.nan, 0.0, 0.070],
+                    ]
+                ),
+            )
+        )
+
+        robust_min, robust_max = push_planning._target_aabb(noisy)
+        raw_finite = noisy[np.all(np.isfinite(noisy), axis=1)]
+
+        self.assertGreater(raw_finite[:, 0].max(), 0.40)
+        self.assertGreater(raw_finite[:, 2].max(), 0.12)
+        self.assertLess(robust_max[0], 0.315)
+        self.assertLess(robust_max[2], 0.076)
+        self.assertGreater(robust_min[0], 0.285)
+        self.assertLess(
+            push_planning.effective_target_keepout(robust_min, robust_max),
+            0.020,
+        )
+
     def test_scale_aware_contact_uses_root_for_tall_single_blocker(self):
         """79 mm 高障碍不应让小夹垫先于爪根接触。"""
 
@@ -3569,6 +5483,537 @@ class ObservedOccupancyTests(unittest.TestCase):
         # even though the raw-bounds proxy itself deliberately has no OBB.
         source = inspect.getsource(push_clearance.plan_local_clear_push)
         self.assertIn("uncertainty_source_blocker", source)
+
+    def test_push_platform_gate_distinguishes_nominal_from_observation_margin(self):
+        """名义 OBB 可留在平台上时，低观测裕量仍应要求补扫。"""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_points([0.280, 0.0, 0.080], [0.020, 0.020, 0.025], seed=93),
+        )
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        current_max_x = float(np.max(occupancy.obb_corners_xy[:, 0]))
+        nominal_limit = (
+            float(cfg.PLATFORM_X_RANGE[1])
+            - float(cfg.CLUTTER_PLATFORM_KEEP_MARGIN)
+        )
+        translation = np.array(
+            [nominal_limit - current_max_x - 0.001, 0.0],
+            dtype=float,
+        )
+
+        gate = push_clearance.push_platform_safety_gate((blocker,), translation)
+
+        self.assertTrue(gate["nominal_ok"])
+        self.assertFalse(gate["envelope_ok"])
+        self.assertGreater(gate["uncertainty_buffers"]["clutter_00"], 0.001)
+
+    def test_push_platform_gate_does_not_inflate_unchanged_transverse_axis(self):
+        """A +Y continuation must not invent a new lateral X-edge risk."""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_points([0.155, 0.0, 0.080], [0.020, 0.020, 0.025], seed=95),
+        )
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        with patch.object(cfg, "PLATFORM_X_RANGE", (0.124, 0.340)), patch.object(
+            cfg, "PLATFORM_Y_RANGE", (-0.272, 0.288)
+        ):
+            gate = push_clearance.push_platform_safety_gate(
+                (blocker,),
+                np.array([0.0, 0.050], dtype=float),
+            )
+
+        self.assertTrue(gate["nominal_ok"])
+        self.assertTrue(gate["envelope_ok"])
+        self.assertEqual("forward_longitudinal_only", gate["uncertainty_model"])
+        self.assertEqual(0.0, gate["transverse_uncertainty_buffer"])
+
+    def test_push_platform_gate_accepts_existing_sub_margin_transverse_support(self):
+        """+Y 直推不应因未变的 X 间距少于基础余量而被拒绝。"""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_points([0.176, 0.210, 0.080], [0.018, 0.028, 0.025], seed=96),
+        )
+        occupancy = dataclasses.replace(
+            occupancy,
+            obb_center_xy=np.array([0.175893, 0.209646], dtype=float),
+            obb_axes_xy=np.eye(2, dtype=float),
+            obb_half_xy=np.array([0.017935, 0.027786], dtype=float),
+        )
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
+        )
+        with patch.object(cfg, "PLATFORM_X_RANGE", (0.148, 0.332)), patch.object(
+            cfg, "PLATFORM_Y_RANGE", (-0.272, 0.272)
+        ):
+            gate = push_clearance.push_platform_safety_gate(
+                (blocker,),
+                np.array([0.0, 0.012], dtype=float),
+            )
+
+        self.assertTrue(gate["nominal_ok"])
+        self.assertTrue(gate["envelope_ok"])
+        self.assertEqual([0.0, cfg.CLUTTER_PLATFORM_KEEP_MARGIN], gate["axis_margins"])
+
+    def test_low_margin_diagnostic_reuses_existing_refinement_request(self):
+        """低裕量规划失败只产生现有补扫请求，不创建第二套状态。"""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040], seed=94),
+        )
+        diagnostics = {
+            "clutter_00": {
+                "reason": "blocker_geometry_refinement_required",
+                "blocker": "clutter_00",
+                "force_geometry_refinement": True,
+                "geometry_refinement_trigger": "push_route_observation_margin",
+            }
+        }
+        signal = push_clearance.first_geometry_refinement_signal(diagnostics)
+        self.assertIs(signal, diagnostics["clutter_00"])
+
+        request = easy_runner.make_blocker_geometry_refinement_request(
+            {
+                "occupancies": {"clutter_00": occupancy},
+                "views": [],
+                "_raw_view_outputs": [object()],
+                "scene_epoch": 3,
+            },
+            {**signal, "pushes": [], "relocations": []},
+            {},
+        )
+        self.assertIsNotNone(request)
+        self.assertEqual(request["blocker"], "clutter_00")
+        self.assertEqual(request["scene_epoch"], 3)
+        self.assertEqual(request["trigger"], "push_route_observation_margin")
+        self.assertTrue(request["force_refinement"])
+        refinement_source = inspect.getsource(easy_runner.perceive_easy_scene)
+        self.assertIn('and not bool(report["forced"])', refinement_source)
+
+    def test_completed_refinement_is_forwarded_to_local_push_planner(self):
+        """同 epoch 的充分补扫必须抑制重复补扫请求。"""
+
+        scan = {
+            "scene_epoch": 4,
+            "blocker_geometry_refinement_records": {
+                "clutter_00": {
+                    "scene_epoch": 4,
+                    "performed": True,
+                    "after": {"sufficient": True},
+                }
+            },
+        }
+        self.assertTrue(
+            easy_runner.blocker_geometry_refinement_completed(scan, "clutter_00")
+        )
+        scan["scene_epoch"] = 5
+        self.assertFalse(
+            easy_runner.blocker_geometry_refinement_completed(scan, "clutter_00")
+        )
+
+        source = inspect.getsource(easy_runner.execute_local_clear)
+        self.assertIn(
+            "geometry_refinement_completed=blocker_geometry_refinement_completed",
+            source,
+        )
+
+        planner_source = inspect.getsource(push_clearance.plan_local_clear_push)
+        self.assertIn(
+            "low_observation_margin and not geometry_refinement_completed",
+            planner_source,
+        )
+        self.assertIn(
+            "geometry_refinement_completed=geometry_refinement_completed",
+            planner_source,
+        )
+
+    def test_direct_grasp_opportunity_is_opt_in_and_once_per_scene_epoch(self):
+        """直接抓取默认关闭；显式开启后每个 scene epoch 只允许一次。"""
+
+        args = SimpleNamespace(
+            min_target_points=80,
+            min_exposure_surface_ratio=0.70,
+            stop_after_target_exposed=False,
+        )
+        scan = {
+            "target_points": np.zeros((700, 3), dtype=np.float64),
+            "target_uncertainty": {"unknown_surface_ratio": 1.0},
+        }
+        intruders = [(Mock(name="clutter_00"), 0.01)]
+
+        self.assertFalse(
+            easy_runner.direct_grasp_opportunity_ready(
+                scan,
+                args,
+                intruders,
+                scene_epoch=2,
+                attempted_epochs=set(),
+            )
+        )
+
+        with patch.object(
+            cfg, "DIRECT_GRASP_BEFORE_WORKSPACE_CLEAR_ENABLED", True
+        ):
+            self.assertTrue(
+                easy_runner.direct_grasp_opportunity_ready(
+                    scan,
+                    args,
+                    intruders,
+                    scene_epoch=2,
+                    attempted_epochs=set(),
+                )
+            )
+            self.assertFalse(
+                easy_runner.direct_grasp_opportunity_ready(
+                    scan,
+                    args,
+                    intruders,
+                    scene_epoch=2,
+                    attempted_epochs={2},
+                )
+            )
+            args.stop_after_target_exposed = True
+            self.assertFalse(
+                easy_runner.direct_grasp_opportunity_ready(
+                    scan,
+                    args,
+                    intruders,
+                    scene_epoch=3,
+                    attempted_epochs=set(),
+                )
+            )
+
+        source = inspect.getsource(easy_runner.run)
+        self.assertIn(
+            "workspace_intruders and not direct_grasp_probe_this_cycle",
+            source,
+        )
+        self.assertIn(
+            "not direct_grasp_probe_this_cycle",
+            source,
+        )
+        self.assertIn(
+            'args.selection_mode == "geometric"',
+            source,
+        )
+        self.assertNotIn("grasp_retry_prior_scan = scan", source)
+        self.assertIn("target_observation_retry_context", source)
+        self.assertGreaterEqual(source.count("target_observation_retry_context"), 3)
+        self.assertIn("stationary_prior_scan=(", source)
+        self.assertIn("else retry_prior_scan", source)
+        self.assertIn("else retry_revisit_views", source)
+        self.assertIn("grasp_retry_prior_scan = None", source)
+        self.assertIn(
+            '"next": "revisit_target_views_then_workspace_clear"',
+            source,
+        )
+
+    def test_reachable_route_blocker_requests_one_bounded_corridor_clear(self):
+        """可达抓取通道仅被障碍挡住时，应输出可审计的短推请求。"""
+
+        args = SimpleNamespace(
+            selection_mode="geometric",
+            geometric_axis_fallback=False,
+            failed_candidate_signatures=[],
+            blocker_axis_hard_threshold=0.92,
+            max_geometric_pre_err=0.018,
+            max_geometric_grasp_err=0.014,
+            blocker_axis_weight=0.0,
+        )
+        blocked_choice = SimpleNamespace(
+            source="graspnet",
+            feasible=False,
+            score=-0.7,
+            index=12,
+            pose=np.eye(4),
+            engage=np.array([0.20, 0.03, 0.07]),
+            jaw=np.array([0.0, 1.0, 0.0]),
+            pre_err=0.001,
+            grasp_err=0.001,
+            preclose_path_safe=False,
+            preclose_blocking_geom="moving_root_col",
+            preclose_blocking_obstacle="clutter_00",
+            preclose_blocking_segment="pregrasp_route",
+            preclose_route_mode="unavailable",
+            preclose_path_sample=7,
+            preclose_path_sample_count=20,
+            preclose_joint_fraction=7.0 / 19.0,
+            preclose_minimum_signed_clearance=-0.0015,
+            preclose_nominal_clearance=0.0,
+            preclose_safety_margin=0.001,
+            preclose_estimated_penetration=0.0015,
+            preclose_clearance_reference="observed_obstacle_occupancy",
+            closure_feasible=True,
+            closure_width_error=0.0,
+            predicted_target_shift=0.0,
+            pad_proxy_contacts_fixed=1,
+            pad_proxy_contacts_moving=1,
+            side_center_offset_norm=0.0,
+            center_distance=0.0,
+        )
+        with (
+            patch.object(
+                easy_runner.shape_runner,
+                "candidate_choices",
+                return_value=[blocked_choice],
+            ),
+            patch.object(
+                easy_runner,
+                "choice_clutter_conflict",
+                return_value=(False, None),
+            ),
+            patch.object(
+                easy_runner,
+                "blocker_axis_penalty",
+                return_value=(0.0, None),
+            ),
+            patch.object(easy_runner.shape_runner, "print_stage"),
+        ):
+            for source_name in ("graspnet", "geometric_axis_fallback"):
+                with self.subTest(source=source_name):
+                    blocked_choice.source = source_name
+                    selected = easy_runner.select_candidate_with_easy_constraints(
+                        Mock(),
+                        Mock(),
+                        Mock(),
+                        [np.eye(4)],
+                        np.zeros((3, 3)),
+                        {"clutter": [SimpleNamespace(name="clutter_00")]},
+                        args,
+                    )
+
+                    self.assertIsNone(selected)
+                    request = args.grasp_candidate_diagnostics_history[-1][
+                        "grasp_corridor_clear_request"
+                    ]
+                    self.assertEqual(request["blocker"], "clutter_00")
+                    self.assertEqual(request["candidate_index"], 12)
+                    self.assertEqual(request["candidate_source"], source_name)
+                    self.assertEqual(request["blocking_geom"], "moving_root_col")
+                    self.assertEqual(
+                        request["policy"], "bounded_short_push_then_rescan"
+                    )
+                    detail = args.grasp_candidate_diagnostics_history[-1][
+                        "rejection_details"
+                    ][0]
+                    self.assertEqual(detail["path_sample"], 7)
+                    self.assertEqual(detail["path_sample_count"], 20)
+                    self.assertAlmostEqual(
+                        detail["minimum_signed_clearance"], -0.0015
+                    )
+                    self.assertAlmostEqual(detail["safety_margin"], 0.001)
+                    self.assertAlmostEqual(detail["estimated_penetration"], 0.0015)
+                    self.assertEqual(
+                        detail["clearance_reference"],
+                        "observed_obstacle_occupancy",
+                    )
+                    self.assertTrue(detail["corridor_request_eligible"])
+                    self.assertIsNone(detail["corridor_request_rejection"])
+
+    def test_grasp_corridor_clear_forces_selected_blocker_push_only(self):
+        """抓取通道请求不得被搬移策略或另一障碍抢走。"""
+
+        blocker_0 = SimpleNamespace(
+            name="clutter_00",
+            occupancy=SimpleNamespace(uncertain=False),
+        )
+        blocker_1 = SimpleNamespace(
+            name="clutter_01",
+            occupancy=SimpleNamespace(uncertain=False),
+        )
+        assessment = SimpleNamespace(
+            preferred_action="relocate",
+            fallback_action=None,
+            to_log=lambda: {"preferred": "relocate"},
+        )
+        scan = {
+            "target_points": np.ones((700, 3)),
+            "space_search": {"reveal_required": False},
+            "clutter": [blocker_0, blocker_1],
+            "grasp_blockers": [blocker_0, blocker_1],
+            "grasp_corridor_clear_request": {
+                "blocker": "clutter_01",
+                "candidate_index": 8,
+            },
+        }
+        with (
+            patch.object(
+                blocker_action_policy,
+                "rank_blocker_actions",
+                return_value=[(blocker_0, assessment), (blocker_1, assessment)],
+            ),
+            patch.object(
+                easy_runner,
+                "execute_local_clear",
+                return_value=(
+                    True,
+                    {
+                        "blocker": "clutter_01",
+                        "strategy": "grasp_corridor_clear",
+                        "pushes": [{"status": "ok"}],
+                    },
+                ),
+            ) as clear_mock,
+            patch.object(easy_runner, "execute_blocker_relocation") as relocate_mock,
+        ):
+            acted, result = easy_runner.execute_size_aware_clear(
+                object(), object(), object(), scan, SimpleNamespace()
+            )
+
+        self.assertTrue(acted)
+        self.assertEqual(result["blocker"], "clutter_01")
+        self.assertEqual(result["strategy"], "grasp_corridor_clear")
+        clear_mock.assert_called_once()
+        self.assertEqual(
+            clear_mock.call_args.kwargs["preferred_blocker_names"],
+            ["clutter_01"],
+        )
+        relocate_mock.assert_not_called()
+
+    def test_grasp_corridor_planner_keeps_short_push_budget(self):
+        """通道短推只替换距离目标，不得绕过既有安全规划器。"""
+
+        source = inspect.getsource(push_clearance.plan_local_clear_push)
+        self.assertIn("GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH", source)
+        self.assertIn("workspace_radius = (", source)
+        self.assertIn('"grasp_corridor_clear"', source)
+        self.assertLessEqual(cfg.GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH, 0.025)
+        supervisor = easy_runner.task_supervisor.TemporalTaskSupervisor()
+        directive = supervisor.decide(
+            easy_runner.task_supervisor.TaskEvidence(
+                point=easy_runner.task_supervisor.DecisionPoint.POST_GRASP,
+                cycle=1,
+                scene_epoch=0,
+                direct_grasp_probe=True,
+                corridor_clear_requested=True,
+                clearing_enabled=True,
+                max_scene_actions=1,
+            )
+        )
+        self.assertEqual(
+            easy_runner.task_supervisor.TaskDirectiveKind.REACTIVE_CLEAR,
+            directive.kind,
+        )
+        self.assertEqual("direct_grasp_corridor_clear_required", directive.reason)
+
+        request = {"grasp_corridor_clear_request": {"blocker": "clutter_00"}}
+        self.assertEqual(
+            easy_runner.bounded_grasp_corridor_clear_request(request, 0),
+            {"blocker": "clutter_00"},
+        )
+        self.assertIsNone(
+            easy_runner.bounded_grasp_corridor_clear_request(
+                request,
+                cfg.GRASP_CORRIDOR_SHORT_CLEAR_MAX_ACTIONS,
+            )
+        )
+
+    def test_blocked_corridor_zero_distance_still_gets_minimum_nudge(self):
+        """抓取扫掠已确认受阻时，目标保护区距离为零仍需最小短推。"""
+
+        minimum = cfg.CLUTTER_MIN_PUSH_TRAVEL
+        maximum = cfg.GRASP_CORRIDOR_SHORT_CLEAR_MAX_PUSH
+        self.assertAlmostEqual(
+            push_clearance.bounded_grasp_corridor_travel(0.0, minimum, maximum),
+            minimum,
+        )
+        self.assertAlmostEqual(
+            push_clearance.bounded_grasp_corridor_travel(
+                minimum * 1.5,
+                minimum,
+                maximum,
+            ),
+            minimum * 1.5,
+        )
+        self.assertAlmostEqual(
+            push_clearance.bounded_grasp_corridor_travel(1.0, minimum, maximum),
+            maximum,
+        )
+        self.assertIsNone(
+            push_clearance.bounded_grasp_corridor_travel(None, minimum, maximum)
+        )
+
+    def test_corridor_refinement_precedes_size_aware_fallback(self):
+        """短清障先补扫；仍不可推时应返回尺寸感知策略。"""
+
+        self.assertTrue(
+            easy_runner.preserve_corridor_refinement_request(
+                {"reason": "blocker_geometry_refinement_required"}
+            )
+        )
+        self.assertFalse(
+            easy_runner.preserve_corridor_refinement_request(
+                {"reason": "no_safe_push_candidate"}
+            )
+        )
+        source = inspect.getsource(easy_runner.execute_local_clear)
+        self.assertIn("return_to_size_aware_policy", source)
+        self.assertNotIn('"outcome": "full_workspace_plan"', source)
+
+    def test_corridor_request_survives_only_stationary_refinement(self):
+        """纯规划补扫应保留通道意图，没有请求时不应创建虚假状态。"""
+
+        request = {
+            "blocker": "clutter_00",
+            "candidate_index": -206,
+            "policy": "bounded_short_push_then_rescan",
+        }
+        refined: dict[str, object] = {}
+        self.assertTrue(
+            easy_runner.retain_stationary_corridor_request(
+                {"grasp_corridor_clear_request": request},
+                refined,
+            )
+        )
+        self.assertEqual(refined["grasp_corridor_clear_request"], request)
+        self.assertTrue(
+            refined["grasp_corridor_request_retained_after_refinement"]
+        )
+
+        untouched: dict[str, object] = {}
+        self.assertFalse(
+            easy_runner.retain_stationary_corridor_request({}, untouched)
+        )
+        self.assertNotIn("grasp_corridor_clear_request", untouched)
+
+        explicit_request = {
+            "blocker": "clutter_01",
+            "candidate_index": -7,
+        }
+        explicit_refined: dict[str, object] = {}
+        self.assertTrue(
+            easy_runner.retain_stationary_corridor_request(
+                {"grasp_corridor_clear_request": request},
+                explicit_refined,
+                explicit_request=explicit_request,
+            )
+        )
+        self.assertEqual(
+            explicit_refined["grasp_corridor_clear_request"],
+            explicit_request,
+        )
 
     def test_visible_face_center_shift_is_scaled_by_object_size(self):
         center = np.array([0.264, 0.022, 0.078])
@@ -3621,7 +6066,10 @@ class ObservedOccupancyTests(unittest.TestCase):
             forbidden,
             {"fixed_pad_col", "moving_pad_col"},
         )
-        self.assertGreater(cfg.CLUTTER_PUSH_GRIP_TARGET, push_clearance.PUSH_GRIP_CLOSED)
+        self.assertEqual(
+            cfg.CLUTTER_PUSH_GRIP_TARGET,
+            push_clearance.PUSH_GRIP_CLOSED,
+        )
         self.assertLess(cfg.CLUTTER_PUSH_GRIP_TARGET, eval_shapes.GRIP_OPEN)
         self.assertEqual(cfg.CLUTTER_PUSH_IK_MAX_ERR, 0.010)
         self.assertEqual(cfg.CLUTTER_PUSH_ROTATION_WEIGHT, 0.10)
@@ -3644,6 +6092,62 @@ class ObservedOccupancyTests(unittest.TestCase):
             "fixed_root_push",
         )
         self.assertEqual(
+            push_clearance._push_position_site_name(model, "fixed_finger"),
+            "fixed_finger_push",
+        )
+        finger_site = data.site_xpos[model.site("fixed_finger_push").id]
+        finger_geom = data.geom_xpos[model.geom("fixed_finger_col").id]
+        np.testing.assert_allclose(finger_site, finger_geom, atol=1e-9)
+        self.assertEqual(
+            set(push_planning.push_contact_geom_names("fixed_finger")),
+            {
+                "fixed_root_col",
+                "moving_root_col",
+                "fixed_finger_col",
+                "moving_finger_col",
+                "fixed_pad_col",
+                "moving_pad_col",
+            },
+        )
+        finger_execution_ids = push_clearance._push_contact_geom_ids(
+            model,
+            "fixed_finger",
+        )
+        self.assertIn(model.geom("fixed_finger_col").id, finger_execution_ids)
+        self.assertIn(model.geom("moving_finger_col").id, finger_execution_ids)
+        self.assertTrue(
+            any(
+                not model.geom(geom_id).name
+                and model.body(model.geom_bodyid[geom_id]).name == "gripper"
+                for geom_id in finger_execution_ids
+            )
+        )
+        self.assertEqual(
+            push_planning.direct_blocker_runtime_guarded_bodies(
+                "fixed_finger",
+                1,
+                "pre_to_contact",
+            ),
+            ("gripper",),
+        )
+        self.assertEqual(
+            push_planning.direct_blocker_runtime_guarded_bodies(
+                "fixed_finger",
+                2,
+                "pre_to_contact",
+            ),
+            (),
+        )
+        self.assertEqual(
+            set(push_planning.push_forbidden_contact_geom_names("fixed_finger")),
+            set(),
+        )
+        self.assertEqual(
+            push_clearance._push_contact_gap("fixed_finger"),
+            cfg.CLUTTER_PUSH_FINGER_HALF_DEPTH
+            + cfg.CLUTTER_PUSH_PRECONTACT_FACE_GAP,
+        )
+        self.assertEqual(
             push_clearance._push_contact_gap("fixed_pad"),
             cfg.CLUTTER_PUSH_PAD_CONTACT_GAP,
         )
@@ -3656,14 +6160,25 @@ class ObservedOccupancyTests(unittest.TestCase):
             4,
             axis=0,
         )
+        point_diagnostics = {}
         reason = push_clearance._target_push_contact_reason(
             mujoco,
             model,
             data.qpos[:6],
             target_probe_points,
+            diagnostics=point_diagnostics,
         )
         self.assertIsNotNone(reason)
         self.assertTrue(reason.startswith("target_geometry:"))
+        point_audit = point_diagnostics["target_clearance"]
+        self.assertEqual(point_audit["measurement_source"], "observed_target_points")
+        self.assertEqual(point_audit["robot_geom"], "fixed_pad_col")
+        self.assertLess(point_audit["minimum_signed_clearance"], 0.0)
+        self.assertGreater(point_audit["estimated_penetration"], 0.0)
+        self.assertAlmostEqual(
+            point_audit["safety_margin"],
+            cfg.CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN,
+        )
 
         root_center = np.asarray(
             data.geom_xpos[model.geom("fixed_root_col").id], dtype=float
@@ -3673,15 +6188,30 @@ class ObservedOccupancyTests(unittest.TestCase):
             box_points(root_center, [0.018, 0.018, 0.012], count=200),
             min_points=3,
         )
+        occupancy_diagnostics = {}
         occupancy_reason = push_clearance._target_push_contact_reason(
             mujoco,
             model,
             data.qpos[:6],
             None,
             target_occupancy=target_occupancy,
+            diagnostics=occupancy_diagnostics,
         )
         self.assertIsNotNone(occupancy_reason)
         self.assertTrue(occupancy_reason.startswith("target_occupancy:"))
+        occupancy_audit = occupancy_diagnostics["target_clearance"]
+        self.assertEqual(
+            occupancy_audit["measurement_source"],
+            "observed_target_occupancy",
+        )
+        self.assertEqual(occupancy_audit["occupancy_name"], "target")
+        self.assertEqual(occupancy_audit["robot_geom"], "fixed_root_col")
+        self.assertAlmostEqual(
+            occupancy_audit["safety_margin"],
+            cfg.CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN,
+        )
+        self.assertLessEqual(occupancy_audit["minimum_signed_clearance"], 0.0)
+        self.assertGreaterEqual(occupancy_audit["estimated_penetration"], 0.0)
 
     def test_push_runtime_guard_includes_platform_target_and_clutter(self):
         """清障执行守卫不得漏掉平台、目标或障碍。"""
@@ -4001,8 +6531,8 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("measured_approach_retrace", source)
         self.assertIn("measured_precontact_approach_retrace", source)
 
-    def test_interrupted_push_retraces_measured_path_before_endpoint_unload(self):
-        """距终点较远的推动必须倒放实测轨迹，不得假装已到终点。"""
+    def test_push_retraces_measured_path_to_home_before_rescan(self):
+        """简化模式倒放实测轨迹回 HOME，成功后才重扫。"""
 
         telemetry = object.__new__(push_clearance.PushExecutionTelemetry)
         telemetry.data = SimpleNamespace(
@@ -4031,14 +6561,50 @@ class ObservedOccupancyTests(unittest.TestCase):
         np.testing.assert_allclose(path[2], telemetry.robot_joint_history["push"][0])
         np.testing.assert_allclose(path[-1], telemetry.robot_joint_history["approach"][0])
 
+        release_path = telemetry.reversed_robot_joint_history("push")
+        contact_free_path = telemetry.reversed_robot_joint_history(
+            "precontact",
+            "approach",
+        )
+        release_state = np.array(
+            [0.36, 0.26, 0.16, 0.08, 0.00, 0.25],
+            dtype=float,
+        )
+        continuous = push_plan_executor.compose_post_release_measured_retrace(
+            release_state,
+            release_path,
+            1,
+            contact_free_path,
+            np.zeros(6, dtype=float),
+        )
+        np.testing.assert_allclose(continuous[0], release_state)
+        np.testing.assert_allclose(continuous[1], release_path[1])
+        np.testing.assert_allclose(continuous[2], release_path[2])
+        np.testing.assert_allclose(
+            continuous[3],
+            telemetry.robot_joint_history["precontact"][-1],
+        )
+        self.assertFalse(
+            any(np.allclose(q, contact_free_path[0]) for q in continuous[1:])
+        )
+
+        self.assertTrue(cfg.CLUTTER_PUSH_SIMPLE_HOME_RETRACE)
         self.assertTrue(cfg.CLUTTER_PUSH_RETRACE_PUSH_ON_INTERRUPT)
         self.assertLess(
             cfg.CLUTTER_PUSH_UNLOAD_STEP,
             cfg.CLUTTER_PUSH_PRECONTACT_STEP,
         )
         self.assertLessEqual(
-            cfg.CLUTTER_PUSH_RECOVERY_STEP,
             cfg.CLUTTER_PUSH_UNLOAD_STEP,
+            cfg.CLUTTER_PUSH_RECOVERY_STEP,
+        )
+        self.assertLess(
+            cfg.CLUTTER_PUSH_RECOVERY_STEP,
+            cfg.CLUTTER_PUSH_PRECONTACT_STEP,
+        )
+        self.assertEqual(
+            cfg.CLUTTER_PUSH_INTERRUPT_RELEASE_SETTLE_STEPS,
+            30,
         )
         telemetry_source = inspect.getsource(
             push_clearance.PushExecutionTelemetry.observe
@@ -4048,14 +6614,54 @@ class ObservedOccupancyTests(unittest.TestCase):
         executor_source = inspect.getsource(
             push_plan_executor._execute_push_plan_impl
         )
+        simple_branch = executor_source.index("if simple_home_retrace:")
         interrupt_branch = executor_source.index(
-            "if push_interrupted and not interrupt_endpoint_local_unload and bool("
+            "elif push_interrupted and not interrupt_endpoint_local_unload and bool("
         )
         endpoint_unload = executor_source.index(
             "unload = run_group_push_unload",
             interrupt_branch,
         )
+        self.assertLess(simple_branch, interrupt_branch)
         self.assertLess(interrupt_branch, endpoint_unload)
+        simple_source = executor_source[simple_branch:interrupt_branch]
+        self.assertIn('"simple_measured_contact_release"', executor_source)
+        self.assertIn(
+            'telemetry.reversed_robot_joint_history("push")',
+            simple_source,
+        )
+        self.assertIn("stop_when_selected_contact_released=True", simple_source)
+        self.assertIn('"precontact",\n            "approach",', simple_source)
+        self.assertIn("if bool(unload.get(\"release_confirmed\", False))", simple_source)
+        self.assertIn("compose_post_release_measured_retrace", simple_source)
+        self.assertIn("release_waypoint_index", simple_source)
+        self.assertIn("allow_selected_blocker_contact=False", simple_source)
+        self.assertNotIn(
+            "\n                allow_selected_blocker_contact=True,",
+            simple_source,
+        )
+        self.assertIn("allow_shallow_target_contact=False", simple_source)
+        self.assertIn(
+            "allow_shallow_selected_blocker_contact=True",
+            simple_source,
+        )
+        self.assertIn("enforce_recovery_motion_envelope=True", simple_source)
+        unload_source = inspect.getsource(
+            push_plan_executor.run_group_push_unload
+        )
+        self.assertNotIn(
+            '"selected_contact_already_released"',
+            unload_source,
+        )
+        controller_source = inspect.getsource(
+            push_clearance.run_joint_path
+        )
+        self.assertIn(
+            "release_contact_seen = bool(stop_on_selected_contact_release)",
+            controller_source,
+        )
+        self.assertIn('"simple_release_failed"', simple_source)
+        self.assertIn("interruption_requires_rescan = True", executor_source)
         self.assertIn('"measured_release_then_free_retrace"', executor_source)
         self.assertIn("stop_when_selected_contact_released=True", executor_source)
         self.assertIn("CLUTTER_PUSH_RECOVERY_TCP_SPEED_LIMIT", executor_source)
@@ -4063,6 +6669,110 @@ class ObservedOccupancyTests(unittest.TestCase):
             "interruption_requires_rescan and safe_retreat_complete",
             executor_source,
         )
+
+    def test_post_release_hysteresis_is_exact_and_submillimetre(self):
+        """Released pusher contact gets 0.2 mm, not a broad object allowance.
+
+        卸力后的推力部件只获得 0.2 mm 精确配对滞回，不形成宽泛白名单。
+        """
+
+        self.assertAlmostEqual(
+            cfg.CLUTTER_PUSH_POST_RELEASE_CONTACT_HYSTERESIS,
+            0.0002,
+        )
+        self.assertGreater(
+            cfg.CLUTTER_PUSH_RELEASE_CLEARANCE_JOINT_DISTANCE,
+            0.0,
+        )
+        source = inspect.getsource(
+            push_plan_executor._execute_push_plan_impl
+        )
+        controller_source = inspect.getsource(
+            push_plan_executor.run_group_push_unload
+        )
+        self.assertIn(
+            "contact_release_tail_joint_distance",
+            controller_source,
+        )
+        self.assertIn(
+            "CLUTTER_PUSH_RELEASE_CLEARANCE_JOINT_DISTANCE",
+            source,
+        )
+        self.assertIn(
+            "recovery_pair_tolerances = dict(pad_platform_pair_tolerances)",
+            source,
+        )
+        self.assertIn(
+            "pair = (int(blocker_geom_id), int(robot_geom_id))",
+            source,
+        )
+        self.assertIn(
+            "for robot_geom_id in push_contact_ids",
+            source,
+        )
+        self.assertIn(
+            "tolerated_contact_pair_penetrations=recovery_pair_tolerances",
+            source,
+        )
+        self.assertIn(
+            "or allow_shallow_selected_blocker_contact",
+            source,
+        )
+
+        class FakeModel:
+            ngeom = 4
+            geom_bodyid = np.array([0, 1, 2, 3], dtype=int)
+
+            def geom(self, geom_id):
+                names = {
+                    0: "unused",
+                    1: "clutter_00",
+                    2: "fixed_finger_col",
+                    3: "moving_finger_col",
+                }
+                return SimpleNamespace(name=names[int(geom_id)])
+
+            def body(self, body_id):
+                names = {0: "world", 1: "clutter_00", 2: "gripper", 3: "moving_jaw"}
+                return SimpleNamespace(name=names[int(body_id)])
+
+        pair_tolerance = {
+            (1, 2): cfg.CLUTTER_PUSH_POST_RELEASE_CONTACT_HYSTERESIS
+        }
+        with patch.object(push_execution, "_robot_geom_ids", return_value={2, 3}):
+            shallow = push_execution.guarded_robot_contacts(
+                FakeModel(),
+                SimpleNamespace(
+                    ncon=1,
+                    contact=[SimpleNamespace(geom1=1, geom2=2, dist=-0.000009)],
+                ),
+                {1},
+                tolerated_pair_penetrations=pair_tolerance,
+            )
+            too_deep = push_execution.guarded_robot_contacts(
+                FakeModel(),
+                SimpleNamespace(
+                    ncon=1,
+                    contact=[SimpleNamespace(geom1=1, geom2=2, dist=-0.00021)],
+                ),
+                {1},
+                tolerated_pair_penetrations=pair_tolerance,
+            )
+            wrong_robot_part = push_execution.guarded_robot_contacts(
+                FakeModel(),
+                SimpleNamespace(
+                    ncon=1,
+                    contact=[SimpleNamespace(geom1=1, geom2=3, dist=-0.000009)],
+                ),
+                {1},
+                tolerated_pair_penetrations=pair_tolerance,
+            )
+
+        self.assertEqual(shallow, [])
+        self.assertEqual(len(too_deep), 1)
+        self.assertIn("fixed_finger_col", too_deep[0])
+        self.assertEqual(len(wrong_robot_part), 1)
+        self.assertIn("moving_finger_col", wrong_robot_part[0])
 
     def test_near_endpoint_interrupt_uses_local_unload_without_object_truth(self):
         """接近终点的中断使用局部卸力，离终点较远时仍回放实测轨迹。"""
@@ -4102,6 +6812,50 @@ class ObservedOccupancyTests(unittest.TestCase):
             source,
         )
 
+    def test_auxiliary_root_precontact_motion_requires_geometry_replan(self):
+        """爪根已推动或推斜障碍时不得继续按夹垫计划推动。"""
+
+        predicate = (
+            push_plan_executor.auxiliary_root_precontact_requires_replan
+        )
+        root_contact = {
+            "planned_contact_confirmation_source": (
+                "auxiliary_root_contact_with_motion"
+            )
+        }
+        self.assertFalse(
+            predicate(
+                root_contact,
+                {"actual_push_distance": 0.002, "blocker_tilt_deg": 2.0},
+                max_motion=0.003,
+                max_tilt_deg=3.0,
+            )
+        )
+        self.assertTrue(
+            predicate(
+                root_contact,
+                {"actual_push_distance": 0.004, "blocker_tilt_deg": 1.0},
+                max_motion=0.003,
+                max_tilt_deg=3.0,
+            )
+        )
+        self.assertTrue(
+            predicate(
+                root_contact,
+                {"actual_push_distance": 0.001, "blocker_tilt_deg": 4.0},
+                max_motion=0.003,
+                max_tilt_deg=3.0,
+            )
+        )
+        self.assertFalse(
+            predicate(
+                {"planned_contact_confirmation_source": "planned_contact"},
+                {"actual_push_distance": 0.010, "blocker_tilt_deg": 10.0},
+                max_motion=0.003,
+                max_tilt_deg=3.0,
+            )
+        )
+
     def test_interrupted_recovery_cancels_stale_forward_command(self):
         """回撤前把超前控制目标同步到实测 qpos。"""
 
@@ -4118,30 +6872,87 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("synchronize_recovery_control_to_measured_state", source)
         self.assertIn("recovery_ctrl_qpos_gap_before", source)
 
+    def test_arm_gravity_compensation_is_step_local_and_restored(self):
+        """重力前馈只在单个仿真步内生效，不泄漏到其他控制阶段。"""
+
+        model = SimpleNamespace(
+            nu=6,
+            nv=7,
+            actuator_trnid=np.array(
+                [[0, -1], [1, -1], [2, -1], [3, -1], [4, -1], [5, -1]],
+                dtype=int,
+            ),
+            jnt_dofadr=np.arange(6, dtype=int),
+        )
+        data = SimpleNamespace(
+            qfrc_bias=np.array([0.0, -0.45, -0.39, 0.08, -0.02, 4.0, 0.0]),
+            qfrc_applied=np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
+        )
+        original = data.qfrc_applied.copy()
+        seen_during_step = []
+
+        def fake_step(*args, **kwargs):
+            seen_during_step.append(data.qfrc_applied.copy())
+            return True
+
+        with patch.object(
+            push_path_controller,
+            "_step_with_viewer",
+            side_effect=fake_step,
+        ):
+            viewer_open, applied = (
+                push_path_controller.step_with_arm_gravity_compensation(
+                    object(),
+                    model,
+                    data,
+                    enabled=True,
+                    ratio=0.5,
+                    phase="approach",
+                )
+            )
+
+        self.assertTrue(viewer_open)
+        np.testing.assert_allclose(
+            applied,
+            np.array([0.0, -0.225, -0.195, 0.04, -0.01]),
+        )
+        np.testing.assert_allclose(
+            seen_during_step[0][:5],
+            original[:5] + applied,
+        )
+        np.testing.assert_allclose(seen_during_step[0][5:], original[5:])
+        np.testing.assert_allclose(data.qfrc_applied, original)
+        self.assertTrue(cfg.ARM_PATH_GRAVITY_COMPENSATION_ENABLED)
+        self.assertEqual(cfg.ARM_PATH_GRAVITY_COMPENSATION_RATIO, 1.0)
+
     def test_approach_and_push_wait_for_measured_joint_path_tracking(self):
         """接近和推动都必须阻止实测关节滞后后抄近路。"""
 
-        self.assertEqual(cfg.CLUTTER_PUSH_APPROACH_PATH_TRACKING_MAX, 0.001)
-        self.assertGreater(
-            cfg.CLUTTER_PUSH_APPROACH_PATH_TRACKING_WAIT_STEPS,
-            0,
-        )
+        self.assertEqual(cfg.ARM_PATH_TRACKING_MAX, 0.001)
+        self.assertGreater(cfg.ARM_PATH_TRACKING_WAIT_STEPS, 0)
         source = inspect.getsource(push_plan_executor._execute_push_plan_impl)
         approach_start = source.index("approach = run_joint_path")
         precontact_start = source.index("precontact = run_joint_path")
         approach_source = source[approach_start:precontact_start]
         self.assertIn("max_path_tracking_error", approach_source)
-        self.assertIn("CLUTTER_PUSH_APPROACH_PATH_TRACKING_MAX", approach_source)
+        self.assertIn("ARM_PATH_TRACKING_MAX", approach_source)
         self.assertIn("relax_tracking_error", approach_source)
         self.assertIn(
-            "CLUTTER_PUSH_APPROACH_RELAX_TRACKING_ERROR",
+            "ARM_PATH_TRACKING_RELAX_ERROR",
             approach_source,
         )
-        self.assertTrue(cfg.CLUTTER_PUSH_APPROACH_RELAX_TRACKING_ERROR)
+        self.assertTrue(cfg.ARM_PATH_TRACKING_RELAX_ERROR)
         self.assertEqual(cfg.PATH_TRACKING_RECOVERY_LEAD_RATIO, 0.80)
         self.assertEqual(cfg.PATH_TRACKING_RESUME_RATIO, 0.90)
+        update_streak = (
+            push_path_controller.next_path_tracking_timeout_streak
+        )
+        self.assertEqual(update_streak(250, 0.000903, 0.001), 0)
+        self.assertEqual(update_streak(250, 0.001001, 0.001), 251)
+        self.assertEqual(update_streak(7, 0.001, 0.001), 0)
+        self.assertEqual(update_streak(7, 1.0, None), 0)
 
-        runner_source = inspect.getsource(push_clearance.run_joint_path)
+        runner_source = inspect.getsource(push_path_controller.run_joint_path)
         self.assertEqual(
             runner_source.count("limit_joint_command_tracking_lead("),
             1,
@@ -4150,10 +6961,10 @@ class ObservedOccupancyTests(unittest.TestCase):
 
         push_start = source.index("push = run_joint_path")
         push_source = source[push_start:]
-        self.assertIn("CLUTTER_PUSH_CONTACT_PATH_TRACKING_MAX", push_source)
+        self.assertIn("ARM_PATH_TRACKING_MAX", push_source)
         self.assertIn("CLUTTER_PUSH_CONTACT_TCP_SPEED_LIMIT", push_source)
         self.assertIn("CLUTTER_PUSH_SYNC_CTRL_BEFORE_CONTACT", push_source)
-        self.assertEqual(cfg.CLUTTER_PUSH_CONTACT_PATH_TRACKING_MAX, 0.001)
+        self.assertEqual(cfg.ARM_PATH_TRACKING_MAX, 0.001)
         self.assertEqual(
             cfg.CLUTTER_PUSH_CONFIRMED_CONTACT_PATH_TRACKING_MAX,
             0.003,
@@ -4164,12 +6975,45 @@ class ObservedOccupancyTests(unittest.TestCase):
 
         self.assertIn("measured_joint_path_not_tracking", runner_source)
         self.assertIn("path_tracking_wait_consecutive", runner_source)
+        self.assertIn("next_path_tracking_timeout_streak", runner_source)
         self.assertIn("path_tracking_recovery_active", runner_source)
+        self.assertIn("path_tracking_joint_index", runner_source)
+        self.assertIn("path_tracking_actuator_name", runner_source)
+        self.assertIn("path_tracking_error_vector", runner_source)
+        self.assertIn("path_tracking_waypoint_index", runner_source)
+        self.assertIn("path_tracking_segment_progress", runner_source)
+        self.assertIn("path_tracking_wait_consecutive", runner_source)
         self.assertIn("tracking_gate * recovery_ratio", runner_source)
         self.assertIn("limit_joint_command_tracking_lead", runner_source)
         self.assertIn("limit_pusher_tcp_command_speed", runner_source)
         self.assertIn("CLUTTER_PUSH_PRIVILEGED_MOTION_DAMPING_SPEED", runner_source)
         self.assertIn("loading_relax_blend", runner_source)
+        self.assertIn("step_with_arm_gravity_compensation", runner_source)
+
+        diagnostic = push_plan_executor.path_tracking_diagnostics(
+            {
+                "status": "path_tracking_timeout",
+                "path_tracking_joint_index": 2,
+                "path_tracking_actuator_name": "elbow_flex",
+                "path_tracking_error": 0.012,
+                "path_tracking_waypoint_index": 1,
+                "path_tracking_segment_progress": 0.4,
+                "unrelated": "must_not_escape",
+            }
+        )
+        self.assertEqual(diagnostic["path_tracking_joint_index"], 2)
+        self.assertEqual(
+            diagnostic["path_tracking_actuator_name"],
+            "elbow_flex",
+        )
+        self.assertAlmostEqual(diagnostic["path_tracking_error"], 0.012)
+        self.assertNotIn("unrelated", diagnostic)
+        self.assertGreaterEqual(
+            inspect.getsource(
+                push_plan_executor._execute_push_plan_impl
+            ).count("path_tracking_diagnostics("),
+            2,
+        )
 
     def test_contact_tracking_authority_is_phase_limited(self):
         """额外跟踪权限只能在已确认接触的 push 阶段生效。"""
@@ -4216,6 +7060,33 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         self.assertAlmostEqual(limited[5], desired[5])
         np.testing.assert_allclose(desired, [0.12, -0.19, 0.28, -0.39, 0.53, 0.10])
+
+    def test_endpoint_tracking_lead_stays_on_synchronized_joint_segment(self):
+        """终点追赶必须渐进前进且保持规划关节线段。"""
+
+        start = np.array([0.0, 0.0, 0.0, 0.0, 0.0, -0.1])
+        target = np.array([1.0, -0.8, 0.6, -0.4, 0.2, -0.1])
+        measured = start + (target - start) * 0.20
+        limited = push_path_controller.limit_synchronized_path_tracking_lead(
+            measured,
+            start,
+            target,
+            target,
+            0.001,
+        )
+
+        progress = (
+            (limited[:5] - start[:5])
+            / (target[:5] - start[:5])
+        )
+        np.testing.assert_allclose(progress, np.full(5, progress[0]))
+        self.assertGreater(progress[0], 0.20)
+        self.assertLess(progress[0], 1.0)
+        self.assertLessEqual(
+            np.max(np.abs(limited[:5] - measured[:5])),
+            0.001 + 1e-12,
+        )
+        self.assertEqual(limited[5], target[5])
 
     def test_tcp_speed_limiter_scales_command_using_robot_jacobian(self):
         """接触区命令必须按机器人 Jacobian 限制 TCP 平面速度。"""
@@ -4410,6 +7281,30 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertEqual(
             watchdog.observe(0.1820, 0.2000, path_complete=False),
             "step_limit",
+        )
+
+    def test_endpoint_stall_delegates_gradual_release_to_unload(self):
+        """终点停滞不得瞬间归零控制预载，应交由小步卸力器释放。"""
+
+        source = inspect.getsource(push_path_controller.run_joint_path)
+        branch_start = source.index(
+            'if endpoint_state in {"no_progress", "step_limit"}:'
+        )
+        branch_end = source.index("\n    if taper_enabled:", branch_start)
+        endpoint_stall_branch = source[branch_start:branch_end]
+
+        self.assertNotIn(
+            "data.ctrl[:5] = data.qpos[:5]",
+            endpoint_stall_branch,
+        )
+        self.assertIn(
+            "delegated to the existing unload",
+            endpoint_stall_branch,
+        )
+        self.assertEqual(cfg.CLUTTER_PUSH_UNLOAD_STEP, 0.0001)
+        self.assertGreaterEqual(
+            cfg.CLUTTER_PUSH_INTERRUPT_RELEASE_SETTLE_STEPS,
+            10,
         )
 
     def test_face_first_push_snaps_small_obb_noise_to_platform_axis(self):
@@ -4848,9 +7743,28 @@ class ObservedOccupancyTests(unittest.TestCase):
             ),
             (),
         )
+        auxiliary_expected = ("gripper", "moving_jaw_so101_v1")
         self.assertEqual(
             push_planning.direct_blocker_runtime_guarded_bodies(
                 "fixed_pad", 1, "shove"
+            ),
+            auxiliary_expected,
+        )
+        self.assertEqual(
+            push_planning.direct_blocker_runtime_guarded_bodies(
+                "fixed_pad", 1, "pre_to_contact"
+            ),
+            auxiliary_expected,
+        )
+        self.assertEqual(
+            push_planning.direct_blocker_runtime_guarded_bodies(
+                "fixed_pad", 1, "retreat"
+            ),
+            auxiliary_expected,
+        )
+        self.assertEqual(
+            push_planning.direct_blocker_runtime_guarded_bodies(
+                "fixed_pad", 1, "above_to_pre"
             ),
             (),
         )
@@ -4978,8 +7892,8 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertEqual(contacts_for(1, 0.0009), [])
         self.assertEqual(len(contacts_for(1, 0.0011)), 1)
 
-    def test_fixed_pad_precontact_root_tolerance_is_narrowly_scoped(self):
-        """2 mm 执行容差只适用于单障碍爪尖推动的两个爪根。"""
+    def test_precontact_root_tolerance_is_narrowly_scoped(self):
+        """2 mm 容差只覆盖当前推动模式对应的爪根总成。"""
 
         import mujoco
 
@@ -4993,14 +7907,25 @@ class ObservedOccupancyTests(unittest.TestCase):
             )
         }
         self.assertEqual(eligible, {"fixed_root_col", "moving_root_col"})
-        self.assertEqual(
-            push_clearance._precontact_root_graze_geom_ids(
-                model,
-                "fixed_root",
-                1,
-            ),
-            set(),
+        fixed_root_ids = push_clearance._precontact_root_graze_geom_ids(
+            model,
+            "fixed_root",
+            1,
         )
+        self.assertEqual(
+            {model.geom(geom_id).name for geom_id in fixed_root_ids},
+            {"", "fixed_root_col"},
+        )
+        self.assertEqual(
+            {
+                model.body(model.geom_bodyid[geom_id]).name
+                for geom_id in fixed_root_ids
+            },
+            {"gripper"},
+        )
+        self.assertNotIn(model.geom("fixed_pad_col").id, fixed_root_ids)
+        self.assertNotIn(model.geom("moving_root_col").id, fixed_root_ids)
+        self.assertNotIn(model.geom("moving_pad_col").id, fixed_root_ids)
         self.assertEqual(
             push_clearance._precontact_root_graze_geom_ids(
                 model,
@@ -5009,23 +7934,65 @@ class ObservedOccupancyTests(unittest.TestCase):
             ),
             set(),
         )
+        self.assertEqual(
+            push_clearance._precontact_root_graze_geom_ids(
+                model,
+                "fixed_root",
+                2,
+            ),
+            set(),
+        )
 
+    def test_fixed_root_shell_tolerance_continues_into_push_guard(self):
+        """fixed-root 的 2 mm 外壳容差不应在 precontact/push 边界丢失。"""
+
+        source = (CORE_DIR / "push_plan_executor.py").read_text()
+        self.assertIn(
+            "single_shove_tolerated_robot_ids\n            | precontact_root_graze_ids",
+            source,
+        )
+        self.assertIn(
+            "tolerated_robot_contact_penetrations=postcontact_robot_tolerances",
+            source,
+        )
+        self.assertIn(
+            "bounded_root_confirmation_ids = (\n        precontact_root_graze_ids - push_contact_ids",
+            source,
+        )
+        self.assertIn(
+            "auxiliary_contact_robot_geom_ids=contact_confirmation_auxiliary_ids",
+            source,
+        )
+        self.assertIn(
+            "precontact_root_graze_tolerance,\n        )",
+            source,
+        )
     def test_auxiliary_root_contact_is_large_single_fixed_pad_only(self):
         """辅助爪根确认只为大型单障碍爪尖回退提供候选几何。"""
 
         import mujoco
 
         model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
-        eligible = {
-            model.geom(geom_id).name
-            for geom_id in push_clearance._auxiliary_root_contact_geom_ids(
-                model,
-                "fixed_pad",
-                1,
-                cfg.CLUTTER_PUSH_PAD_MAX_HEIGHT + 0.001,
-            )
+        eligible_ids = push_clearance._auxiliary_root_contact_geom_ids(
+            model,
+            "fixed_pad",
+            1,
+            cfg.CLUTTER_PUSH_PAD_MAX_HEIGHT + 0.001,
+        )
+        eligible_names = {
+            model.geom(geom_id).name for geom_id in eligible_ids
         }
-        self.assertEqual(eligible, {"fixed_root_col", "moving_root_col"})
+        eligible_bodies = {
+            model.body(model.geom_bodyid[geom_id]).name
+            for geom_id in eligible_ids
+        }
+        self.assertTrue(
+            {"fixed_root_col", "moving_root_col"}.issubset(eligible_names)
+        )
+        self.assertEqual(
+            eligible_bodies,
+            {"gripper", "moving_jaw_so101_v1"},
+        )
         self.assertEqual(
             push_clearance._auxiliary_root_contact_geom_ids(
                 model,
@@ -5035,6 +8002,78 @@ class ObservedOccupancyTests(unittest.TestCase):
             ),
             set(),
         )
+
+    def test_auxiliary_fingers_cover_single_root_and_pad_pushes(self):
+        """Closed-jaw fingers may assist either single-blocker push face."""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        eligible_ids = push_clearance._auxiliary_finger_contact_geom_ids(
+            model,
+            "fixed_root",
+            1,
+        )
+        self.assertEqual(
+            {model.geom(geom_id).name for geom_id in eligible_ids},
+            {"fixed_finger_col", "moving_finger_col"},
+        )
+        self.assertEqual(
+            push_clearance._auxiliary_finger_contact_geom_ids(
+                model,
+                "fixed_root",
+                2,
+            ),
+            set(),
+        )
+        self.assertEqual(
+            push_clearance._auxiliary_finger_contact_geom_ids(
+                model,
+                "fixed_pad",
+                1,
+            ),
+            eligible_ids,
+        )
+        self.assertEqual(
+            push_clearance._auxiliary_finger_contact_geom_ids(
+                model,
+                "fixed_pad",
+                2,
+            ),
+            set(),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_finger_planning_contact_geom_names(
+                "fixed_root",
+                1,
+            ),
+            ("fixed_finger_col", "moving_finger_col"),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_finger_planning_contact_geom_names(
+                "fixed_pad",
+                1,
+            ),
+            ("fixed_finger_col", "moving_finger_col"),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_finger_planning_contact_geom_names(
+                "fixed_finger",
+                1,
+            ),
+            (),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_finger_planning_contact_geom_names(
+                "fixed_pad",
+                2,
+            ),
+            (),
+        )
+        self.assertEqual(
+            cfg.CLUTTER_PUSH_AUXILIARY_FINGER_CONTACT_TOLERANCE,
+            0.002,
+        )
         self.assertEqual(
             push_clearance._auxiliary_root_contact_geom_ids(
                 model,
@@ -5052,6 +8091,178 @@ class ObservedOccupancyTests(unittest.TestCase):
                 0.10,
             ),
             set(),
+        )
+
+    def test_selected_blocker_allows_every_other_robot_geom_as_auxiliary(self):
+        """当前障碍可与任意非主推面机器人碰撞体有界辅助接触。"""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        primary = push_clearance._push_contact_geom_ids(model, "fixed_root")
+        auxiliary = (
+            push_plan_executor.selected_blocker_auxiliary_contact_geom_ids(
+                model,
+                primary,
+            )
+        )
+        self.assertEqual(auxiliary, push_clearance._robot_geom_ids(model) - primary)
+        self.assertTrue(primary.isdisjoint(auxiliary))
+        self.assertIn(model.geom("fixed_finger_col").id, auxiliary)
+        self.assertIn(model.geom("moving_finger_col").id, auxiliary)
+        self.assertNotIn(model.geom("target").id, auxiliary)
+        self.assertTrue(
+            cfg.CLUTTER_PUSH_SELECTED_BLOCKER_AUXILIARY_CONTACT_ENABLED
+        )
+        self.assertEqual(
+            cfg.CLUTTER_PUSH_SELECTED_BLOCKER_AUXILIARY_CONTACT_TOLERANCE,
+            0.002,
+        )
+
+        executor_source = inspect.getsource(
+            push_plan_executor._execute_push_plan_impl
+        )
+        self.assertIn(
+            "| selected_blocker_auxiliary_contact_ids",
+            executor_source,
+        )
+        unload_source = inspect.getsource(
+            push_plan_executor.run_group_push_unload
+        )
+        self.assertNotIn(
+            'name in {"fixed_finger_col", "moving_finger_col"}',
+            unload_source,
+        )
+
+    def test_low_precontact_start_requires_real_free_run_and_contact_height(self):
+        """The solved FK pose, not only its requested gap, defines safety.
+
+        安全性必须根据求解后的 FK 位置判断，不能只信任名义 gap。
+        """
+
+        contact = np.array([0.25, 0.02, 0.08], dtype=float)
+        direction = np.array([1.0, 0.0], dtype=float)
+        diagnostics: dict[str, object] = {}
+        self.assertIsNone(
+            push_planning._low_precontact_free_run_reason(
+                np.array([0.20, 0.02, 0.08], dtype=float),
+                contact,
+                direction,
+                minimum_standoff=0.035,
+                diagnostics=diagnostics,
+            )
+        )
+        self.assertAlmostEqual(
+            float(diagnostics["precontact_actual_standoff"]),
+            0.05,
+        )
+        self.assertEqual(
+            push_planning._low_precontact_free_run_reason(
+                np.array([0.23, 0.02, 0.08], dtype=float),
+                contact,
+                direction,
+                minimum_standoff=0.035,
+            ),
+            "precontact_start_too_close",
+        )
+        self.assertEqual(
+            push_planning._low_precontact_free_run_reason(
+                np.array([0.20, 0.02, 0.10], dtype=float),
+                contact,
+                direction,
+                minimum_standoff=0.035,
+            ),
+            "precontact_start_height_mismatch",
+        )
+
+    def test_low_precontact_standoff_adapts_to_contact_assembly(self):
+        """Required retreat equals assembly overhang plus the free-run band.
+
+        所需退距应等于当前推动总成前伸量加无接触行程。
+        """
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        data = mujoco.MjData(model)
+        data.qpos[:6] = np.asarray(eval_shapes.HOME, dtype=float)[:6]
+        mujoco.mj_forward(model, data)
+        site_id = int(model.site("fixed_pad").id)
+        required, overhang, limiting_geom = (
+            push_planning._adaptive_precontact_required_standoff(
+                mujoco,
+                model,
+                data,
+                site_id,
+                np.array([1.0, 0.0], dtype=float),
+                ("fixed_pad_col", "fixed_finger_col", "moving_finger_col"),
+            )
+        )
+        self.assertGreater(overhang, 0.0)
+        self.assertAlmostEqual(
+            required,
+            overhang + cfg.CLUTTER_PUSH_LOW_PRECONTACT_MIN_FREE_RUN,
+        )
+        self.assertIn(
+            limiting_geom,
+            {"fixed_pad_col", "fixed_finger_col", "moving_finger_col"},
+        )
+
+    def test_auxiliary_fingers_begin_only_after_verified_low_start(self):
+        """The stand-off sample stays strict before runtime-guarded contact."""
+
+        source = inspect.getsource(push_planning.push_geometry_path_reason)
+        self.assertIn(
+            'phase == "pre_to_contact" and sample_index > 0',
+            source,
+        )
+        self.assertIn("require_low_precontact_free_run", source)
+
+    def test_auxiliary_root_planning_deferral_matches_execution_scope(self):
+        """规划期只在执行器可确认的大型单障碍接触邻域延后爪根判定。"""
+
+        compact = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=np.empty((0, 3)),
+            mins=np.array([0.24, -0.03, cfg.PLAT_TOP]),
+            maxs=np.array(
+                [0.29, 0.03, cfg.PLAT_TOP + cfg.CLUTTER_PUSH_PAD_MAX_HEIGHT]
+            ),
+        )
+        large = dataclasses.replace(
+            compact,
+            maxs=np.array(
+                [
+                    0.29,
+                    0.03,
+                    cfg.PLAT_TOP + cfg.CLUTTER_PUSH_PAD_MAX_HEIGHT + 0.001,
+                ]
+            ),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_root_planning_contact_geom_names(
+                large, "fixed_pad", 1
+            ),
+            ("fixed_root_col", "moving_root_col"),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_root_planning_contact_geom_names(
+                compact, "fixed_pad", 1
+            ),
+            (),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_root_planning_contact_geom_names(
+                large, "fixed_pad", 2
+            ),
+            (),
+        )
+        self.assertEqual(
+            push_planning.auxiliary_root_planning_contact_geom_names(
+                large, "fixed_root", 1
+            ),
+            (),
         )
 
     def test_auxiliary_root_confirmation_requires_motion_in_controller(self):
@@ -5071,9 +8282,10 @@ class ObservedOccupancyTests(unittest.TestCase):
             push_plan_executor._execute_push_plan_impl
         )
         self.assertIn(
-            "auxiliary_contact_robot_geom_ids=auxiliary_root_contact_ids",
+            "auxiliary_contact_robot_geom_ids=contact_confirmation_auxiliary_ids",
             executor_source,
         )
+        self.assertIn("auxiliary_finger_contact_ids", executor_source)
 
     def test_fixed_pad_precontact_root_tolerance_rejects_deeper_contact(self):
         """当前障碍的 2 mm 双爪根浅接触可通过，更深接触仍拒绝。"""
@@ -5124,6 +8336,17 @@ class ObservedOccupancyTests(unittest.TestCase):
                 len(contacts_at(robot_geom_id, tolerance + 0.0001)),
                 1,
             )
+
+    def test_fixed_pad_planner_applies_precontact_tolerance_to_both_roots(self):
+        """Planning must match the executor's documented two-root tolerance."""
+
+        planner_source = inspect.getsource(push_planning.push_geometry_path_reason)
+        route_source = inspect.getsource(
+            push_planning.guarded_push_approach_edge_reason
+        )
+        expected = 'str(contact_mode) in {"fixed_root", "fixed_pad"}'
+        self.assertIn(expected, planner_source)
+        self.assertIn(expected, route_source)
 
     def test_fixed_pad_precontact_tolerance_does_not_cover_other_blockers(self):
         """容差的物体侧白名单仍只包含当前直接障碍。"""
@@ -5322,8 +8545,8 @@ class ObservedOccupancyTests(unittest.TestCase):
         result["safe_retreat_complete"] = False
         self.assertFalse(easy_runner.interrupted_push_should_rescan(result))
 
-    def test_guarded_retreat_records_but_does_not_repeat_motion_abort(self):
-        """安全回撤必须能脱离接触，但回合验收仍保留运动越界。"""
+    def test_guarded_retreat_motion_gate_depends_on_release_state(self):
+        """紧急脱困可只审计，脱离后的正常回撤必须严格门控。"""
 
         executor_source = inspect.getsource(
             push_plan_executor._execute_push_plan_impl
@@ -5332,7 +8555,21 @@ class ObservedOccupancyTests(unittest.TestCase):
             executor_source.index("def recover_after_interrupt") :
             executor_source.index("approach_started_at = phase_started")
         ]
-        self.assertIn("enforce_motion_envelope=False", recovery_source)
+        self.assertIn(
+            "enforce_recovery_motion_envelope: bool = False",
+            recovery_source,
+        )
+        self.assertIn(
+            "enforce_motion_envelope=enforce_recovery_motion_envelope",
+            recovery_source,
+        )
+        simple_source = executor_source[
+            executor_source.index("if simple_home_retrace:") :
+            executor_source.index(
+                "elif push_interrupted and not interrupt_endpoint_local_unload"
+            )
+        ]
+        self.assertIn("enforce_recovery_motion_envelope=True", simple_source)
         controller_source = inspect.getsource(push_clearance.run_joint_path)
         self.assertIn("if not bool(enforce_motion_envelope)", controller_source)
         workflow_source = inspect.getsource(easy_runner.run)
@@ -5472,6 +8709,22 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertFalse(np.array_equal(rendered, frame))
         np.testing.assert_array_equal(frame, np.full_like(frame, 255))
 
+    def test_recorded_status_board_remains_compact_in_top_left_corner(self):
+        """The video board must not obscure most of a 640x480 task frame.
+
+        视频信息板必须保持在左上角，不得遮住 640x480 任务画面的大部分。
+        """
+
+        frame = np.full((480, 640, 3), 255, dtype=np.uint8)
+        rendered = eval_shapes.burn_status_lines(
+            frame,
+            {"status_lines": ["STAGE | PUSH"] + ["parameter=" + "x" * 80] * 17},
+        )
+        changed = np.any(rendered != frame, axis=2)
+        ys, xs = np.where(changed)
+        self.assertLessEqual(int(xs.max()), 390)
+        self.assertLessEqual(int(ys.max()), 300)
+
     def test_stage_listener_receives_terminal_stage_fields(self):
         received = []
         previous = easy_runner.shape_runner.set_stage_listener(
@@ -5537,6 +8790,104 @@ class ObservedOccupancyTests(unittest.TestCase):
         recorder.capture(data)
         self.assertAlmostEqual(recorder.simulation_time_origin, 0.350)
         recorder._append_frame.assert_called_once_with(data, None)
+
+    def test_recorder_capture_owns_state_without_live_renderer(self):
+        """Capture must copy state and never invoke EGL during live control.
+
+        实时控制阶段只能复制状态，不得创建或调用 EGL 渲染器。
+        """
+
+        recorder = object.__new__(eval_shapes.OffscreenRecorder)
+        recorder.last_data = None
+        recorder.step = 0
+        recorder.every = 1
+        recorder.synchronize_sim_time = False
+        recorder.simulation_time_origin = None
+        recorder.snapshots = []
+        recorder.show_point_cloud = False
+        recorder.point_cloud_panel = None
+        recorder.renderer = Mock()
+        recorder._status_overlay = Mock(
+            return_value={"stage": "observe", "status_lines": []}
+        )
+        data = SimpleNamespace(
+            time=1.25,
+            qpos=np.array([1.0, 2.0]),
+            qvel=np.array([3.0, 4.0]),
+            ctrl=np.array([5.0]),
+            act=np.array([], dtype=float),
+            mocap_pos=np.empty((0, 3)),
+            mocap_quat=np.empty((0, 4)),
+        )
+
+        recorder.capture(data)
+        data.qpos[:] = -1.0
+
+        self.assertEqual(len(recorder.snapshots), 1)
+        np.testing.assert_array_equal(
+            recorder.snapshots[0].qpos,
+            np.array([1.0, 2.0]),
+        )
+        self.assertEqual(recorder.renderer.mock_calls, [])
+
+    def test_deferred_replay_restores_snapshot_into_independent_data(self):
+        """Offline replay restores owned state into a separate ``MjData``.
+
+        离线回放必须恢复到独立 ``MjData``，不得改写实时 data。
+        """
+
+        recorder = object.__new__(eval_shapes.OffscreenRecorder)
+        recorder.model = SimpleNamespace(na=1, nmocap=1)
+        recorder.mujoco = SimpleNamespace(mj_forward=Mock())
+        replay = SimpleNamespace(
+            time=0.0,
+            qpos=np.zeros(2),
+            qvel=np.zeros(2),
+            ctrl=np.zeros(1),
+            act=np.zeros(1),
+            mocap_pos=np.zeros((1, 3)),
+            mocap_quat=np.zeros((1, 4)),
+        )
+        snapshot = eval_shapes.RecordedFrameSnapshot(
+            time=2.5,
+            qpos=np.array([1.0, 2.0]),
+            qvel=np.array([3.0, 4.0]),
+            ctrl=np.array([5.0]),
+            act=np.array([6.0]),
+            mocap_pos=np.array([[7.0, 8.0, 9.0]]),
+            mocap_quat=np.array([[1.0, 0.0, 0.0, 0.0]]),
+            overlay={},
+            point_cloud_panel=None,
+        )
+
+        recorder._restore_snapshot(replay, snapshot)
+
+        self.assertEqual(replay.time, 2.5)
+        np.testing.assert_array_equal(replay.qpos, snapshot.qpos)
+        np.testing.assert_array_equal(replay.qvel, snapshot.qvel)
+        np.testing.assert_array_equal(replay.ctrl, snapshot.ctrl)
+        np.testing.assert_array_equal(replay.act, snapshot.act)
+        recorder.mujoco.mj_forward.assert_called_once_with(recorder.model, replay)
+
+    def test_long_deferred_replay_renews_renderer_at_bounded_interval(self):
+        """Long videos must not keep one native EGL renderer for all frames.
+
+        长视频必须按有界批次重建 EGL 渲染器，避免原生资源累积。
+        """
+
+        import offscreen_recorder
+
+        recorder = object.__new__(eval_shapes.OffscreenRecorder)
+        batch = offscreen_recorder.RENDERER_BATCH_FRAMES
+        recorder.snapshots = [object()] * (batch + 1)
+        recorder._reset_renderer = Mock()
+        recorder._render_snapshot = Mock(return_value=np.zeros((1, 1, 3), dtype=np.uint8))
+
+        frames = list(recorder._render_frames(object()))
+
+        self.assertEqual(len(frames), batch + 1)
+        self.assertEqual(recorder._reset_renderer.call_count, 2)
+        self.assertEqual(recorder._render_snapshot.call_count, batch + 1)
 
     def test_empty_snapshot_overlay_keeps_real_workflow_stage(self):
         recorder = object.__new__(eval_shapes.OffscreenRecorder)
@@ -5662,7 +9013,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertAlmostEqual(profile.minimum_advance, 0.005)
         self.assertAlmostEqual(profile.contact_advance, 0.010)
         self.assertAlmostEqual(profile.contact_ramp_distance, 0.040)
-        self.assertEqual(cfg.CLUTTER_PUSH_APPROACH_PATH_TRACKING_MAX, 0.001)
+        self.assertEqual(cfg.ARM_PATH_TRACKING_MAX, 0.001)
         self.assertEqual(cfg.CLUTTER_PUSH_STARTUP_FORCE_LIMIT, 30.0)
         self.assertGreater(
             profile.terminal_taper_distance,
@@ -5793,7 +9144,15 @@ class ObservedOccupancyTests(unittest.TestCase):
             np.array([0.25, 0.0]),
             np.array([0.25, 0.05]),
         )
-        self.assertIsNone(path_reason)
+        # The compact pad remains a calibrated planned-contact proxy, but the
+        # physical finger shaft may no longer be ignored. A blocker extending
+        # from the pad into that shaft must be rejected before execution.
+        # 紧凑 pad 仍是标定接触点，但真实爪指中段不再是空的。
+        # 障碍从爪垫延伸进爪指时，必须在执行前拒绝该路径。
+        self.assertEqual(
+            "push_geometry:fixed_finger_col:pad_blocker:above_to_pre",
+            path_reason,
+        )
 
     def test_fixed_root_ik_uses_five_dimensional_contact_frame(self):
         """根部直推只约束推面法向，不重新引入完整六维姿态要求。"""
@@ -5805,24 +9164,104 @@ class ObservedOccupancyTests(unittest.TestCase):
         planner_source = inspect.getsource(
             push_clearance.plan_local_clear_push
         )
+        self.assertIn("orientation_site_id = position_site_id", source)
         self.assertIn(
-            'root_face_mode = selected_contact_mode == "fixed_root"',
+            "orientation_site_id = position_site_id",
             source,
         )
-        self.assertIn(
-            "position_site_id if root_face_mode else model.site(\"gripperframe\").id",
-            source,
-        )
-        self.assertIn("root_normal = tx if np.dot(rot[:, 0], tx)", source)
-        self.assertIn("er = np.cross(rot[:, 0], root_normal)", source)
-        self.assertIn("controlled_dofs = 5 if root_face_mode else 6", source)
+        self.assertIn("signed_normal = (", source)
+        self.assertIn("er = np.cross(rot[:, 0], signed_normal)", source)
+        self.assertIn("controlled_dofs = 5", source)
         self.assertIn(
             "_push_position_site_name(model, selected_contact_mode)",
             geometry_source,
         )
-        self.assertIn("abs(x_alignment) if root_face_mode", geometry_source)
-        self.assertIn("not root_face_mode and z_alignment", geometry_source)
+        self.assertIn("normal_alignment = abs", geometry_source)
+        self.assertNotIn("z_alignment < minimum_alignment", geometry_source)
         self.assertIn("(90,)", planner_source)
+
+    def test_fixed_pad_ik_is_five_dimensional_and_keeps_face_normal_aligned(self):
+        """夹垫推动保留 XYZ+法向，但不锁死绕推动法向的滚转。"""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        preferred = np.asarray(eval_shapes.HOME, dtype=float)
+        direction = np.array([0.0, -1.0], dtype=float)
+        target = np.array([0.263, 0.046, 0.090], dtype=float)
+        seeds = push_planning.fixed_pad_roll_seed_candidates(model, preferred)
+        solutions = [
+            push_clearance.ik_push_pose(
+                mujoco,
+                model,
+                target,
+                direction,
+                0.0,
+                seed,
+                iters=1000,
+                contact_mode="fixed_pad",
+            )
+            for seed in seeds
+        ]
+
+        valid_rolls: list[float] = []
+        for q, error in solutions:
+            if error >= cfg.CLUTTER_PUSH_IK_MAX_ERR:
+                continue
+            data = mujoco.MjData(model)
+            data.qpos[:6] = q
+            data.ctrl[:6] = q
+            mujoco.mj_forward(model, data)
+            rotation = data.site_xmat[
+                model.site("fixed_pad").id
+            ].reshape(3, 3)
+            self.assertGreater(
+                abs(float(rotation[:, 0] @ np.array([0.0, -1.0, 0.0]))),
+                cfg.CLUTTER_PUSH_MIN_AXIS_ALIGNMENT,
+            )
+            valid_rolls.append(float(q[4]))
+
+        self.assertGreaterEqual(len(valid_rolls), 2)
+        self.assertGreater(max(valid_rolls) - min(valid_rolls), 2.0)
+
+    def test_fixed_pad_roll_search_is_deterministic_and_reversible(self):
+        """夹垫自由滚转搜索应确定、受限，并可通过独立开关回退。"""
+
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-1.5, 1.5]], dtype=float), (6, 1)),
+        )
+        preferred = np.array([0.1, -0.8, 0.6, 0.5, 0.0, -0.1], dtype=float)
+        with (
+            patch.object(cfg, "CLUTTER_PUSH_FIXED_PAD_ROLL_SEARCH_ENABLED", True),
+            patch.object(
+                cfg,
+                "CLUTTER_PUSH_FIXED_PAD_ROLL_SEED_DEGREES",
+                (0.0, -45.0, 45.0),
+            ),
+            patch.object(cfg, "CLUTTER_PUSH_FIXED_PAD_BASE_SEEDS", 1),
+        ):
+            first = push_planning.fixed_pad_roll_seed_candidates(model, preferred)
+            second = push_planning.fixed_pad_roll_seed_candidates(model, preferred)
+
+        self.assertEqual(len(first), 3)
+        for actual, repeated in zip(first, second):
+            np.testing.assert_allclose(actual, repeated)
+            np.testing.assert_allclose(
+                actual[[0, 1, 2, 3, 5]],
+                preferred[[0, 1, 2, 3, 5]],
+            )
+
+        with patch.object(
+            cfg,
+            "CLUTTER_PUSH_FIXED_PAD_ROLL_SEARCH_ENABLED",
+            False,
+        ):
+            disabled = push_planning.fixed_pad_roll_seed_candidates(
+                model,
+                preferred,
+            )
+        self.assertEqual(len(disabled), 1)
+        np.testing.assert_allclose(disabled[0], preferred)
 
     def test_fixed_root_tcp_reaches_y_push_with_its_own_face_normal(self):
         """根部 TCP 的真实宽面法向必须能生成场景所需的 Y 向直推。"""
@@ -5898,6 +9337,174 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertAlmostEqual(
             cfg.CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE,
             0.0005,
+        )
+
+    def test_push_platform_guard_allows_only_bounded_pad_graze(self):
+        """夹垫可浅擦平台，但更深穿入仍必须拒绝。"""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        clear_q = np.asarray(eval_shapes.HOME, dtype=np.float64)
+        low_q = np.array(
+            [-0.31798, 0.20570, -0.05427, 1.23318, 1.31692, 0.28],
+            dtype=float,
+        )
+        shallow_q = None
+        for fraction in np.linspace(0.0, 1.0, 401):
+            q = clear_q + (low_q - clear_q) * float(fraction)
+            strict_reason = push_clearance._robot_platform_contact_reason(
+                mujoco,
+                model,
+                q,
+                clearance_margin=cfg.CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE,
+            )
+            tolerant_reason = push_clearance._robot_platform_contact_reason(
+                mujoco,
+                model,
+                q,
+                clearance_margin=cfg.CLUTTER_PUSH_PLATFORM_PLANNING_CLEARANCE,
+                pad_graze_tolerance=cfg.CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE,
+            )
+            if strict_reason is not None and tolerant_reason is None:
+                shallow_q = q
+                break
+
+        self.assertIsNotNone(shallow_q)
+        self.assertEqual(
+            push_clearance._robot_platform_contact_reason(
+                mujoco,
+                model,
+                low_q,
+                pad_graze_tolerance=cfg.CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE,
+            ),
+            "platform_geometry:fixed_pad_col",
+        )
+
+        diagnostics = {}
+        push_clearance._robot_platform_contact_reason(
+            mujoco,
+            model,
+            low_q,
+            pad_graze_tolerance=cfg.CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE,
+            diagnostics=diagnostics,
+        )
+        audit = diagnostics["platform_clearance"]
+        self.assertEqual(audit["robot_geom"], "fixed_pad_col")
+        self.assertEqual(
+            audit["measurement_source"],
+            "calibrated_fingertip_envelope",
+        )
+        self.assertGreater(
+            audit["estimated_penetration"],
+            cfg.CLUTTER_PUSH_PAD_PLATFORM_GRAZE_TOLERANCE,
+        )
+        self.assertGreater(audit["tolerance_excess"], 0.0)
+
+    def test_push_platform_guard_reports_root_graze_threshold_depth(self):
+        """爪根 1 mm 内放行，超限时记录实际深度和超限量。"""
+
+        class FakeModel:
+            def geom(self, key):
+                names = {0: "platform", 1: "fixed_root_col"}
+                if isinstance(key, str):
+                    if key == "platform":
+                        return SimpleNamespace(id=0, name=key)
+                    raise KeyError(key)
+                return SimpleNamespace(id=int(key), name=names[int(key)])
+
+        class FakeProbe:
+            def __init__(self, penetration):
+                self.qpos = np.zeros(6, dtype=float)
+                self.qvel = np.zeros(6, dtype=float)
+                self.geom_xmat = np.tile(
+                    np.eye(3, dtype=float).reshape(1, 9),
+                    (2, 1),
+                )
+                self.geom_xpos = np.zeros((2, 3), dtype=float)
+                self.contact = [
+                    SimpleNamespace(geom1=0, geom2=1, dist=-penetration)
+                ]
+                self.ncon = 1
+
+        class FakeMujoco:
+            @staticmethod
+            def mj_forward(model, data):
+                del model, data
+
+        with patch.object(
+            push_clearance.observed_path_safety,
+            "robot_collision_geom_ids",
+            return_value={1},
+        ):
+            for penetration in (0.0005, 0.0010):
+                diagnostics = {}
+                reason = push_clearance._robot_platform_contact_reason(
+                    FakeMujoco,
+                    FakeModel(),
+                    np.zeros(6, dtype=float),
+                    probe=FakeProbe(penetration),
+                    robot_graze_tolerance=0.001,
+                    diagnostics=diagnostics,
+                )
+                self.assertIsNone(reason)
+                self.assertEqual(diagnostics, {})
+
+            diagnostics = {}
+            reason = push_clearance._robot_platform_contact_reason(
+                FakeMujoco,
+                FakeModel(),
+                np.zeros(6, dtype=float),
+                probe=FakeProbe(0.0011),
+                robot_graze_tolerance=0.001,
+                diagnostics=diagnostics,
+            )
+
+        self.assertEqual(reason, "platform_geometry:fixed_root_col")
+        audit = diagnostics["platform_clearance"]
+        self.assertAlmostEqual(audit["minimum_signed_clearance"], -0.0011)
+        self.assertAlmostEqual(audit["estimated_penetration"], 0.0011)
+        self.assertAlmostEqual(audit["graze_tolerance"], 0.001)
+        self.assertAlmostEqual(audit["tolerance_excess"], 0.0001)
+        self.assertAlmostEqual(audit["threshold_shortfall"], 0.0001)
+
+    def test_runtime_platform_graze_tolerance_is_pair_specific(self):
+        """平台容差只能放行指定 pad，不能形成对象/机器人交叉白名单。"""
+
+        class FakeModel:
+            ngeom = 3
+            geom_bodyid = np.array([0, 1, 2], dtype=int)
+
+            def geom(self, geom_id):
+                names = {0: "unused", 1: "platform", 2: "fixed_pad_col"}
+                return SimpleNamespace(name=names[int(geom_id)])
+
+            def body(self, body_id):
+                names = {0: "world", 1: "platform", 2: "gripper"}
+                return SimpleNamespace(name=names[int(body_id)])
+
+        data = SimpleNamespace(
+            ncon=1,
+            contact=[SimpleNamespace(geom1=1, geom2=2, dist=-0.0005)],
+        )
+        with patch.object(push_execution, "_robot_geom_ids", return_value={2}):
+            allowed = push_execution.guarded_robot_contacts(
+                FakeModel(),
+                data,
+                {1},
+                tolerated_pair_penetrations={(1, 2): 0.001},
+            )
+            rejected = push_execution.guarded_robot_contacts(
+                FakeModel(),
+                data,
+                {1},
+                tolerated_pair_penetrations={(1, 0): 0.001},
+            )
+
+        self.assertEqual(allowed, [])
+        self.assertEqual(
+            rejected,
+            ["platform:platform<->gripper:fixed_pad_col dist=-0.000500"],
         )
 
     def test_confident_blocker_uses_startup_then_coupled_motion(self):
@@ -6079,6 +9686,190 @@ class GraspCenteringTests(unittest.TestCase):
                 args,
             )
         self.assertIs(selected, fallback_choice)
+        diagnostics = args.grasp_candidate_diagnostics_history[-1]
+        self.assertEqual(diagnostics["generated_graspnet_candidates"], 0)
+        self.assertEqual(diagnostics["evaluated_graspnet_candidates"], 0)
+        self.assertEqual(diagnostics["geometric_fallback_candidates"], 1)
+        self.assertEqual(diagnostics["ranked_candidates"], 1)
+        self.assertEqual(diagnostics["safe_candidates"], 1)
+        self.assertEqual(diagnostics["selected_candidate"], 0)
+        self.assertEqual(
+            diagnostics["by_source"]["graspnet"]["safe_candidates"],
+            1,
+        )
+
+    def test_candidate_rejection_histogram_records_route_failure(self):
+        """JSON 诊断应区分路线失败及其阻挡几何。"""
+
+        args = SimpleNamespace(
+            selection_mode="geometric",
+            geometric_axis_fallback=True,
+            failed_candidate_signatures=[],
+            blocker_axis_hard_threshold=0.92,
+            max_geometric_pre_err=0.018,
+            max_geometric_grasp_err=0.014,
+            blocker_axis_weight=0.0,
+        )
+        blocked_choice = SimpleNamespace(
+            source="geometric_axis_fallback",
+            feasible=False,
+            score=0.0,
+            index=4,
+            pose=np.eye(4),
+            jaw=np.array([1.0, 0.0, 0.0]),
+            pre_err=0.001,
+            grasp_err=0.001,
+            preclose_path_safe=False,
+            preclose_blocking_geom="fixed_root_col",
+            preclose_blocking_obstacle="target_cloud",
+            preclose_blocking_segment="descend",
+            preclose_route_mode="unavailable",
+            closure_feasible=True,
+            pad_proxy_contacts_fixed=1,
+            pad_proxy_contacts_moving=1,
+            side_center_offset_norm=0.0,
+            center_distance=0.0,
+            closure_width_error=0.0,
+            predicted_target_shift=0.0,
+        )
+        with (
+            patch.object(
+                easy_runner,
+                "geometric_axis_fallback_choices",
+                return_value=[blocked_choice],
+            ),
+            patch.object(easy_runner, "choice_clutter_conflict", return_value=(False, None)),
+            patch.object(easy_runner, "blocker_axis_penalty", return_value=(0.0, None)),
+            patch.object(easy_runner.shape_runner, "print_stage"),
+        ):
+            selected = easy_runner.select_candidate_with_easy_constraints(
+                Mock(),
+                Mock(),
+                Mock(),
+                [],
+                np.zeros((3, 3)),
+                {"clutter": []},
+                args,
+            )
+
+        self.assertIsNone(selected)
+        diagnostics = args.grasp_candidate_diagnostics_history[-1]
+        self.assertEqual(
+            diagnostics["rejection_counts"],
+            {"target_cloud_in_preclose_path": 1},
+        )
+        self.assertEqual(diagnostics["blocking_geom_counts"], {"fixed_root_col": 1})
+        self.assertEqual(diagnostics["blocking_segment_counts"], {"descend": 1})
+        self.assertEqual(diagnostics["route_mode_counts"], {"unavailable": 1})
+        fallback = diagnostics["by_source"]["geometric_axis_fallback"]
+        self.assertEqual(
+            fallback["rejection_counts"],
+            {"target_cloud_in_preclose_path": 1},
+        )
+        self.assertEqual(fallback["blocking_segment_counts"], {"descend": 1})
+
+    def test_axis_alignment_warning_does_not_override_safe_geometry(self):
+        """高轴向风险只排序和告警，不得单独否决安全候选。"""
+
+        args = SimpleNamespace(
+            selection_mode="geometric",
+            geometric_axis_fallback=True,
+            failed_candidate_signatures=[],
+            blocker_axis_hard_threshold=0.92,
+            max_geometric_pre_err=0.018,
+            max_geometric_grasp_err=0.014,
+            blocker_axis_weight=0.1,
+        )
+        choice = SimpleNamespace(
+            source="geometric_axis_fallback",
+            feasible=True,
+            score=0.0,
+            index=-1,
+            pose=np.eye(4),
+            jaw=np.array([1.0, 0.0, 0.0]),
+            pre_err=0.001,
+            grasp_err=0.001,
+            preclose_path_safe=True,
+            preclose_route_mode="direct",
+            closure_feasible=True,
+            pad_proxy_contacts_fixed=1,
+            pad_proxy_contacts_moving=1,
+            side_center_offset_norm=0.0,
+            center_distance=0.0,
+        )
+        with (
+            patch.object(easy_runner, "geometric_axis_fallback_choices", return_value=[choice]),
+            patch.object(easy_runner, "choice_clutter_conflict", return_value=(False, None)),
+            patch.object(
+                easy_runner,
+                "blocker_axis_penalty",
+                return_value=(0.99, "clutter_00"),
+            ),
+            patch.object(easy_runner.shape_runner, "print_stage"),
+        ):
+            selected = easy_runner.select_candidate_with_easy_constraints(
+                Mock(), Mock(), Mock(), [], np.zeros((3, 3)), {"clutter": []}, args
+            )
+
+        self.assertIs(selected, choice)
+        diagnostics = args.grasp_candidate_diagnostics_history[-1]
+        self.assertEqual(diagnostics["axis_hard_warning_candidates"], 1)
+        self.assertEqual(diagnostics["safe_candidates"], 1)
+
+    def test_closure_conflict_remains_a_hard_rejection(self):
+        """真实闭合通道冲突在去除轴向硬门后仍必须拒绝。"""
+
+        args = SimpleNamespace(
+            selection_mode="geometric",
+            geometric_axis_fallback=True,
+            failed_candidate_signatures=[],
+            blocker_axis_hard_threshold=0.92,
+            max_geometric_pre_err=0.018,
+            max_geometric_grasp_err=0.014,
+            blocker_axis_weight=0.1,
+        )
+        choice = SimpleNamespace(
+            source="geometric_axis_fallback",
+            feasible=True,
+            score=0.0,
+            index=-1,
+            pose=np.eye(4),
+            jaw=np.array([1.0, 0.0, 0.0]),
+            pre_err=0.001,
+            grasp_err=0.001,
+            preclose_path_safe=True,
+            preclose_route_mode="direct",
+            closure_feasible=True,
+            pad_proxy_contacts_fixed=1,
+            pad_proxy_contacts_moving=1,
+            side_center_offset_norm=0.0,
+            center_distance=0.0,
+        )
+        with (
+            patch.object(easy_runner, "geometric_axis_fallback_choices", return_value=[choice]),
+            patch.object(
+                easy_runner,
+                "choice_clutter_conflict",
+                return_value=(True, "clutter_00"),
+            ),
+            patch.object(
+                easy_runner,
+                "blocker_axis_penalty",
+                return_value=(0.99, "clutter_00"),
+            ),
+            patch.object(easy_runner.shape_runner, "print_stage"),
+        ):
+            selected = easy_runner.select_candidate_with_easy_constraints(
+                Mock(), Mock(), Mock(), [], np.zeros((3, 3)), {"clutter": []}, args
+            )
+
+        self.assertIsNone(selected)
+        diagnostics = args.grasp_candidate_diagnostics_history[-1]
+        self.assertEqual(
+            diagnostics["rejection_counts"],
+            {"clutter_in_gripper_closure": 1},
+        )
+        self.assertEqual(diagnostics["axis_hard_warning_candidates"], 1)
 
     @staticmethod
     def _closure_fixture():
@@ -6210,6 +10001,31 @@ class GraspCenteringTests(unittest.TestCase):
         )
         self.assertFalse(metrics["safe"])
         self.assertEqual(metrics["blocking_geom"], "fixed_pad_col")
+        self.assertEqual(metrics["clearance_reference"], "filtered_target_obb")
+
+    def test_target_collision_obb_filters_sparse_outlier_and_is_cached(self):
+        """A sparse depth outlier must not enlarge the pregrasp collision OBB.
+
+        中文：孤立深度噪点不得拉大预抓取碰撞 OBB；同一点云应复用拟合结果。
+        """
+
+        clean = box_points(
+            [0.25, 0.0, 0.075],
+            [0.012, 0.012, 0.012],
+            count=1200,
+            seed=202,
+        )
+        noisy = np.vstack((clean, np.array([[0.45, 0.25, 0.20]])))
+        eval_shapes._TARGET_COLLISION_OBB_CACHE.clear()
+
+        first = eval_shapes._filtered_target_collision_obb(noisy)
+        second = eval_shapes._filtered_target_collision_obb(noisy)
+
+        self.assertIs(first, second)
+        self.assertGreater(first.raw_maxs[0], 0.40)
+        self.assertLess(first.robust_maxs[0], 0.27)
+        self.assertLess(first.robust_maxs[1], 0.02)
+        self.assertLess(first.obb_half_xy.max(), 0.016)
 
 
 class RelocationPlanningTests(unittest.TestCase):
@@ -6427,6 +10243,84 @@ class ObservedPathSafetyTests(unittest.TestCase):
             )
         )
 
+        outside = observed_path_safety._minimum_point_geom_signed_clearance(
+            mujoco,
+            int(mujoco.mjtGeom.mjGEOM_BOX),
+            size,
+            np.zeros(3),
+            rotation,
+            0.06,
+            np.array([[0.025, 0.0, 0.0]]),
+        )
+        inside = observed_path_safety._minimum_point_geom_signed_clearance(
+            mujoco,
+            int(mujoco.mjtGeom.mjGEOM_BOX),
+            size,
+            np.zeros(3),
+            rotation,
+            0.06,
+            np.array([[0.019, 0.0, 0.0]]),
+        )
+        self.assertAlmostEqual(outside, 0.005)
+        self.assertAlmostEqual(inside, -0.001)
+
+        signed_outside = eval_shapes._obb_signed_clearance(
+            np.zeros(3),
+            rotation,
+            np.array([0.02, 0.03, 0.04]),
+            np.array([0.045, 0.0, 0.0]),
+            rotation,
+            np.array([0.02, 0.03, 0.04]),
+        )
+        signed_inside = eval_shapes._obb_signed_clearance(
+            np.zeros(3),
+            rotation,
+            np.array([0.02, 0.03, 0.04]),
+            np.array([0.039, 0.0, 0.0]),
+            rotation,
+            np.array([0.02, 0.03, 0.04]),
+        )
+        self.assertAlmostEqual(signed_outside, 0.005)
+        self.assertAlmostEqual(signed_inside, -0.001)
+
+    def test_observed_path_log_reports_clearance_and_path_sample(self):
+        """详细日志必须同时保留距离、余量、穿入量和路径采样位置。"""
+
+        report = observed_path_safety.ObservedPathCheck(
+            safe=False,
+            blocker="clutter_00",
+            robot_geom="moving_root_col",
+            sample_index=7,
+            sample_count=20,
+            joint_fraction=7.0 / 19.0,
+            minimum_signed_clearance=-0.0015,
+            nominal_clearance=0.0,
+            safety_margin=0.001,
+            estimated_penetration=0.0015,
+        ).to_log()
+
+        self.assertEqual(report["sample"], "8/20")
+        self.assertEqual(report["minimum_signed_clearance"], -0.0015)
+        self.assertEqual(report["nominal_clearance"], 0.0)
+        self.assertEqual(report["safety_margin"], 0.001)
+        self.assertEqual(report["estimated_penetration"], 0.0015)
+
+    def test_explicit_total_margin_replaces_half_voxel_padding(self):
+        """抓取专用总余量不得再次叠加默认余量或半体素。"""
+
+        self.assertAlmostEqual(
+            observed_path_safety.effective_observation_margin(0.002, 0.004),
+            0.004,
+        )
+        self.assertAlmostEqual(
+            observed_path_safety.effective_observation_margin(
+                0.002,
+                0.004,
+                total_margin=0.001,
+            ),
+            0.001,
+        )
+
     def test_qpose_chain_detects_non_gripper_robot_link(self):
         """整机守卫必须发现手臂中段碰撞，而不只是末端碰撞。"""
 
@@ -6544,6 +10438,177 @@ class ObservedPathSafetyTests(unittest.TestCase):
         self.assertFalse(preflight["path"]["safe"])
         self.assertEqual(preflight["path"]["blocking_obstacle"], "arm_obstacle")
 
+    def test_grasp_approach_prefers_local_detour_before_home(self):
+        """直达被挡时优先执行局部绕行，不先返回 HOME。"""
+
+        start = np.zeros(6, dtype=np.float64)
+        pre = np.full(6, 0.2, dtype=np.float64)
+        grasp = pre.copy()
+        grasp[2] += 0.02
+        via = np.array([0.1, -0.1, 0.05, 0.0, 0.0, 0.0], dtype=np.float64)
+
+        def observed_check(_mujoco, _model, qposes, _occupancies, **_kwargs):
+            edge_start, edge_goal = (np.asarray(q) for q in qposes)
+            if np.allclose(edge_start, start) and np.allclose(edge_goal, pre):
+                return observed_path_safety.ObservedPathCheck(
+                    safe=False,
+                    blocker="clutter_00",
+                    robot_geom="fixed_root_col",
+                )
+            return observed_path_safety.ObservedPathCheck(safe=True)
+
+        planned = eval_shapes.constrained_joint_planner.JointRouteResult(
+            qposes=(start, via, pre),
+            goal_index=0,
+            explored_nodes=9,
+            route_cost=0.7,
+            direct=False,
+        )
+        with (
+            patch.object(
+                eval_shapes,
+                "_target_qpose_chain_metrics",
+                return_value={"safe": True},
+            ),
+            patch.object(
+                eval_shapes.observed_path_safety,
+                "check_observed_qpose_chain",
+                side_effect=observed_check,
+            ),
+            patch.object(
+                eval_shapes.constrained_joint_planner,
+                "plan_bounded_joint_route",
+                return_value=planned,
+            ) as route_planner,
+        ):
+            result = eval_shapes.plan_grasp_approach_route(
+                object(), object(), object(), start, pre, grasp, np.ones((3, 3))
+            )
+
+        self.assertTrue(result["safe"])
+        self.assertEqual(result["route_mode"], "local_detour")
+        self.assertEqual(len(result["route_qposes"]), 3)
+        route_planner.assert_called_once()
+
+    def test_grasp_approach_uses_one_millimetre_total_occupancy_margin(self):
+        """所有抓取接近边都使用 1 mm 总余量，且不改变其它路径默认值。"""
+
+        checked_kwargs = []
+
+        def observed_check(_mujoco, _model, _qposes, _occupancies, **kwargs):
+            checked_kwargs.append(dict(kwargs))
+            return observed_path_safety.ObservedPathCheck(safe=True)
+
+        with (
+            patch.object(
+                eval_shapes,
+                "_target_qpose_chain_metrics",
+                return_value={"safe": True},
+            ),
+            patch.object(
+                eval_shapes.observed_path_safety,
+                "check_observed_qpose_chain",
+                side_effect=observed_check,
+            ),
+        ):
+            result = eval_shapes.plan_grasp_approach_route(
+                object(),
+                object(),
+                object(),
+                np.zeros(6),
+                np.ones(6) * 0.1,
+                np.ones(6) * 0.2,
+                np.ones((3, 3)),
+            )
+
+        self.assertTrue(result["safe"])
+        self.assertGreaterEqual(len(checked_kwargs), 2)
+        self.assertTrue(
+            all(
+                kwargs["total_margin"]
+                == cfg.GRASP_APPROACH_OCCUPANCY_TOTAL_MARGIN
+                for kwargs in checked_kwargs
+            )
+        )
+        self.assertEqual(cfg.GRASP_APPROACH_OCCUPANCY_TOTAL_MARGIN, 0.001)
+
+    def test_grasp_approach_uses_home_only_after_local_route_fails(self):
+        """只有局部绕行耗尽且 HOME 两段均安全时才走 HOME。"""
+
+        start = np.zeros(6, dtype=np.float64)
+        pre = np.full(6, 0.2, dtype=np.float64)
+        grasp = pre.copy()
+        grasp[2] += 0.02
+
+        def observed_check(_mujoco, _model, qposes, _occupancies, **_kwargs):
+            edge_start, edge_goal = (np.asarray(q) for q in qposes)
+            if np.allclose(edge_start, start) and np.allclose(edge_goal, pre):
+                return observed_path_safety.ObservedPathCheck(
+                    safe=False,
+                    blocker="clutter_00",
+                    robot_geom="fixed_root_col",
+                )
+            return observed_path_safety.ObservedPathCheck(safe=True)
+
+        with (
+            patch.object(
+                eval_shapes,
+                "_target_qpose_chain_metrics",
+                return_value={"safe": True},
+            ),
+            patch.object(
+                eval_shapes.observed_path_safety,
+                "check_observed_qpose_chain",
+                side_effect=observed_check,
+            ),
+            patch.object(
+                eval_shapes.constrained_joint_planner,
+                "plan_bounded_joint_route",
+                return_value=None,
+            ),
+        ):
+            result = eval_shapes.plan_grasp_approach_route(
+                object(), object(), object(), start, pre, grasp, np.ones((3, 3))
+            )
+
+        self.assertTrue(result["safe"])
+        self.assertEqual(result["route_mode"], "via_home")
+        self.assertEqual(len(result["route_qposes"]), 3)
+        self.assertTrue(np.allclose(result["route_qposes"][1][:5], eval_shapes.HOME[:5]))
+
+    def test_grasp_approach_never_detours_around_unsafe_descend(self):
+        """预抓取到抓取的下降段不安全时，不得用 RRT 绕过抓取语义。"""
+
+        blocked = {
+            "safe": False,
+            "blocking_geom": "fixed_root_col",
+            "segment": "descend",
+        }
+        with (
+            patch.object(
+                eval_shapes,
+                "_target_qpose_chain_metrics",
+                return_value=blocked,
+            ),
+            patch.object(
+                eval_shapes.constrained_joint_planner,
+                "plan_bounded_joint_route",
+            ) as route_planner,
+        ):
+            result = eval_shapes.plan_grasp_approach_route(
+                object(),
+                object(),
+                object(),
+                np.zeros(6),
+                np.ones(6),
+                np.ones(6) * 1.1,
+                np.ones((3, 3)),
+            )
+
+        self.assertFalse(result["safe"])
+        self.assertEqual(result["route_mode"], "unavailable")
+        route_planner.assert_not_called()
+
 
 class EpisodeSafetyAuditTests(unittest.TestCase):
     def test_zero_motion_attempt_is_not_marked_as_completed_exploration(self):
@@ -6569,14 +10634,30 @@ class EpisodeSafetyAuditTests(unittest.TestCase):
             attempted,
         )
 
-        source = inspect.getsource(easy_runner.run)
-        self.assertIn('"scene_changed": clear_changed_scene', source)
-        self.assertIn('"stationary_prior_scan":', source)
-        self.assertIn('"completed_blockers": completed_blockers', source)
-        self.assertIn(
-            'if not bool(pending_clear.get("scene_changed", True))',
-            source,
+        coordinator = easy_runner.clear_action_coordinator.ClearActionCoordinator()
+        directive = coordinator.record_execution(
+            easy_runner.clear_action_coordinator.ClearIntent.TARGET_SEARCH,
+            {},
+            {
+                "acted": True,
+                "kind": "search_push",
+                "blocker": "clutter_00",
+                "group_members": ["clutter_00", "clutter_01"],
+                "pushes": [
+                    {
+                        "blocker": "clutter_00",
+                        "edge": "reveal_0",
+                        "actual_push_distance": 0.0,
+                        "lateral_drift": 0.0,
+                        "vertical_drift": 0.0,
+                    }
+                ],
+            },
         )
+        self.assertEqual(directive.kind.value, "verify")
+        self.assertFalse(coordinator.pending.scene_changed)
+        self.assertEqual(coordinator.pending.completed_blockers, ())
+        self.assertEqual(coordinator.scene_epoch, 0)
 
     def test_zero_motion_rescan_preserves_previous_blocker_occupancy(self):
         previous = [SimpleNamespace(name="clutter_00", marker="before")]
@@ -6631,6 +10712,39 @@ class EpisodeSafetyAuditTests(unittest.TestCase):
 
 
 class PostClearRevisitTests(unittest.TestCase):
+    def test_one_way_support_accepts_newly_revealed_target_surface(self):
+        """新点云可以变大，但旧目标样本必须仍被支持。"""
+
+        rng = np.random.default_rng(801)
+        before_points = np.column_stack(
+            [
+                rng.uniform(0.288, 0.294, 120),
+                rng.uniform(-0.012, 0.012, 120),
+                rng.uniform(0.053, 0.077, 120),
+            ]
+        )
+        revealed_points = np.column_stack(
+            [
+                rng.uniform(0.294, 0.312, 500),
+                rng.uniform(-0.012, 0.012, 500),
+                rng.uniform(0.053, 0.077, 500),
+            ]
+        )
+        before = easy_runner.observed_target_summary_from_points(before_points)
+        after = easy_runner.observed_target_summary_from_points(
+            np.vstack([before_points + 0.0004, revealed_points])
+        )
+        args = SimpleNamespace(
+            min_target_points=80,
+            max_observed_target_shift=0.004,
+            min_observed_target_overlap=0.80,
+        )
+
+        result = easy_runner.observed_target_change(before, after, args)
+
+        self.assertTrue(result["accepted"])
+        self.assertTrue(result["support_identity_ok"])
+        self.assertGreaterEqual(result["one_way_support_ratio"], 0.55)
     def test_geometric_identity_accepts_occlusion_driven_point_count_drop(self):
         """高重叠、小位移目标可在点数下降时仍被确认是同一物体。"""
 

@@ -82,6 +82,8 @@ class EasyTaskCase:
         objects：非目标障碍；目标方块由生成器统一加入。
         target_size/target_pos：目标的 MJCF box 半尺寸和标准世界位置；默认
             保持中央原始小方块。
+        platform_pos/platform_size：可选的场景平台中心和 MJCF 半尺寸；
+            省略时保留基础场景的平台几何。
 
     输出：
         可由 `build_case_xml()` 写成一个带模拟器 segmentation 的 MJCF 场景。
@@ -94,6 +96,8 @@ class EasyTaskCase:
     family: str = "visible"
     target_size: tuple[float, float, float] = TARGET_HALF
     target_pos: tuple[float, float, float] = TARGET_POS
+    platform_pos: tuple[float, float, float] | None = None
+    platform_size: tuple[float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,16 @@ class SceneInstance:
             "task_family": self.case.family,
             "randomized": self.seed is not None,
             "target_size": list(self.target_size),
+            "platform_pos": (
+                list(self.case.platform_pos)
+                if self.case.platform_pos is not None
+                else None
+            ),
+            "platform_size": (
+                list(self.case.platform_size)
+                if self.case.platform_size is not None
+                else None
+            ),
         }
 
 
@@ -276,6 +290,13 @@ CASES: dict[str, EasyTaskCase] = {
             ),
         ),
         family="partial_single_occluder",
+        # Keep the robot-side edge at x=0.13 m and extend only the far edge
+        # from x=0.33 m to x=0.45 m. This gives a face-normal push room without
+        # changing target/blocker geometry or granting policy-side table truth.
+        # 保持靠近机械臂的 x=0.13 m 边界不变，只将远端从
+        # x=0.33 m 扩展到 x=0.45 m，为侧面法向正推留出足够空间。
+        platform_pos=(0.29, 0.0, 0.025),
+        platform_size=(0.16, 0.27, 0.025),
     ),
     "negative_y_partial_occlusion": EasyTaskCase(
         name="negative_y_partial_occlusion",
@@ -700,6 +721,15 @@ CASES: dict[str, EasyTaskCase] = {
                 mass=0.11,
             ),
         ),
+        # Keep the robot-side edge at x=0.13 m and extend only the far edge
+        # from x=0.33 m to x=0.45 m. Target and blocker poses stay unchanged;
+        # the extra support area isolates platform-boundary planning from the
+        # adaptive pre-contact experiment.
+        # 保持机械臂一侧的 x=0.13 m 边界不变，只把远端从 x=0.33 m
+        # 扩展到 x=0.45 m。目标和障碍位姿不变，新增支撑区域仅用于排除
+        # 平台边界对自适应预接触实验的干扰。
+        platform_pos=(0.29, 0.0, 0.025),
+        platform_size=(0.16, 0.27, 0.025),
     ),
     "complex_five_occluders": EasyTaskCase(
         name="complex_five_occluders",
@@ -890,6 +920,32 @@ def _set_platform_friction(worldbody: ET.Element) -> None:
         platform_geom.set("friction", cfg.PLATFORM_FRICTION)
 
 
+def _set_platform_geometry(worldbody: ET.Element, case: EasyTaskCase) -> None:
+    """Apply an optional scene-level platform override.
+
+    Inputs / 输入:
+        ``worldbody`` from the base MJCF and one reusable scene definition.
+        基础 MJCF 的 ``worldbody`` 与通用场景定义。
+
+    Output / 输出:
+        Updates only the static ``platform`` geom when both optional fields are
+        present. Target and obstacle poses are never changed here.
+        仅在两个字段都存在时更新静态平台，不修改目标或障碍位姿。
+    """
+
+    if case.platform_pos is None and case.platform_size is None:
+        return
+    if case.platform_pos is None or case.platform_size is None:
+        raise ValueError(
+            f"case {case.name!r} must define platform_pos and platform_size together"
+        )
+    platform_geom = worldbody.find("./geom[@name='platform']")
+    if platform_geom is None:
+        raise RuntimeError("platform geom not found in base scene")
+    platform_geom.set("pos", _fmt(case.platform_pos))
+    platform_geom.set("size", _fmt(case.platform_size))
+
+
 def _set_target_cube(
     worldbody: ET.Element,
     target_pos: tuple[float, float, float],
@@ -1028,6 +1084,7 @@ def build_case_xml(
         raise RuntimeError("worldbody not found in base scene")
     _remove_existing_task_objects(worldbody)
     _set_platform_friction(worldbody)
+    _set_platform_geometry(worldbody, case)
     _set_target_cube(worldbody, instance.target_pos, instance.target_size)
     for spec in instance.objects:
         _add_task_object(worldbody, spec)
@@ -1039,6 +1096,8 @@ def build_case_xml(
         family=case.family,
         target_size=instance.target_size,
         target_pos=instance.target_pos,
+        platform_pos=case.platform_pos,
+        platform_size=case.platform_size,
     )
     _set_platform_clutter_pairs(root, concrete_case)
     root.set("model", f"benchmark_{instance.scene_instance_id}")
