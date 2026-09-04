@@ -20,7 +20,13 @@ Output: a viewer or headless MuJoCo run with the correct rendering backend.
 
 ### `workflow.py`
 
-Purpose: own the complete scan-clear-grasp program flow behind one interface.
+Purpose: preserve the stable public workflow interface and compatibility hooks.
+The file contains imports, thin dependency-injection wrappers, and the
+``run`` alias only; it owns no perception, clearing, grasping, or episode-loop
+algorithm.
+
+用途：保留稳定的公共工作流接口和兼容钩子。文件只包含导入、薄依赖注入
+包装器和 ``run`` 别名，不拥有感知、清障、抓取或回合循环算法。
 
 Input: `workflow.run(argv: Sequence[str] | None)`.
 
@@ -31,6 +37,39 @@ results. Internal planning does not consume MuJoCo object pose truth.
 
 ### `core/`
 
+- `task_runtime.py`: the single high-level episode loop. It reads the public
+  CLI namespace, asks the supervisor for legal stage transitions, and composes
+  the focused modules below. Input: public ``argv``. Output: stable exit code,
+  logs, optional recording, and result JSON. / 唯一高层回合循环；读取公共参数，
+  由监督器授权阶段转换，再组合下列专用模块。输入为 ``argv``，输出保持原有
+  退出码、日志、可选录像和 JSON。
+- `workflow_cli.py`: build the public argument parser and temporarily apply
+  parsed grasp fallback parameters. It owns no simulator state. / 构建公共命令行
+  解析器并临时应用抓取回退参数，不拥有仿真状态。
+- `scene_runtime.py`: resolve/generate MJCF, load and settle MuJoCo, and apply
+  observation-derived runtime platform geometry. It does not choose task
+  actions. / 解析或生成 MJCF、装载并稳定 MuJoCo，以及应用观测得到的平台
+  几何；不选择任务动作。
+- `observation_cycle.py`: own observation/revisit/refinement orchestration and
+  produce one fused RGB-D belief dictionary. It does not commit clear actions
+  or scene epochs. / 组织初扫、重访和几何补扫，输出一份融合 RGB-D belief；
+  不提交清障动作或 scene epoch。
+- `task_logic.py`: derive target readiness, authorize temporal transitions,
+  and verify one pending clear transaction from frozen evidence. It never moves
+  the robot. / 从冻结证据推导目标就绪状态、授权时序转换并验证一次待确认
+  清障事务；不移动机器人。
+- `clear_workflow.py`: select and execute one clear operation using fresh
+  observed geometry and explicit dependency interfaces. Global stage and epoch
+  ownership remain in the supervisor/coordinator. / 使用新鲜观测几何选择并执行
+  一次清障；全局阶段和 epoch 仍由监督器/协调器独占。
+- `grasp_workflow.py`: generate, filter, rank, and execute guarded grasp
+  candidates through an explicit dependency record. It does not decide when a
+  grasp is legal. / 通过显式依赖记录生成、过滤、排序并执行受保护抓取候选；
+  不决定何时允许抓取。
+- `result_audit.py`: JSON conversion, timings, final summaries, and offline
+  geometry/motion audits. It is diagnostic-only and never feeds truth back to
+  planning. / 负责 JSON 转换、计时、最终汇总和离线几何/运动审计；诊断结果
+  不反馈给规划。
 - `config.py`: shared physical, perception, planning, and execution constants.
 - `rgbd_perception.py`, `clutter_perception.py`: RGB-D rendering and scan fusion.
 - `point_cloud_overlay.py`: event-driven XY/XZ visualization of accumulated
@@ -236,11 +275,12 @@ Grasp preflight contract / 抓取预检契约：
 #### `clear_action_coordinator.py`
 
 This deep module is the only owner of state that survives across clear-action
-cycles. `workflow.py` supplies current RGB-D observations and executor results,
-then interprets one returned directive; it must not mutate the lifecycle state.
+cycles. `task_runtime.py` supplies current RGB-D observations and executor
+results, then interprets one returned directive; it must not mutate the
+lifecycle state.
 
-该深模块是跨清障周期状态的唯一所有者。`workflow.py` 只提交当前 RGB-D
-观测和执行器结果，再解释唯一返回指令；工作流不得直接修改生命周期状态。
+该深模块是跨清障周期状态的唯一所有者。`task_runtime.py` 只提交当前 RGB-D
+观测和执行器结果，再解释唯一返回指令；回合循环不得直接修改生命周期状态。
 
 Public interface / 对外接口：
 
@@ -322,14 +362,15 @@ is absorbing and permits only explicit failure termination.
 `require_task_transition()` 提交；拒绝发生时会在物理执行器之前停止，并报告
 `temporal_transition_rejected`。`FAILED` 是吸收态，只允许显式失败终止。
 
-The supervisor is **authoritative**. `workflow.py` computes adapter facts and
-executes the returned directive, but it no longer keeps a competing high-level
-stage order. Frozen priority tests replaced the temporary shadow comparison;
-there is no legacy/new dual runtime path.
+The supervisor is **authoritative**. `task_runtime.py` composes adapter facts
+and executes the returned directive, but it keeps no competing high-level stage
+order. `workflow.py` is only the public compatibility facade. Frozen priority
+tests replaced the temporary shadow comparison; there is no legacy/new dual
+runtime path.
 
-监督器现在是**权威高层控制器**。`workflow.py` 只计算适配事实并执行返回的
-指令，不再保留另一套高层阶段顺序。迁移期影子比较已固化为优先级回归测试，
-正式运行中不存在 legacy/new 双路径。
+监督器现在是**权威高层控制器**。`task_runtime.py` 只组合适配事实并执行返回
+指令，不再保留另一套高层阶段顺序；`workflow.py` 只是公共兼容外观。
+迁移期影子比较已固化为优先级回归测试，正式运行中不存在 legacy/new 双路径。
 
 ```text
 scene change -> next observation
@@ -349,12 +390,12 @@ OBSERVE_WORKSPACE -> SEARCH_TARGET -> REFINE_GEOMETRY
 
 Ownership remains non-overlapping: `TemporalTaskSupervisor` owns stage order
 and contains the only `ClearActionCoordinator`; that coordinator owns only the
-clear transaction, epoch, budget, and fresh-verification commit. `workflow.py`
-holds a local alias to the contained instance solely as an execution adapter.
+clear transaction, epoch, budget, and fresh-verification commit.
+`task_runtime.py` holds the local execution adapter state.
 
 职责保持互斥：`TemporalTaskSupervisor` 独占阶段顺序，并包含唯一的
 `ClearActionCoordinator`；后者只管理清障事务、epoch、预算和新观测提交。
-`workflow.py` 中的本地别名仅用于执行适配，不是第二个状态所有者。
+`task_runtime.py` 只保存本次回合所需的执行适配状态，不是第二个高层所有者。
 
 ### `scenes/`
 

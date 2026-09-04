@@ -1862,7 +1862,7 @@ class ObservedOccupancyTests(unittest.TestCase):
             blocker,
             away,
         )
-        self.assertEqual(len(directions), 1)
+        self.assertEqual(len(directions), 4)
         np.testing.assert_allclose(directions[0], -away, atol=1e-8)
         face_normals = push_clearance.observed_side_face_normals(blocker)
         self.assertTrue(
@@ -1891,19 +1891,45 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         self.assertEqual({float(item[0]) for item in variants}, {0.0})
 
-    def test_reveal_shadow_guard_uses_native_radial_axis(self):
-        """斜向候选只有在阴影原生轴上后退足够距离才可通过。"""
+    def test_reveal_shadow_guard_checks_full_obb_sweep(self):
+        """四个正推方向只拒绝真正扫入目标可能阴影的路线。"""
 
-        hypotheses = [{"away_direction": np.array([1.0, 0.0, 0.0])}]
-        angled_retreat = np.array([-0.5, np.sqrt(0.75)])
+        points = box_points([0.20, 0.0, 0.09], [0.02, 0.02, 0.04], seed=812)
+        occupancy = build_occupancy("clutter_00", points)
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=1,
+            points=occupancy.voxel_points,
+            mins=np.array([0.18, -0.02, cfg.PLAT_TOP]),
+            maxs=np.array([0.22, 0.02, 0.13]),
+            occupancy=occupancy,
+        )
+        hypotheses = [
+            {
+                "center": np.array([0.2725, 0.0, 0.09]),
+                "away_direction": np.array([1.0, 0.0, 0.0]),
+                "tangent_direction": np.array([0.0, 1.0, 0.0]),
+                "shadow_near": 0.030,
+                "shadow_far": 0.115,
+                "tangent_half_extent": 0.020,
+            }
+        ]
         self.assertTrue(
-            push_clearance.push_retreats_from_search_shadows(
-                angled_retreat, 0.035, hypotheses
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([-1.0, 0.0]), 0.035, hypotheses
+            )
+        )
+        # A perpendicular face push remains in front of the shadow cell and is
+        # therefore safe even though it does not retreat along the shadow axis.
+        # 垂直于阴影轴的正推仍留在阴影前方，因此应放行。
+        self.assertTrue(
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([0.0, 1.0]), 0.035, hypotheses
             )
         )
         self.assertFalse(
-            push_clearance.push_retreats_from_search_shadows(
-                np.array([0.1, 0.995]), 0.035, hypotheses
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([1.0, 0.0]), 0.035, hypotheses
             )
         )
 
@@ -3109,6 +3135,36 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIsNone(
             easy_runner.verified_scan_start_anchor(scan, terminal + 0.03)
         )
+
+    def test_hidden_target_clear_requires_home_anchor(self):
+        """目标仍隐藏时，观察相机姿态不得直接成为推动起点。"""
+
+        terminal = np.array([0.1, -0.7, 0.5, 0.6, 0.2, 0.5])
+        scan = {"verified_scan_terminal_qpose": terminal.copy()}
+
+        anchor, mode = easy_runner.select_local_clear_start_anchor(
+            scan,
+            terminal,
+            target_workspace_anchored=False,
+        )
+
+        self.assertIsNone(anchor)
+        self.assertEqual("home_target_reveal", mode)
+
+    def test_located_target_clear_requires_home_anchor(self):
+        """目标已定位时，扫描姿态仍不能直接成为推动起点。"""
+
+        terminal = np.array([0.1, -0.7, 0.5, 0.6, 0.2, 0.5])
+        scan = {"verified_scan_terminal_qpose": terminal.copy()}
+
+        anchor, mode = easy_runner.select_local_clear_start_anchor(
+            scan,
+            terminal,
+            target_workspace_anchored=True,
+        )
+
+        self.assertIsNone(anchor)
+        self.assertEqual("home_target_workspace", mode)
 
     def test_push_return_anchor_prefers_plan_and_falls_back_to_home(self):
         """执行器应返回计划锚点；无效锚点必须显式回退 HOME。"""
@@ -10843,6 +10899,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "high",
                     "source_view_name": "high",
                     "visible_point_count": 500,
+                    "clutter_names": ["clutter_00"],
+                    "camera_position": [0.10, 0.20, 0.30],
                     "qpos": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 45.0,
                 },
@@ -10850,6 +10908,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "near_duplicate",
                     "source_view_name": "near_duplicate",
                     "visible_point_count": 400,
+                    "clutter_names": ["clutter_00"],
+                    "camera_position": [0.11, 0.20, 0.30],
                     "qpos": [0.52, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 45.0,
                 },
@@ -10857,6 +10917,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "left",
                     "source_view_name": "left",
                     "visible_point_count": 300,
+                    "clutter_names": ["clutter_01"],
+                    "camera_position": [-0.10, 0.20, 0.30],
                     "qpos": [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 60.0,
                 },
@@ -10868,6 +10930,47 @@ class PostClearRevisitTests(unittest.TestCase):
             ["high", "left"],
         )
         self.assertEqual(sum(view["visible_point_count"] for view in selected), 800)
+        self.assertEqual(selected[0]["clutter_names"], ["clutter_00"])
+        self.assertEqual(selected[0]["camera_position"], [0.10, 0.20, 0.30])
+
+    def test_translated_reacquisition_view_preserves_camera_object_relation(self):
+        """推动后相机与 OBB 同步平移，但预测仅作重捕用途。"""
+
+        goal = easy_runner.translated_reacquisition_view_goal(
+            {
+                "clutter_names": ["clutter_02"],
+                "camera_position": [0.10, -0.20, 0.30],
+            },
+            {
+                "blocker": "clutter_02",
+                "translation_xy": [0.035, -0.010],
+                "predicted_center": [0.235, 0.090, 0.090],
+                "planning_use": "reacquisition_only",
+            },
+        )
+
+        self.assertIsNotNone(goal)
+        camera, look_at = goal
+        np.testing.assert_allclose(camera, [0.135, -0.210, 0.30])
+        np.testing.assert_allclose(look_at, [0.235, 0.090, 0.090])
+
+    def test_translated_reacquisition_view_rejects_planning_geometry(self):
+        """没有重捕用途标记的几何不能进入该路径。"""
+
+        goal = easy_runner.translated_reacquisition_view_goal(
+            {
+                "clutter_names": ["clutter_02"],
+                "camera_position": [0.10, -0.20, 0.30],
+            },
+            {
+                "blocker": "clutter_02",
+                "translation_xy": [0.035, 0.0],
+                "predicted_center": [0.235, 0.10, 0.09],
+                "planning_use": "collision_geometry",
+            },
+        )
+
+        self.assertIsNone(goal)
 
     def test_matched_baseline_uses_only_selected_view_points(self):
         scan = {

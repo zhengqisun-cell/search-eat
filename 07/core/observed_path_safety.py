@@ -25,6 +25,30 @@ from scipy.spatial import cKDTree
 
 import config as cfg
 from observed_occupancy import ObservedOccupancy
+import robot_observation
+
+
+def contact_penetration(label: str) -> float:
+    """Return positive penetration depth encoded in a contact label.
+
+    中文：解析接触标签中记录的正值穿透深度。
+
+    Inputs / 输入:
+        label: contact detail text, normally ending in ``dist=<value>``.
+        接触详情文本，通常以 ``dist=<value>`` 结尾。
+
+    Outputs / 输出:
+        Penetration in meters. A missing or invalid distance returns infinity
+        so legacy labels cannot silently bypass safety checks.
+        以米为单位的穿透深度；距离缺失或无效时返回无穷大，防止旧标签
+        静默绕过安全检查。
+    """
+
+    try:
+        dist = float(str(label).rsplit(" dist=", 1)[1])
+    except (IndexError, ValueError):
+        return float("inf")
+    return max(0.0, -dist)
 
 
 @dataclass
@@ -272,7 +296,12 @@ class PathAuditWorkspace:
 
         if id(model) != self.model_identity:
             raise ValueError("path audit workspace belongs to another model")
-        _set_robot_only_state(mujoco, model, self.probe, qpose)
+        robot_observation.set_robot_only_state(
+            mujoco,
+            model,
+            self.probe,
+            qpose,
+        )
         self.fk_evaluations += 1
         return self.probe
 
@@ -422,34 +451,6 @@ def robot_collision_geom_ids(
     ]
 
 
-def _set_robot_only_state(mujoco, model, probe, qpose: np.ndarray) -> None:
-    """Update robot FK without copying live object free-joint state.
-
-    English contract / 英文契约:
-        Purpose: ``_set_robot_only_state`` implements the set robot only state step.
-        Inputs: ``mujoco``, ``model``, ``probe``, ``qpose``.
-        Output: Returns ``None``.
-        Flow: directly calls ``np.asarray(qpose, dtype=np.float64).reshape``, ``np.asarray``, ``min``, ``len``, ``mujoco.mj_forward``; contains 1 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``_set_robot_only_state`` 实现`set``robot``only``state`步骤。
-        输入：``mujoco``、``model``、``probe``、``qpose``。
-        输出：返回 ``None``。
-        流程：直接调用 ``np.asarray(qpose, dtype=np.float64).reshape``、``np.asarray``、``min``、``len``、``mujoco.mj_forward``；包含 1 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-
-    q = np.asarray(qpose, dtype=np.float64).reshape(-1)
-    nq = min(6, model.nq, len(q))
-    nu = min(6, model.nu, len(q))
-    probe.qpos[:nq] = q[:nq]
-    if nu:
-        probe.ctrl[:nu] = q[:nu]
-    probe.qvel[:] = 0.0
-    mujoco.mj_forward(model, probe)
-
-
 def _workplane_cell_id(position: np.ndarray) -> int | None:
     """Implement the module's workplane cell id operation.
 
@@ -575,6 +576,7 @@ def check_known_free_qpose_chain(
     ignored_robot_geoms: Iterable[str] = (),
     audit_workspace: PathAuditWorkspace | None = None,
     cache_namespace: tuple[object, ...] = (),
+    route_start_qpose: np.ndarray | None = None,
 ) -> ObservedPathCheck:
     """Check every segment of a routed scan motion over observed free space.
 
@@ -583,9 +585,14 @@ def check_known_free_qpose_chain(
     guarded by default with every arm, wrist, root, and finger geom; omission is
     reserved for an explicit emergency rollback.
 
+    ``route_start_qpose`` lets a caller audit cached route segments while
+    retaining the original whole-route start-cell exception. It does not add
+    any new free cells.
+
     中文：检查当前位姿、HOME、动态高位中转和相机位姿组成的整条路线。经过
     标定的夹垫碰撞体属于爪尖占用，默认与真实连杆、手腕和夹爪根部一同受检；
-    调用者只有在显式紧急回退时才可传入忽略列表。
+    调用者只有在显式紧急回退时才可传入忽略列表。``route_start_qpose``
+    允许分段缓存继续使用整条路线最初的起点豁免，不会增加新自由网格。
     """
 
     known = {int(cell) for cell in known_free_cells}
@@ -618,7 +625,12 @@ def check_known_free_qpose_chain(
     # current, already occupied start state. Preserve those exact cells as a
     # bounded exception; newly entered unknown cells remain forbidden.
     # 当前机器人会遮住正下方台面，只豁免起点自身所在网格，不扩张到相邻未知区。
-    probe = workspace.forward_pose(mujoco, model, chain[0])
+    root_qpose = (
+        chain[0]
+        if route_start_qpose is None
+        else np.asarray(route_start_qpose, dtype=np.float64).reshape(-1)[:6]
+    )
+    probe = workspace.forward_pose(mujoco, model, root_qpose)
     start_robot_cells = _dilate_workplane_cells({
         cell
         for geom_id in guarded_geom_ids

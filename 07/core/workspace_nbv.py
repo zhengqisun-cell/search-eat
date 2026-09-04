@@ -20,7 +20,7 @@ Program flow / 程序流程:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import time
 from typing import Callable, Iterable, Sequence
 
@@ -2069,6 +2069,7 @@ def _workspace_route_candidates(
     target_qpose: np.ndarray,
     *,
     verified_route_prefixes: Sequence[Sequence[np.ndarray]] = (),
+    prefer_transit: bool = False,
 ) -> tuple[tuple[str, tuple[np.ndarray, ...]], ...]:
     """Return direct, high-transit, and bounded collision-detour routes.
 
@@ -2144,6 +2145,13 @@ def _workspace_route_candidates(
                 (home, home_high, target_high, detour, target),
             )
         )
+    if prefer_transit and len(routes) > 1:
+        # A low-confidence reacquisition target identifies where to look, not
+        # free space. Try previously verified or high-transit chains before a
+        # direct interpolation that may cross the moved object's new pose.
+        # 低置信重捕目标只说明“看哪里”，不证明直线路径为空。
+        # 因此先尝试已验证节点或高位中转，直达放在最后。
+        routes = [*routes[1:], routes[0]]
     return tuple(routes)
 
 
@@ -2161,6 +2169,81 @@ def _route_cost(current_qpose: np.ndarray, route_qposes: tuple[np.ndarray, ...])
     return distance / max(np.sqrt(5.0) * np.pi, 1e-6)
 
 
+def _combine_segment_path_checks(
+    chain: Sequence[np.ndarray],
+    check_segment: Callable[[np.ndarray, np.ndarray, bool], observed_path_safety.ObservedPathCheck],
+    check_full_chain: Callable[[], observed_path_safety.ObservedPathCheck],
+    *,
+    sample_step: float,
+    allow_start_margin_escape: bool,
+) -> observed_path_safety.ObservedPathCheck:
+    """Compose cached edge checks into one chain result without changing safety.
+
+    Inputs / 输入:
+        A joint chain, a cache-backed single-edge checker, an unchanged full
+        chain fallback, sampling step, and start-margin escape policy.
+        输入关节路线、带缓存的单边检查器、原整链回退检查器、采样步长和
+        起点余量退出策略。
+
+    Outputs / 输出:
+        The first rejection remapped to full-chain progress, or one clear
+        result. If the first edge ends inside an allowed positive-clearance
+        escape envelope, the original whole-chain checker decides whether a
+        later edge completes the escape. / 返回映射到整条路线进度的首个
+        拒绝，或安全结果。若第一段结束时仍处于允许的正净空退出包络，
+        则交还原整链检查器判断后续路线能否完成退出。
+    """
+
+    qposes = tuple(np.asarray(qpose, dtype=np.float64) for qpose in chain)
+    if len(qposes) < 2:
+        return observed_path_safety.ObservedPathCheck(safe=True, sample_count=0)
+    segment_counts = tuple(
+        max(
+            int(
+                np.ceil(
+                    float(np.max(np.abs(goal - start)))
+                    / max(float(sample_step), 1e-4)
+                )
+            ),
+            1,
+        )
+        + 1
+        for start, goal in zip(qposes, qposes[1:])
+    )
+    total_samples = sum(segment_counts) - max(len(segment_counts) - 1, 0)
+    completed_samples = 0
+    for segment_index, (start, goal) in enumerate(zip(qposes, qposes[1:])):
+        result = check_segment(start, goal, segment_index == 0)
+        if not result.safe:
+            unresolved_start_escape = bool(
+                segment_index == 0
+                and allow_start_margin_escape
+                and result.reason == "observed_occupancy_collision"
+                and result.minimum_signed_clearance is not None
+                and float(result.minimum_signed_clearance) > 0.0
+            )
+            if unresolved_start_escape:
+                return check_full_chain()
+            local_index = int(result.sample_index or 0)
+            global_index = completed_samples + (
+                local_index if segment_index == 0 else max(local_index - 1, 0)
+            )
+            return replace(
+                result,
+                sample_index=global_index,
+                sample_count=total_samples,
+                joint_fraction=float(global_index)
+                / float(max(total_samples - 1, 1)),
+            )
+        completed_samples += int(segment_counts[segment_index]) - (
+            1 if segment_index else 0
+        )
+    return observed_path_safety.ObservedPathCheck(
+        safe=True,
+        sample_count=total_samples,
+    )
+
+
 def _select_safe_workspace_route(
     mujoco,
     model,
@@ -2175,6 +2258,9 @@ def _select_safe_workspace_route(
     cache_stats: dict[str, int] | None = None,
     path_audit_workspace: observed_path_safety.PathAuditWorkspace | None = None,
     verified_route_prefixes: Sequence[Sequence[np.ndarray]] = (),
+    prefer_transit: bool = False,
+    route_planner=None,
+    preplanned_route_result=None,
 ) -> tuple[
     tuple[np.ndarray, ...] | None,
     str | None,
@@ -2233,31 +2319,121 @@ def _select_safe_workspace_route(
             if cache_stats is not None:
                 cache_stats["route_edge"] = cache_stats.get("route_edge", 0) + 1
             return cache[key]
-        if kind == "occupancy":
-            result = observed_path_safety.check_observed_qpose_chain(
+        def observed_check(
+            checked_chain: tuple[np.ndarray, ...],
+            *,
+            allow_escape: bool,
+        ):
+            """Audit one occupancy-aware chain segment / 审计一段占用感知关节链。"""
+
+            return observed_path_safety.check_observed_qpose_chain(
                 mujoco,
                 model,
-                chain,
+                checked_chain,
                 scan.get("occupancies", {}).values(),
                 margin=float(cfg.GLOBAL_VIEW_PATH_OCCUPANCY_MARGIN),
                 ignored_robot_geoms=ignored,
                 audit_workspace=audit_workspace,
                 cache_namespace=scene_cache_context,
-                allow_start_margin_escape=True,
+                allow_start_margin_escape=allow_escape,
                 start_margin_escape_max_debt=float(
                     cfg.GLOBAL_VIEW_START_MARGIN_ESCAPE_MAX_DEBT
                 ),
             )
-        else:
-            result = observed_path_safety.check_known_free_qpose_chain(
-                mujoco,
-                model,
+
+        if kind == "occupancy":
+            def check_segment(
+                start: np.ndarray,
+                goal: np.ndarray,
+                first: bool,
+            ):
+                """Reuse one occupancy segment result / 复用一段占用检查结果。"""
+
+                segment_key = (
+                    "occupancy_segment",
+                    bool(first),
+                    *(
+                        float(item)
+                        for qpose in (start, goal)
+                        for item in np.round(qpose, 8).reshape(-1)
+                    ),
+                )
+                if cache is not None and segment_key in cache:
+                    if cache_stats is not None:
+                        cache_stats["route_edge"] = (
+                            cache_stats.get("route_edge", 0) + 1
+                        )
+                    return cache[segment_key]
+                segment_result = observed_check(
+                    (start, goal),
+                    allow_escape=bool(first),
+                )
+                if cache is not None:
+                    cache[segment_key] = segment_result
+                return segment_result
+
+            result = _combine_segment_path_checks(
                 chain,
-                state.observed_plane_cells,
-                safe_z=float(cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z),
-                ignored_robot_geoms=ignored,
-                audit_workspace=audit_workspace,
-                cache_namespace=scene_cache_context,
+                check_segment,
+                lambda: observed_check(chain, allow_escape=True),
+                sample_step=float(cfg.ACTIVE_VIEW_PATH_SAMPLE_STEP),
+                allow_start_margin_escape=True,
+            )
+        else:
+            root_qpose = np.asarray(chain[0], dtype=np.float64)
+
+            def check_known_segment(
+                start: np.ndarray,
+                goal: np.ndarray,
+                _first: bool,
+            ):
+                """Reuse one known-free segment result / 复用一段已知自由空间检查结果。"""
+
+                segment_key = (
+                    "known_segment",
+                    *(
+                        float(item)
+                        for qpose in (root_qpose, start, goal)
+                        for item in np.round(qpose, 8).reshape(-1)
+                    ),
+                )
+                if cache is not None and segment_key in cache:
+                    if cache_stats is not None:
+                        cache_stats["route_edge"] = (
+                            cache_stats.get("route_edge", 0) + 1
+                        )
+                    return cache[segment_key]
+                segment_result = observed_path_safety.check_known_free_qpose_chain(
+                    mujoco,
+                    model,
+                    (start, goal),
+                    state.observed_plane_cells,
+                    safe_z=float(cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z),
+                    ignored_robot_geoms=ignored,
+                    audit_workspace=audit_workspace,
+                    cache_namespace=scene_cache_context,
+                    route_start_qpose=root_qpose,
+                )
+                if cache is not None:
+                    cache[segment_key] = segment_result
+                return segment_result
+
+            result = _combine_segment_path_checks(
+                chain,
+                check_known_segment,
+                lambda: observed_path_safety.check_known_free_qpose_chain(
+                    mujoco,
+                    model,
+                    chain,
+                    state.observed_plane_cells,
+                    safe_z=float(cfg.GLOBAL_VIEW_DYNAMIC_UNKNOWN_PATH_SAFE_Z),
+                    ignored_robot_geoms=ignored,
+                    audit_workspace=audit_workspace,
+                    cache_namespace=scene_cache_context,
+                    route_start_qpose=root_qpose,
+                ),
+                sample_step=float(cfg.ACTIVE_VIEW_PATH_SAMPLE_STEP),
+                allow_start_margin_escape=False,
             )
         if cache is not None:
             cache[key] = result
@@ -2286,12 +2462,54 @@ def _select_safe_workspace_route(
         )
         return False
 
-    for route_mode, route_qposes in _workspace_route_candidates(
-        model,
-        current,
-        target_qpose,
-        verified_route_prefixes=verified_route_prefixes,
-    ):
+    planner_warnings: tuple[dict[str, object], ...] = ()
+    if route_planner is None:
+        route_candidates = tuple(
+            _workspace_route_candidates(
+                model,
+                current,
+                target_qpose,
+                verified_route_prefixes=verified_route_prefixes,
+                prefer_transit=prefer_transit,
+            )
+        )
+    else:
+        planner_result = (
+            preplanned_route_result
+            if preplanned_route_result is not None
+            else route_planner.plan(
+                current,
+                target_qpose,
+                scan,
+                state,
+                tuple(getattr(state, "search_priority_cells", ())),
+            )
+        )
+        planner_record = planner_result.to_log()
+        if not planner_result.success:
+            rejections.append(
+                {
+                    "route_mode": str(getattr(route_planner, "name", "external")),
+                    "reason": "route_planner_unavailable",
+                    "stage": "route_generation",
+                    **planner_record,
+                }
+            )
+            return None, None, float("inf"), rejections, ()
+        planner_warnings = (
+            {
+                "reason": "external_route_planner",
+                **planner_record,
+            },
+        )
+        route_candidates = (
+            (
+                str(getattr(route_planner, "name", "external")),
+                tuple(np.asarray(item, dtype=np.float64) for item in planner_result.qposes),
+            ),
+        )
+
+    for route_mode, route_qposes in route_candidates:
         chain = (current,) + route_qposes
         occupancy_check = cached_chain_check("occupancy", chain)
         if not occupancy_check.safe:
@@ -2345,7 +2563,7 @@ def _select_safe_workspace_route(
                             prefix_mode,
                             _route_cost(current, prefix_qposes),
                             rejections,
-                            (warning,),
+                            planner_warnings + (warning,),
                         )
             continue
         unknown_check = cached_chain_check("known", chain)
@@ -2400,7 +2618,7 @@ def _select_safe_workspace_route(
                         prefix_mode,
                         _route_cost(current, prefix_qposes),
                         rejections,
-                        (warning,),
+                        planner_warnings + (warning,),
                     )
                 # ``safe_roadmap`` and ``receding_horizon`` may advance only
                 # to a fully checked prefix.  Falling through to the legacy
@@ -2450,7 +2668,7 @@ def _select_safe_workspace_route(
                 route_mode,
                 _route_cost(current, route_qposes),
                 rejections,
-                (warning,),
+                planner_warnings + (warning,),
             )
         if not endpoint_is_informative(route_mode, route_qposes):
             continue
@@ -2459,7 +2677,7 @@ def _select_safe_workspace_route(
             route_mode,
             _route_cost(current, route_qposes),
             rejections,
-            (),
+            planner_warnings,
         )
     return None, None, float("inf"), rejections, ()
 
@@ -2475,7 +2693,9 @@ def plan_safe_camera_route(
     route_policy: str,
     endpoint_validator: Callable[[np.ndarray], str | None] | None = None,
     verified_route_prefixes: Sequence[Sequence[np.ndarray]] = (),
+    prefer_transit: bool = False,
     planning_session: SafeCameraRoutePlanningSession | None = None,
+    route_planner=None,
 ) -> SafeCameraRoute:
     """Plan one observation-backed whole-arm route through the shared seam.
 
@@ -2513,6 +2733,8 @@ def plan_safe_camera_route(
         cache_stats=session.cache_stats,
         path_audit_workspace=session.path_audit_workspace,
         verified_route_prefixes=verified_route_prefixes,
+        prefer_transit=prefer_transit,
+        route_planner=route_planner,
     )
     return SafeCameraRoute(
         qposes=tuple(qposes or ()),
@@ -3375,6 +3597,7 @@ def plan_next_workspace_view(
     route_policy: str = "compatibility",
     verified_route_prefixes: Sequence[Sequence[np.ndarray]] = (),
     observed_qposes: Sequence[np.ndarray] | None = None,
+    route_planner=None,
 ) -> WorkspaceViewDecision:
     """Generate, guard, and rank one online workspace NBV action.
 
@@ -3733,6 +3956,7 @@ def plan_next_workspace_view(
         frontier: WorkspaceFrontier,
         *,
         allow_edge_continuation: bool,
+        preplanned_route_result=None,
     ):
         """Return a complete route audit cached within this decision only.
 
@@ -3765,6 +3989,8 @@ def plan_next_workspace_view(
             cache_stats=cache_hits,
             path_audit_workspace=path_audit_workspace,
             verified_route_prefixes=verified_route_prefixes,
+            route_planner=route_planner,
+            preplanned_route_result=preplanned_route_result,
         )
         route_cache[key] = result
         return result
@@ -3825,7 +4051,10 @@ def plan_next_workspace_view(
             ),
         )
 
-    def audit_route_proposal(proposal: _WorkspaceRouteProposal) -> None:
+    def audit_route_proposal(
+        proposal: _WorkspaceRouteProposal,
+        preplanned_route_result=None,
+    ) -> None:
         """Run the unchanged exact route guard and append one safe candidate.
 
         输入短名单候选；仅当既有整机、pad、占用和已知自由空间
@@ -3842,6 +4071,7 @@ def plan_next_workspace_view(
                 proposal.qpose,
                 proposal.frontier,
                 allow_edge_continuation=proposal.allow_edge_continuation,
+                preplanned_route_result=preplanned_route_result,
             )
         )
         rejected.extend(
@@ -3868,7 +4098,14 @@ def plan_next_workspace_view(
             return
         candidate_name = proposal.name
         if route_mode.startswith("safe_prefix["):
-            progress = float(route_warnings[0].get("route_progress", 0.0))
+            progress = next(
+                (
+                    float(record.get("route_progress", 0.0))
+                    for record in route_warnings
+                    if "route_progress" in record
+                ),
+                0.0,
+            )
             candidate_name = (
                 f"{proposal.name}__safe_prefix_{int(round(100.0 * progress)):02d}"
             )
@@ -3981,8 +4218,32 @@ def plan_next_workspace_view(
                     "endpoint_reason": proposal.endpoint_reason,
                 }
             )
-        for proposal in shortlist:
-            audit_route_proposal(proposal)
+        preplanned_results = None
+        if route_planner is not None and hasattr(route_planner, "plan_many"):
+            preplanned_results = route_planner.plan_many(
+                np.asarray(data.qpos[:6], dtype=np.float64),
+                tuple(proposal.qpose for proposal in shortlist),
+                scan,
+                state,
+                tuple(
+                    sorted(
+                        {
+                            int(cell)
+                            for proposal in shortlist
+                            for cell in proposal.frontier.cells
+                        }
+                    )
+                ),
+            )
+            if len(preplanned_results) != len(shortlist):
+                raise RuntimeError(
+                    "external NBV route planner returned the wrong batch size"
+                )
+        for index, proposal in enumerate(shortlist):
+            audit_route_proposal(
+                proposal,
+                None if preplanned_results is None else preplanned_results[index],
+            )
 
     cartesian_proposals: list[_WorkspaceRouteProposal] = []
     cartesian_specs = _vantage_specs(state)

@@ -24,11 +24,27 @@ cd /home/zhengqi-sun/桌面/search-eat/07
 `run.sh` selects the correct MuJoCo rendering backend and forwards every option
 to `main.py`. Run `./run.sh --help` for the complete interface.
 
+## Diagnostic Reporting Convention / 诊断汇报约定
+
+When a report mentions an internal status, rejection reason, gate, or parameter
+name, keep the exact machine-readable token and immediately add a plain-language
+explanation in parentheses. For example:
+`target_search_route_attempt_budget_exhausted` (the target-search route-check
+budget was used up; this does not prove that every direction is infeasible).
+This reporting rule does not rename JSON fields or change runtime behaviour.
+
+汇报内部状态、拒绝原因、门控或参数名时，保留原始机器可读字段，并紧接一个
+白话括号说明。例如：`target_search_route_attempt_budget_exhausted`
+（目标搜索允许检查的路线次数已经用完；不代表所有方向都不可行）。该约定
+只规范说明方式，不重命名 JSON 字段，也不改变运行行为。
+
 ## Program Flow
 
 ```text
 main.py
--> workflow.py
+-> workflow.py (public compatibility facade)
+-> core/task_runtime.py (one high-level episode loop)
+-> core/observation_cycle.py / core/clear_workflow.py / core/grasp_workflow.py
 -> RGB-D scan and active rescan
 -> observed occupancy and path safety
 -> locate target and build a target-centred 60 mm work sphere
@@ -210,8 +226,9 @@ moving and friction-lagging blocker, and rescans before any grasp attempt.
 ```text
 main.py       public Python entry
 run.sh        public shell entry
-workflow.py   complete task orchestration
-core/         perception, planning, push, relocation, and grasp implementation
+workflow.py   compatibility facade and stable public helper interface
+core/task_runtime.py   high-level episode orchestration
+core/         focused CLI, scene, observation, task, clear, grasp, and audit modules
 scenes/       task definitions and MJCF generation
 tests/        all unit and structure tests
 tools/        diagnostics, acceptance, and environment maintenance
@@ -251,6 +268,8 @@ PYTHONDONTWRITEBYTECODE=1 .venv-gpu/bin/python -m unittest discover -s tests -v
 
 See [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) for internal module
 contracts and [`docs/SCENARIOS.md`](docs/SCENARIOS.md) for scene semantics.
+The measured outcome and rollback instructions for the workflow split are in
+[`docs/WORKFLOW_HEALTH_REFACTOR_20260904.md`](docs/WORKFLOW_HEALTH_REFACTOR_20260904.md).
 The complete environment-to-strategy flow is available in
 [`workflow_e.md`](workflow_e.md) (English) and
 [`workflow_zh.md`](workflow_zh.md) (中文).

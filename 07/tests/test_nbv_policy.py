@@ -255,6 +255,20 @@ class WorkspaceSurveyGateTests(unittest.TestCase):
         self.assertFalse(gate.full_coverage_met)
         self.assertEqual("dynamic_coverage_unreachable", gate.reason)
 
+    def test_unresolved_blocker_geometry_prevents_physical_handoff(self) -> None:
+        """平台覆盖达标也不能绕过高阴影障碍的 OBB 收敛门槛。"""
+
+        gate = self._gate(
+            coverage_ratio=0.82,
+            unresolved_target_regions=0,
+            unattributed_target_regions=0,
+            blocker_geometry_ready=False,
+        )
+
+        self.assertFalse(gate.ready_for_physical_action)
+        self.assertFalse(gate.full_coverage_met)
+        self.assertEqual("blocker_geometry_unresolved", gate.reason)
+
     def test_unresolved_high_coverage_still_requires_multiple_views(self) -> None:
         """A high ratio alone cannot excuse unresolved target-sized space."""
 

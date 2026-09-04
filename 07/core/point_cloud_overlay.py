@@ -41,6 +41,46 @@ _TEXT_COLOR = (240, 244, 247)
 _MUTED_TEXT_COLOR = (170, 184, 194)
 
 
+class LatestPointCloudProvider:
+    """Hold the latest fused cloud for live overlay callbacks.
+
+    中文：保存最新融合点云，供实时叠加层回调统一读取。
+
+    Inputs / 输入:
+        Optional initial point array; ``None`` means no observation yet.
+        可选初始点云；``None`` 表示尚未取得观测。
+
+    Outputs / 输出:
+        ``get()`` returns the current array by reference. ``update()`` replaces
+        that reference without copying planning data.
+        ``get()`` 返回当前数组引用，``update()`` 替换引用且不复制规划数据。
+    """
+
+    def __init__(self, points: np.ndarray | None = None) -> None:
+        """Initialize the live point-cloud reference.
+
+        中文：初始化实时点云引用。
+        """
+
+        self._points = points
+
+    def update(self, points: np.ndarray | None) -> None:
+        """Replace the cloud exposed to subsequent overlay callbacks.
+
+        中文：替换后续叠加层回调读取的点云。
+        """
+
+        self._points = points
+
+    def get(self) -> np.ndarray | None:
+        """Return the most recently supplied point cloud.
+
+        中文：返回最近一次提供的点云。
+        """
+
+        return self._points
+
+
 def _font(size: int):
     """Load a compact system font with a dependency-free fallback.
 

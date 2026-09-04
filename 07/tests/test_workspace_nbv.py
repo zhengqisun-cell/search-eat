@@ -729,6 +729,299 @@ class WorkplaneCoverageTests(unittest.TestCase):
             any(item.get("reason") == "frontier_not_visible" for item in route[3])
         )
 
+    def test_route_audit_reuses_shared_occupancy_segments(self) -> None:
+        """多条候选路线的相同公共段只能执行一次占用审计。"""
+
+        current = np.zeros(6, dtype=np.float64)
+        shared = current.copy()
+        shared[0] = 0.1
+        blocked = shared.copy()
+        blocked[1] = 0.2
+        goal = shared.copy()
+        goal[1] = -0.2
+        calls: list[tuple[tuple[float, ...], ...]] = []
+
+        def observed_check(_mujoco, _model, qposes, _occupancies, **_kwargs):
+            key = tuple(tuple(np.asarray(item).round(5)) for item in qposes)
+            calls.append(key)
+            if np.allclose(qposes[-1], blocked):
+                return observed_path_safety.ObservedPathCheck(
+                    safe=False,
+                    reason="observed_occupancy_collision",
+                    sample_index=1,
+                    sample_count=2,
+                    minimum_signed_clearance=-0.001,
+                )
+            return observed_path_safety.ObservedPathCheck(
+                safe=True,
+                sample_count=2,
+            )
+
+        safe = observed_path_safety.ObservedPathCheck(safe=True)
+        with (
+            patch.object(
+                workspace_nbv,
+                "_workspace_route_candidates",
+                return_value=(
+                    ("first", (shared, blocked)),
+                    ("second", (shared, goal)),
+                ),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_observed_qpose_chain",
+                side_effect=observed_check,
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_known_free_qpose_chain",
+                return_value=safe,
+            ),
+        ):
+            route = workspace_nbv._select_safe_workspace_route(
+                object(),
+                SimpleNamespace(),
+                SimpleNamespace(qpos=current.copy()),
+                goal,
+                {"occupancies": {}},
+                SimpleNamespace(observed_plane_cells=frozenset(), scene_epoch=0),
+                route_policy="compatibility",
+                edge_check_cache={},
+            )
+
+        self.assertEqual("second", route[1])
+        shared_edge = tuple(tuple(item.round(5)) for item in (current, shared))
+        self.assertEqual(1, calls.count(shared_edge))
+
+    def test_unresolved_start_escape_falls_back_to_whole_chain(self) -> None:
+        """首段仍欠起点余量时必须保留原整链恢复语义。"""
+
+        current = np.zeros(6, dtype=np.float64)
+        middle = current.copy()
+        middle[0] = 0.1
+        goal = middle.copy()
+        goal[1] = 0.2
+        calls: list[int] = []
+
+        def observed_check(_mujoco, _model, qposes, _occupancies, **_kwargs):
+            calls.append(len(qposes))
+            if len(qposes) == 2 and np.allclose(qposes[-1], middle):
+                return observed_path_safety.ObservedPathCheck(
+                    safe=False,
+                    reason="observed_occupancy_collision",
+                    sample_index=1,
+                    sample_count=2,
+                    minimum_signed_clearance=0.0005,
+                    safety_margin=0.001,
+                )
+            return observed_path_safety.ObservedPathCheck(safe=True, sample_count=3)
+
+        safe = observed_path_safety.ObservedPathCheck(safe=True)
+        with (
+            patch.object(
+                workspace_nbv,
+                "_workspace_route_candidates",
+                return_value=(("via_middle", (middle, goal)),),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_observed_qpose_chain",
+                side_effect=observed_check,
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_known_free_qpose_chain",
+                return_value=safe,
+            ),
+        ):
+            route = workspace_nbv._select_safe_workspace_route(
+                object(),
+                SimpleNamespace(),
+                SimpleNamespace(qpos=current.copy()),
+                goal,
+                {"occupancies": {}},
+                SimpleNamespace(observed_plane_cells=frozenset(), scene_epoch=0),
+                route_policy="compatibility",
+                edge_check_cache={},
+            )
+
+        self.assertEqual("via_middle", route[1])
+        self.assertIn(3, calls)
+
+    def test_route_audit_reuses_shared_known_free_segments(self) -> None:
+        """公共路线段的已知自由空间检查也只能执行一次。"""
+
+        current = np.zeros(6, dtype=np.float64)
+        shared = current.copy()
+        shared[0] = 0.1
+        blocked = shared.copy()
+        blocked[1] = 0.2
+        goal = shared.copy()
+        goal[1] = -0.2
+        known_calls: list[tuple[tuple[float, ...], ...]] = []
+
+        def known_check(_mujoco, _model, qposes, _known, **_kwargs):
+            key = tuple(tuple(np.asarray(item).round(5)) for item in qposes)
+            known_calls.append(key)
+            if np.allclose(qposes[-1], blocked):
+                return observed_path_safety.ObservedPathCheck(
+                    safe=False,
+                    reason="unknown_workplane_path",
+                    sample_index=1,
+                    sample_count=2,
+                )
+            return observed_path_safety.ObservedPathCheck(
+                safe=True,
+                sample_count=2,
+            )
+
+        with (
+            patch.object(
+                workspace_nbv,
+                "_workspace_route_candidates",
+                return_value=(
+                    ("first", (shared, blocked)),
+                    ("second", (shared, goal)),
+                ),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_observed_qpose_chain",
+                return_value=observed_path_safety.ObservedPathCheck(safe=True),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_known_free_qpose_chain",
+                side_effect=known_check,
+            ),
+        ):
+            route = workspace_nbv._select_safe_workspace_route(
+                object(),
+                SimpleNamespace(),
+                SimpleNamespace(qpos=current.copy()),
+                goal,
+                {"occupancies": {}},
+                SimpleNamespace(observed_plane_cells=frozenset(), scene_epoch=0),
+                route_policy="compatibility",
+                edge_check_cache={},
+            )
+
+        self.assertEqual("second", route[1])
+        shared_edge = tuple(tuple(item.round(5)) for item in (current, shared))
+        self.assertEqual(1, known_calls.count(shared_edge))
+
+    def test_external_route_planner_keeps_existing_final_safety_audit(self) -> None:
+        """cuRobo 候选必须继续通过现有占用与未知空间复核。"""
+
+        current = np.zeros(6, dtype=np.float64)
+        goal = current.copy()
+        goal[0] = 0.2
+
+        class FakeResult:
+            success = True
+            qposes = (goal.copy(),)
+
+            @staticmethod
+            def to_log() -> dict[str, object]:
+                return {"planner": "fake", "wall_s": 0.001}
+
+        planner = SimpleNamespace(
+            name="curobo",
+            plan=lambda start, target, scan, state=None, frontier=(): FakeResult(),
+        )
+        unsafe = observed_path_safety.ObservedPathCheck(
+            safe=False,
+            reason="unknown_workplane_path",
+            sample_index=1,
+            sample_count=3,
+            joint_fraction=0.5,
+        )
+        state = SimpleNamespace(observed_plane_cells=frozenset())
+        with (
+            patch.object(
+                workspace_nbv,
+                "_workspace_route_candidates",
+                side_effect=AssertionError("legacy routes must not run"),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_observed_qpose_chain",
+                return_value=observed_path_safety.ObservedPathCheck(safe=True),
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_known_free_qpose_chain",
+                return_value=unsafe,
+            ),
+            patch.object(
+                safe_workspace_exploration,
+                "build_safe_route_prefix",
+                return_value=None,
+            ),
+        ):
+            route = workspace_nbv._select_safe_workspace_route(
+                object(),
+                SimpleNamespace(),
+                SimpleNamespace(qpos=current.copy()),
+                goal,
+                {"occupancies": {}},
+                state,
+                route_policy="safe_roadmap",
+                route_planner=planner,
+            )
+        self.assertIsNone(route[0])
+        self.assertTrue(
+            any(item.get("reason") == "unknown_workplane_path" for item in route[3])
+        )
+
+    def test_preplanned_external_route_does_not_repeat_planner_call(self) -> None:
+        """批量求解结果进入安全复核时不得再串行规划。"""
+
+        current = np.zeros(6, dtype=np.float64)
+        goal = current.copy()
+        goal[0] = 0.2
+
+        class FakeResult:
+            success = True
+            qposes = (goal.copy(),)
+
+            @staticmethod
+            def to_log() -> dict[str, object]:
+                return {"planner": "fake", "wall_s": 0.001}
+
+        planner = SimpleNamespace(
+            name="curobo",
+            plan=lambda *args: (_ for _ in ()).throw(
+                AssertionError("batch result must prevent a serial plan call")
+            ),
+        )
+        safe = observed_path_safety.ObservedPathCheck(safe=True)
+        with (
+            patch.object(
+                observed_path_safety,
+                "check_observed_qpose_chain",
+                return_value=safe,
+            ),
+            patch.object(
+                observed_path_safety,
+                "check_known_free_qpose_chain",
+                return_value=safe,
+            ),
+        ):
+            route = workspace_nbv._select_safe_workspace_route(
+                object(),
+                SimpleNamespace(),
+                SimpleNamespace(qpos=current.copy()),
+                goal,
+                {"occupancies": {}},
+                SimpleNamespace(observed_plane_cells=frozenset()),
+                route_policy="safe_roadmap",
+                route_planner=planner,
+                preplanned_route_result=FakeResult(),
+            )
+        self.assertEqual("curobo", route[1])
+        self.assertTrue(np.allclose(route[0][-1], goal))
+
     def test_local_roadmap_candidates_are_bounded_and_scene_independent(self) -> None:
         """局部扩展只能在当前姿态附近移动，且不读取场景名称。"""
 
@@ -1325,6 +1618,27 @@ class WorkplaneCoverageTests(unittest.TestCase):
         )
         np.testing.assert_allclose(routes[1][1][0], parent)
         np.testing.assert_allclose(routes[1][1][-1], target)
+
+    def test_low_confidence_reacquisition_prefers_transit_over_direct(self) -> None:
+        """障碍新位置未确认时，先走安全中转，直达仅作最后备选。"""
+
+        model = SimpleNamespace(
+            jnt_range=np.tile(np.array([[-3.0, 3.0]], dtype=float), (6, 1))
+        )
+        current = robot_observation.HOME.copy()
+        target = current.copy()
+        target[0] += 0.30
+
+        routes = workspace_nbv._workspace_route_candidates(
+            model,
+            current,
+            target,
+            prefer_transit=True,
+        )
+
+        route_names = [name for name, _ in routes]
+        self.assertEqual("via_dynamic_high", route_names[0])
+        self.assertEqual("direct", route_names[-1])
 
     def test_target_fit_rejects_unknown_sliver_smaller_than_target(self) -> None:
         """A thin unseen strip must not keep the hidden-target search alive."""

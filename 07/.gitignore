@@ -13,3 +13,4 @@ MUJOCO_LOG.TXT
 .venv/
 .venv-gpu/
 recycle/
+backups/

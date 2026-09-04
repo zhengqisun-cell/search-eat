@@ -33,40 +33,7 @@ FACE_SPECS = (
 )
 
 
-def set_robot_only_state(mujoco, model, scratch, qpose: np.ndarray) -> None:
-    """Apply only robot joints to scratch data used by view planning.
-
-    输入 / Input:
-        Fresh/scratch ``MjData`` and a six-joint robot command.
-
-    输出 / Output:
-        Updated robot FK. Live free-joint object poses are never copied into
-        planner scratch state.
-        更新机器人 FK；不会把实时物体自由关节状态复制到规划器。
-
-    English contract / 英文契约:
-        Purpose: ``set_robot_only_state`` implements the set robot only state step.
-        Inputs: ``mujoco``, ``model``, ``scratch``, ``qpose``.
-        Output: Returns ``None``.
-        Flow: directly calls ``np.asarray(qpose, dtype=np.float64).reshape``, ``np.asarray``, ``min``, ``len``, ``mujoco.mj_forward``; contains 1 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``set_robot_only_state`` 实现`set``robot``only``state`步骤。
-        输入：``mujoco``、``model``、``scratch``、``qpose``。
-        输出：返回 ``None``。
-        流程：直接调用 ``np.asarray(qpose, dtype=np.float64).reshape``、``np.asarray``、``min``、``len``、``mujoco.mj_forward``；包含 1 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-
-    q = np.asarray(qpose, dtype=np.float64).reshape(-1)
-    nq = min(6, model.nq, len(q))
-    nu = min(6, model.nu, len(q))
-    scratch.qpos[:nq] = q[:nq]
-    if nu:
-        scratch.ctrl[:nu] = q[:nu]
-    scratch.qvel[:] = 0.0
-    mujoco.mj_forward(model, scratch)
+set_robot_only_state = robot_observation.set_robot_only_state
 
 
 @dataclass(frozen=True)

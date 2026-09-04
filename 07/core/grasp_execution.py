@@ -20,6 +20,7 @@ import numpy as np
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
 import graspnet_from_mujoco as bridge
+import point_cloud_overlay
 from graspnet_session import GraspNetSession, get_graspnet_session
 
 
@@ -251,32 +252,17 @@ def active_perceive_target(mujoco, model, data, args, viewer=None):
     all_points = []
     all_colors = []
     views = []
-    current_fused = None
-
-    def fused_points():
-        """Implement the module's fused points operation.
-
-        实现本模块的`fused`点云功能。
-
-        English contract / 英文契约:
-            Purpose: ``active_perceive_target.fused_points`` implements the fused points step.
-            Inputs: none.
-            Output: Returns explicit-path values shaped as: referenced runtime value.
-            Flow: directly calls no direct calls; contains 0 decision/iteration nodes.
-            Side effects: no direct external-state write was detected.
-
-        中文契约：
-            用途：``active_perceive_target.fused_points`` 实现`fused`点云步骤。
-            输入：无。
-            输出：返回显式路径产生的值，形式为：运行时引用值。
-            流程：直接调用 无直接调用；包含 0 个判断或循环节点。
-            副作用：未检测到直接外部状态写入。
-        """
-        return current_fused
+    latest_fused = point_cloud_overlay.LatestPointCloudProvider()
 
     for index, (name, q) in enumerate(qposes):
         print_stage("observe", {"view": name, "index": f"{index + 1}/{len(qposes)}"})
-        overlay = live_observe_overlay(mujoco, model, data, fused_points, "observe")
+        overlay = live_observe_overlay(
+            mujoco,
+            model,
+            data,
+            latest_fused.get,
+            "observe",
+        )
         if index == 0:
             data.qpos[:6] = q
             data.ctrl[:6] = q
@@ -306,14 +292,28 @@ def active_perceive_target(mujoco, model, data, args, viewer=None):
         if len(points):
             all_points.append(points)
             all_colors.append(colors)
-        current_fused = np.vstack(all_points) if all_points else None
+        latest_fused.update(np.vstack(all_points) if all_points else None)
         eval_shapes.sync_viewer(
             viewer,
             mujoco,
-            live_observe_overlay(mujoco, model, data, fused_points, "observe"),
+            live_observe_overlay(
+                mujoco,
+                model,
+                data,
+                latest_fused.get,
+                "observe",
+            ),
             data,
         )
-        print_stage("observe result", {"view": name, "points": len(points), "fused": 0 if current_fused is None else len(current_fused)})
+        fused = latest_fused.get()
+        print_stage(
+            "observe result",
+            {
+                "view": name,
+                "points": len(points),
+                "fused": 0 if fused is None else len(fused),
+            },
+        )
 
     points = np.vstack(all_points) if all_points else np.empty((0, 3), dtype=np.float64)
     colors = np.vstack(all_colors) if all_colors else np.empty((0, 3), dtype=np.float64)

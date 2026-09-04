@@ -49,6 +49,7 @@ def _coverage_state(
     views: int,
     accounted: frozenset[int] = frozenset(),
     search: frozenset[int] = frozenset(),
+    likely_occluders: tuple[tuple[str, int], ...] = (),
 ) -> SimpleNamespace:
     """Build the complete coverage-state surface used by the controller.
 
@@ -70,7 +71,7 @@ def _coverage_state(
         target_hypothesis_regions=1 if search else 0,
         unresolved_target_regions=1 if search else 0,
         unattributed_target_regions=1 if search else 0,
-        likely_occluders=(('clutter_00', 4),),
+        likely_occluders=likely_occluders,
         to_json=lambda: {
             "accounted_coverage_ratio": coverage,
             "free_space_coverage_ratio": coverage,
@@ -115,6 +116,403 @@ def _request() -> workspace_nbv_controller.WorkspaceNBVRequest:
 
 class WorkspaceNBVControllerTests(unittest.TestCase):
     """Verify the new module boundary without changing planner semantics."""
+
+    def test_shadow_geometry_status_requires_converged_blocker_obb(self) -> None:
+        """高阴影收益障碍的 OBB 未收敛时不得提前结束扫描。"""
+
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 12),),
+        )
+        with patch.object(
+            workspace_nbv_controller.active_view_planning,
+            "blocker_geometry_evidence",
+            return_value={
+                "available": True,
+                "sufficient": False,
+                "reason": "obb_not_converged",
+                "source_views": 2,
+                "angular_span_deg": 18.0,
+                "obb_converged": False,
+                "obb_surface_fit": True,
+                "obb_expansion_constrained": False,
+            },
+        ):
+            status = workspace_nbv_controller._shadow_blocker_geometry_status(
+                {"occupancies": {}},
+                coverage,
+            )
+
+        self.assertFalse(status["ready"])
+        self.assertEqual(["clutter_00"], status["unready_blockers"])
+        self.assertEqual("obb_not_converged", status["blockers"][0]["reason"])
+
+    def test_shadow_geometry_status_ignores_tiny_residual_shadow(self) -> None:
+        """微小残余阴影不应独占高收益障碍的 OBB 补扫预算。"""
+
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 20), ("clutter_02", 2)),
+        )
+        with patch.object(
+            workspace_nbv_controller.active_view_planning,
+            "blocker_geometry_evidence",
+            return_value={"available": True, "sufficient": True},
+        ) as evidence:
+            status = workspace_nbv_controller._shadow_blocker_geometry_status(
+                {"occupancies": {}},
+                coverage,
+            )
+
+        self.assertTrue(status["ready"])
+        evidence.assert_called_once_with({"occupancies": {}}, "clutter_00")
+
+    def test_nonconverged_supported_obb_is_only_refinement_fallback_eligible(
+        self,
+    ) -> None:
+        """三视角支持的最终 OBB 只能在补扫不可达后作为保守回退。"""
+
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 12),),
+        )
+        with patch.object(
+            workspace_nbv_controller.active_view_planning,
+            "blocker_geometry_evidence",
+            return_value={
+                "available": True,
+                "sufficient": False,
+                "reason": "obb_not_converged",
+                "source_views": 3,
+                "geometry_evidence_available": True,
+                "obb_converged": False,
+                "obb_surface_fit": True,
+                "obb_expansion_constrained": True,
+                "geometry_anomalous": False,
+                "raw_robust_extent_ratio": 1.05,
+            },
+        ):
+            status = workspace_nbv_controller._shadow_blocker_geometry_status(
+                {"occupancies": {}},
+                coverage,
+            )
+
+        self.assertFalse(status["ready"])
+        self.assertTrue(status["refinement_fallback_ready"])
+        self.assertEqual(
+            ["clutter_00"],
+            status["refinement_fallback_blockers"],
+        )
+
+    def test_unconstrained_obb_cannot_use_refinement_fallback(self) -> None:
+        """仍可向未知方向扩张的 OBB 即使补扫不可达也不能交接。"""
+
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 12),),
+        )
+        with patch.object(
+            workspace_nbv_controller.active_view_planning,
+            "blocker_geometry_evidence",
+            return_value={
+                "available": True,
+                "sufficient": False,
+                "reason": "obb_not_converged,obb_unconstrained_expansion:axis_1_max",
+                "source_views": 3,
+                "geometry_evidence_available": True,
+                "obb_converged": False,
+                "obb_surface_fit": True,
+                "obb_expansion_constrained": False,
+                "geometry_anomalous": False,
+                "raw_robust_extent_ratio": 1.05,
+            },
+        ):
+            status = workspace_nbv_controller._shadow_blocker_geometry_status(
+                {"occupancies": {}},
+                coverage,
+            )
+
+        self.assertFalse(status["refinement_fallback_ready"])
+
+    def test_geometry_progress_counts_new_blocker_view(self) -> None:
+        """新增障碍来源视角应算有效收益，避免被低收益恢复误删。"""
+
+        before = {
+            "blockers": [
+                {"blocker": "clutter_00", "source_views": 2, "sufficient": False}
+            ]
+        }
+        after = {
+            "blockers": [
+                {"blocker": "clutter_00", "source_views": 3, "sufficient": False}
+            ]
+        }
+
+        self.assertTrue(
+            workspace_nbv_controller._shadow_geometry_progress(before, after)
+        )
+
+    def test_geometry_refinement_uses_highest_shadow_safe_candidate(self) -> None:
+        """定向补扫应先检查最高阴影层，并复用共享安全路线。"""
+
+        runtime = _runtime()
+        runtime.mujoco = SimpleNamespace(
+            mjtObj=SimpleNamespace(mjOBJ_CAMERA=1),
+            mj_name2id=Mock(return_value=0),
+            MjData=Mock(
+                return_value=SimpleNamespace(
+                    cam_xpos=np.array([[0.2, 0.1, 0.2]], dtype=np.float64)
+                )
+            ),
+        )
+        state = workspace_nbv_controller._SurveyState(
+            [],
+            [],
+            {},
+            workspace_nbv.WorkspaceRoadmapMemory(),
+        )
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_01", 20), ("clutter_00", 8)),
+        )
+        geometry_candidate = SimpleNamespace(
+            name="nbv_blocker_refine_clutter_01_axis_0_side",
+            qpos=np.full(6, 0.1, dtype=np.float64),
+            camera_position=np.array([0.2, 0.1, 0.2]),
+            look_at=np.array([0.2, 0.0, 0.1]),
+            position_error=0.001,
+            angular_error=0.01,
+            angular_novelty=1.2,
+        )
+        route = SimpleNamespace(
+            available=True,
+            qposes=(geometry_candidate.qpos,),
+            mode="direct",
+            cost=0.2,
+            warnings=(),
+        )
+        session = SimpleNamespace(cache_stats={})
+        with (
+            patch.object(
+                workspace_nbv_controller.workspace_nbv.SafeCameraRoutePlanningSession,
+                "create",
+                return_value=session,
+            ),
+            patch.object(
+                workspace_nbv_controller.active_view_planning,
+                "blocker_geometry_refinement_candidates",
+                return_value=[geometry_candidate],
+            ) as generate,
+            patch.object(
+                workspace_nbv_controller.workspace_nbv,
+                "plan_safe_camera_route",
+                return_value=route,
+            ) as plan_route,
+            patch.object(
+                workspace_nbv_controller.active_view_planning,
+                "set_robot_only_state",
+            ),
+        ):
+            decision = workspace_nbv_controller._plan_shadow_geometry_view(
+                runtime,
+                state,
+                {},
+                coverage,
+                {
+                    "unready_blockers": ["clutter_01", "clutter_00"],
+                },
+            )
+
+        self.assertEqual(
+            "nbv_blocker_refine_clutter_01_axis_0_side",
+            decision.selected.name,
+        )
+        self.assertEqual("blocker_geometry:clutter_01", decision.selected.frontier_id)
+        self.assertEqual("clutter_01", generate.call_args.args[4])
+        plan_route.assert_called_once()
+
+    def test_unavailable_geometry_refinement_uses_shared_backtrack(self) -> None:
+        """障碍补扫候选耗尽时必须先复用路线图回退，不得直接结束。"""
+
+        runtime = _runtime()
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 20),),
+        )
+        unavailable = workspace_nbv.WorkspaceViewDecision(
+            selected=None,
+            candidates=(),
+            rejected=(),
+            planning_time_s=0.01,
+            stop_reason="no_safe_shadow_geometry_refinement_view",
+        )
+        geometry_status = {
+            "ready": False,
+            "reason": "shadow_blocker_geometry_unresolved",
+            "blockers": [],
+            "unready_blockers": ["clutter_00"],
+            "selection": {},
+        }
+        gate = SimpleNamespace(
+            ready_for_physical_action=False,
+            full_coverage_met=False,
+            semantic_target_ready=False,
+            semantic_shadow_ready=False,
+            reason="blocker_geometry_unresolved",
+        )
+        with (
+            patch.object(
+                workspace_nbv_controller.clutter_perception,
+                "merge_views",
+                return_value={},
+            ),
+            patch.object(
+                workspace_nbv_controller.workspace_nbv,
+                "build_workspace_coverage",
+                return_value=coverage,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_shadow_blocker_geometry_status",
+                return_value=geometry_status,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_plan_shadow_geometry_view",
+                return_value=unavailable,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_record_unavailable_candidate",
+                return_value=False,
+            ) as recover,
+            patch.object(
+                workspace_nbv_controller.nbv_policy,
+                "evaluate_workspace_survey",
+                return_value=gate,
+            ),
+        ):
+            workspace_nbv_controller.run_workspace_survey(runtime, _request())
+
+        recover.assert_called_once()
+
+    def test_supported_geometry_hands_off_only_after_refinement_route_exhaustion(
+        self,
+    ) -> None:
+        """补扫不可达时，受支持保守 OBB 应交接且不执行无效回溯。"""
+
+        runtime = _runtime()
+        coverage = _coverage_state(
+            coverage=0.82,
+            views=3,
+            likely_occluders=(("clutter_00", 20),),
+        )
+        unavailable = workspace_nbv.WorkspaceViewDecision(
+            selected=None,
+            candidates=(),
+            rejected=(),
+            planning_time_s=0.01,
+            stop_reason="no_safe_shadow_geometry_refinement_view",
+        )
+        geometry_status = {
+            "ready": False,
+            "reason": "shadow_blocker_geometry_unresolved",
+            "blockers": [],
+            "unready_blockers": ["clutter_00"],
+            "refinement_fallback_ready": True,
+            "refinement_fallback_blockers": ["clutter_00"],
+            "selection": {},
+        }
+
+        def finalize(_runtime, _request, state, **_kwargs):
+            """Expose the controller stop reason / 暴露控制器停止原因。"""
+
+            return {"stop_reason": state.stop_reason}
+
+        with (
+            patch.object(
+                workspace_nbv_controller.clutter_perception,
+                "merge_views",
+                return_value={},
+            ),
+            patch.object(
+                workspace_nbv_controller.workspace_nbv,
+                "build_workspace_coverage",
+                return_value=coverage,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_shadow_blocker_geometry_status",
+                return_value=geometry_status,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_plan_shadow_geometry_view",
+                return_value=unavailable,
+            ),
+            patch.object(
+                workspace_nbv_controller,
+                "_record_unavailable_candidate",
+                return_value=False,
+            ) as recover,
+            patch.object(
+                workspace_nbv_controller,
+                "_finalize_survey",
+                side_effect=finalize,
+            ),
+        ):
+            result = workspace_nbv_controller.run_workspace_survey(
+                runtime,
+                _request(),
+            )
+
+        self.assertEqual(
+            "supported_geometry_after_refinement_exhausted",
+            result["stop_reason"],
+        )
+        recover.assert_not_called()
+
+    def test_route_planner_lifecycle_stays_outside_workflow(self) -> None:
+        """路线器创建、统计和关闭应由 NBV 控制边界统一管理。"""
+
+        self.assertIsNone(
+            workspace_nbv_controller.build_route_planner("safe_roadmap")
+        )
+        fake = SimpleNamespace(
+            to_json=Mock(return_value={"name": "fake", "requests": 2}),
+            close=Mock(),
+        )
+        self.assertEqual(
+            {"name": "fake", "requests": 2},
+            workspace_nbv_controller.route_planner_summary(
+                fake,
+                default_name="safe_roadmap",
+            ),
+        )
+        workspace_nbv_controller.close_route_planner(fake)
+        fake.close.assert_called_once_with()
+
+    def test_curobo_route_planner_is_loaded_lazily(self) -> None:
+        """只有显式选择 cuRobo 时才加载其独立适配器。"""
+
+        fake_planner = object()
+        fake_module = SimpleNamespace(
+            CuroboNBVRoutePlanner=Mock(return_value=fake_planner)
+        )
+        with patch.object(
+            workspace_nbv_controller.importlib,
+            "import_module",
+            return_value=fake_module,
+        ) as importer:
+            planner = workspace_nbv_controller.build_route_planner("curobo")
+        self.assertIs(fake_planner, planner)
+        importer.assert_called_once_with("curobo_nbv_route")
 
     def test_ready_initial_scan_skips_planner_and_motion(self) -> None:
         """已有足够覆盖时应直接交接，不生成候选，也不移动机器人。"""
@@ -209,11 +607,11 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
         planner.assert_not_called()
         self.assertTrue(result["coverage_met"])
 
-    def test_narrow_fov_uses_eight_view_budget(self) -> None:
-        """D435 类窄视场可用 8 次视角预算，宽视场仍保持 6 次。"""
+    def test_narrow_fov_uses_twelve_view_budget(self) -> None:
+        """D435 类窄视场可用 12 次视角预算，宽视场仍保持 6 次。"""
 
         self.assertEqual(
-            8,
+            12,
             workspace_nbv_controller._workspace_view_budget(58.0),
         )
         self.assertEqual(
@@ -222,7 +620,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
         )
 
     def test_cli_request_can_raise_but_not_lower_workspace_view_budget(self) -> None:
-        """CLI 可把 D435 扫描上调到 12，默认与较小值仍保持 8。"""
+        """CLI 只能提高 D435 的 12 次默认预算，不能通过小值降低。"""
 
         self.assertEqual(
             12,
@@ -232,7 +630,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            8,
+            12,
             workspace_nbv_controller._workspace_view_budget(
                 58.0,
                 requested_views=4,
@@ -381,6 +779,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
 
         self.assertEqual({1, 2, 3, 4, 5}, merged["accounted_workspace_cells"])
         self.assertEqual(("home", "nbv_1", "nbv_2"), merged["persistent_coverage_view_names"])
+        self.assertEqual(tuple(runtime.view_outputs), merged["_raw_view_outputs"])
 
     def test_selected_view_is_captured_and_returns_over_verified_edge(self) -> None:
         """成功候选必须采集、计入收益，并沿成功边回到扫描根节点。"""
@@ -461,7 +860,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
                 _request(),
             )
 
-        runtime.capture_candidate.assert_called_once_with(candidate, 1, 9)
+        runtime.capture_candidate.assert_called_once_with(candidate, 1, 13)
         # Successful handoff remains at the latest verified view. Backtracking
         # is reserved for exhausted/low-gain branches, not normal completion.
         # 成功交接停在最新安全视角；只有死路或低收益分支才执行回退。

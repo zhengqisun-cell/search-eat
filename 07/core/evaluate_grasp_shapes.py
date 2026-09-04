@@ -3010,32 +3010,6 @@ class _GraspExecutionAudit:
         """
         return [dict(self.peak_motion[body_id]) for body_id in sorted(self.peak_motion)]
 
-    @staticmethod
-    def _contact_penetration(label: str) -> float:
-        """Implement the module's contact penetration operation.
-
-        实现本模块的接触`penetration`功能。
-
-        English contract / 英文契约:
-            Purpose: ``_GraspExecutionAudit._contact_penetration`` implements the contact penetration step.
-            Inputs: ``label``.
-            Output: Returns ``float``.
-            Flow: directly calls ``float``, ``str(label).rsplit``, ``str``, ``max``; contains 1 decision/iteration nodes.
-            Side effects: no direct external-state write was detected.
-
-        中文契约：
-            用途：``_GraspExecutionAudit._contact_penetration`` 实现接触`penetration`步骤。
-            输入：``label``。
-            输出：返回 ``float``。
-            流程：直接调用 ``float``、``str(label).rsplit``、``str``、``max``；包含 1 个判断或循环节点。
-            副作用：未检测到直接外部状态写入。
-        """
-        try:
-            dist = float(str(label).rsplit(" dist=", 1)[1])
-        except (IndexError, ValueError):
-            return float("inf")
-        return max(0.0, -dist)
-
     def guard(self, stage: str) -> dict[str, object] | None:
         """Implement the module's guard operation.
 
@@ -3072,12 +3046,14 @@ class _GraspExecutionAudit:
         hard_contacts = [
             contact
             for contact in clutter_contacts
-            if self._contact_penetration(contact) > max(0.0, self.max_penetration)
+            if observed_path_safety.contact_penetration(contact)
+            > max(0.0, self.max_penetration)
         ]
         self.tolerated_contacts.extend(
             contact
             for contact in clutter_contacts
-            if self._contact_penetration(contact) <= max(0.0, self.max_penetration)
+            if observed_path_safety.contact_penetration(contact)
+            <= max(0.0, self.max_penetration)
             and contact not in self.tolerated_contacts
         )
         return {"kind": "clutter", "contacts": hard_contacts} if hard_contacts else None
