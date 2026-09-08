@@ -1,6 +1,6 @@
 # Workflow Health Refactor Report / 工作流健康重构报告
 
-Date / 日期：2026-09-04
+Date / 日期：2026-09-04 (updated / 更新：2026-09-08)
 
 ## 1. Goal / 目标
 
@@ -33,6 +33,7 @@ main.py
           -> workflow_cli.py     CLI and parsed parameters / 参数接口
           -> scene_runtime.py    scene and runtime geometry / 场景运行时
           -> observation_cycle.py RGB-D belief update / 观测与 belief 更新
+              -> clutter_perception.py append-only fusion cache / 追加式融合缓存
           -> task_logic.py       evidence and authorization / 证据与授权
           -> clear_workflow.py   one clear operation / 单次清障
           -> grasp_workflow.py   grasp selection and attempt / 抓取流程
@@ -44,6 +45,7 @@ main.py
 | `workflow.py` | Public imports and compatibility calls / 公共导入与兼容调用 | Stable wrappers and `run` alias / 稳定包装器和 `run` 别名 | Any task algorithm / 任何任务算法 |
 | `task_runtime.py` | `argv`, module interfaces / 参数和模块接口 | One complete episode result / 完整回合结果 | Perception, clear, or grasp algorithms / 具体算法 |
 | `observation_cycle.py` | Robot state and observation requests / 机器人状态与观测请求 | Fused RGB-D belief / 融合 RGB-D belief | Physical clear commits / 物理清障提交 |
+| `clutter_perception.py` | Successful RGB-D view outputs / 成功采集的 RGB-D 视角 | Cached fused cloud, OBBs, occupancy, and platform / 缓存的融合点云、OBB、占用和平台 | View planning or safety decisions / 视角规划或安全决策 |
 | `task_logic.py` | Frozen evidence and pending transaction / 冻结证据与待验证事务 | Readiness and directives / 就绪状态与指令 | Motion or image capture / 运动或采图 |
 | `clear_workflow.py` | Fresh blocker/target geometry / 新鲜障碍和目标几何 | One clear result / 单次清障结果 | Global stage and epoch ownership / 全局阶段与 epoch |
 | `grasp_workflow.py` | Target cloud and grasp candidates / 目标点云和抓取候选 | Ranked attempt or rejection / 候选执行或拒绝 | Grasp authorization / 抓取授权 |
@@ -69,20 +71,23 @@ recycle material are excluded.
 | Metric / 指标 | Before / 修改前 | After / 修改后 | Change / 变化 |
 |---|---:|---:|---:|
 | Active Python files / 活跃 Python 文件 | 33 | 41 | +8 focused modules / +8 个专用模块 |
-| Active Python lines / 活跃 Python 行 | 57,750 | 58,611 | +861 net / 净增 861 |
-| Function definitions / 函数定义 | 833 | 841 | +8 interface functions / +8 个接口函数 |
-| `workflow.py` lines / 行数 | 10,805 | 365 | -10,440 (-96.62%) |
+| Active Python lines / 活跃 Python 行 | 57,750 | 58,696 | +946 net / 净增 946 |
+| Function definitions / 函数定义 | 833 | 843 | +10 interface/cache functions / +10 个接口与缓存函数 |
+| `workflow.py` lines / 行数 | 10,805 | 367 | -10,438 (-96.60%) |
 | `workflow.py` top-level functions / 顶层函数 | 90 | 8 | -82 local definitions |
 
-Line-based source comparison reports 11,631 inserted and 10,770 deleted lines.
-Most of those lines are relocation, not new or removed behaviour. The eight new
-modules contain 11,294 lines in total, including bilingual contracts and explicit
-dependency records. The active production tree therefore grows by only 861
-lines while the root workflow shrinks by 10,440 lines.
+The eight focused workflow modules now contain 11,298 lines. Most of that code
+was relocated from the former root workflow rather than newly invented. Across
+the active production tree, the net change is +946 lines while `workflow.py`
+itself loses 10,438 lines. Excluding this report, the 2026-09-08 cache follow-up
+changes five tracked files by +141/-7 lines: production code grows by 85 lines,
+and tests and structure documentation account for the remaining net 49 lines.
 
-逐行源码比较显示新增 11,629 行、删除 10,767 行，其中大部分是代码迁移，
-不能当成功能新增或删除。8 个新模块共 11,297 行，其中包含双语契约和显式
-依赖记录。因此生产代码总量只净增 861 行，而根 `workflow.py` 减少 10,440 行。
+8 个专用工作流模块目前共 11,298 行，其中绝大多数来自旧根工作流的迁移，
+并非新造逻辑。整个活跃生产代码净增 946 行，而 `workflow.py` 本身减少
+10,438 行。除本报告外，2026-09-08 的缓存后续改动涉及 5 个受跟踪文件，共
+新增 141 行、删除 7 行；生产代码净增 85 行，其余净增 49 行来自测试和结构
+文档。
 
 ## 5. Duplicate Removal / 重复实现清理
 
@@ -121,21 +126,25 @@ contract.
 
 Baseline / 基线：`559 passed, 9 subtests passed`。
 
-Final / 最终：`562 passed, 9 subtests passed`。The three added tests protect
-the facade boundary, canonical helper ownership, and extracted context-manager
-contract. An AST documentation audit also confirmed bilingual docstrings on all
-128 functions in the eight new modules. / 新增 3 项测试分别保护公共外观边界、
-标准辅助函数所有权和迁移后的上下文管理器契约；AST 文档审计确认 8 个新模块
-中的 128 个函数均有双语 docstring。
+Initial refactor / 首轮重构：`562 passed, 9 subtests passed`。The three added
+tests protect the facade boundary, canonical helper ownership, and extracted
+context-manager contract. An AST documentation audit also confirmed bilingual
+docstrings on all 128 functions in the eight new modules. / 新增 3 项测试分别保护
+公共外观边界、标准辅助函数所有权和迁移后的上下文管理器契约；AST 文档审计
+确认 8 个新模块中的 128 个函数均有双语 docstring。
 
-## 7. Scenario Regression / 多场景回归
+Current / 当前：`564 passed, 9 subtests passed`。The two additional tests lock
+the observation-fusion cache invalidation and controller reuse contracts. /
+新增 2 项测试锁定观测融合缓存的失效条件以及控制器复用契约。
 
-All runs use the same current production code and fixed runtime seed. Recording
-was disabled so rendering could not affect the controller. Generated JSON files
-are local evidence and are not committed.
+## 7. Initial Scenario Regression / 首轮多场景回归
 
-所有运行使用同一份当前生产代码和固定运行时种子。测试不录像，避免渲染影响
-控制；生成的 JSON 只作为本地证据，不提交到 Git。
+These runs were recorded with the 2026-09-04 refactor state and a fixed runtime
+seed. Recording was disabled so rendering could not affect the controller.
+Generated JSON files are local evidence and are not committed.
+
+这些结果来自 2026-09-04 的首轮重构状态，并使用固定运行时种子。测试不录像，
+避免渲染影响控制；生成的 JSON 只作为本地证据，不提交到 Git。
 
 | Scene / 场景 | Outcome / 结果 | Time / 耗时 | Actions / 动作 | Safety evidence / 安全证据 |
 |---|---|---:|---|---|
@@ -170,8 +179,13 @@ PYTHONDONTWRITEBYTECODE=1 .venv-gpu/bin/python -m pytest -q
 
 # Syntax and repository checks / 语法与仓库检查
 .venv-gpu/bin/python -m compileall -q workflow.py core tests
-git diff --check
+git diff --check -- core docs/PROJECT_STRUCTURE.md \
+  docs/WORKFLOW_HEALTH_REFACTOR_20260904.md tests/test_workspace_nbv_controller.py
 ```
+
+The unrelated user-owned `docs/paper/experimental_setup.tex` working-tree edit
+is excluded from the scoped check and from this commit. / 用户自行修改且与本轮
+无关的 `docs/paper/experimental_setup.tex` 不参与该范围检查，也不会进入本次提交。
 
 ## 9. Remaining Work / 后续问题
 
@@ -183,3 +197,70 @@ git diff --check
    完成证据与清障规划入口，但不削弱动作前监督器授权。
 3. Reduce NBV and constrained-route planning time as a separate measured change.
    / 将 NBV 与受约束路线规划耗时作为独立、可测量的后续优化。
+
+## 10. Observation Fusion Cache Follow-up / 观测融合缓存后续优化
+
+### 10.1 Change and ownership / 改动与所有权
+
+`ViewFusionCache` now belongs to one observation cycle. A successful camera
+capture appends one immutable view and invalidates the cache. Repeated belief
+reads reuse the fused target cloud, obstacle OBBs, occupancy, and observed
+platform until another view is appended. Each caller receives a fresh top-level
+dictionary, so phase-local metadata cannot modify the cached result.
+
+`ViewFusionCache` 现在由单次观测周期独占。每次相机成功采图后只追加一个不可变
+视角并令缓存失效；在下一视角追加前，重复读取信念会复用已经融合的目标点云、
+障碍 OBB、占用和已观测平台。每个调用方都会得到新的顶层字典，因此阶段局部
+元数据不会污染缓存结果。
+
+The cache does not store or bypass NBV ranking, IK, route collision checks,
+control execution, safety gates, or stopping decisions. It only removes repeated
+calls to the same deterministic point-cloud fusion operation.
+
+缓存不保存、也不绕过 NBV 排序、IK、路线碰撞检查、控制执行、安全门控或停止
+决策；它只消除对同一批点云反复执行完全相同融合运算的浪费。
+
+Rollback snapshot / 回退快照：
+`backups/observation_fusion_cache_20260908_075836/`。The directory contains the
+original files, SHA256 checksums, baseline results, and restore instructions and
+is intentionally excluded from Git. / 目录中包含原文件、SHA256、基线结果和
+恢复说明，并有意排除在 Git 提交之外。
+
+### 10.2 Strict A/B evidence / 严格 A/B 证据
+
+The old commit and current tree were run with the same scene, command,
+`PYTHONHASHSEED=0`, runtime `--seed 0`, EGL headless execution, `dynamic_only`,
+`safe_roadmap`, and 12 active-view attempts. Recording and GraspNet were
+disabled. / 旧提交与当前代码使用相同场景、命令、`PYTHONHASHSEED=0`、运行时
+`--seed 0`、EGL 无头模式、`dynamic_only`、`safe_roadmap` 和 12 次主动视角
+预算；录像与 GraspNet 均关闭。
+
+| Run / 测试 | Old / 旧版 | New / 新版 | Behaviour check / 行为核对 |
+|---|---:|---:|---|
+| Dual survey total / 双障碍普查总耗时 | 79.96 s | 79.46 s | same 6 views and 96.1% accounted coverage / 同为 6 个视角和 96.1% 已解释覆盖率 |
+| Partial full task total / 部分遮挡完整任务 | 165.34 s | 160.91 s | same views, +Y root push, 62 mm motion, and `grasp_ready` (已满足抓取条件) |
+| Partial perception / 部分遮挡感知阶段 | 137.05 s | 132.74 s | same final belief, 3.1% faster / 最终信念相同，提速 3.1% |
+| Dual full task / 双障碍全遮挡任务 | 129.26 s | 129.13 s | same `blocker_geometry_refinement_required` (障碍几何补扫后仍不足) and no push / 同一保守结果且均未推动 |
+
+The partial task's selected view sequence and push signature are identical down
+to blocker, edge, contact mode, direction, status, and measured displacement.
+The dual-full failure is therefore a frozen policy limitation, not a cache
+regression. / 部分遮挡任务的视角序列以及障碍、边、接触模式、方向、状态和实测
+位移均完全一致。双障碍全遮挡失败因此是冻结策略本身的限制，并非缓存回归。
+
+### 10.3 Current multi-scene regression / 当前多场景回归
+
+| Scene / 场景 | Result / 结果 | Time / 耗时 | Safety / 安全结果 |
+|---|---|---:|---|
+| `single_cube` | `grasp_ready` (已满足抓取条件) | 29.87 s | 0 physical actions, no contact or object motion / 0 次物理动作，无接触或物体移动 |
+| `partial_occlusion` | `grasp_ready` (已满足抓取条件) | 160.91 s | 1 verified push, no unplanned motion / 1 次已验证推动，无计划外移动 |
+| `dual_full_occlusion` | `blocker_geometry_refinement_required` (障碍几何补扫后仍不足) | 129.13 s | conservative stop before contact / 接触前保守停止 |
+| `distributed_triple_clutter00_occlusion` | `dynamic_coverage_unreachable` (安全动态视角耗尽但平台边界或未归属区域仍未闭合) | 263.17 s | 0 physical actions, no contact or object motion / 0 次物理动作，无接触或物体移动 |
+
+The triple scene reached 82.7% accounted coverage but did not close the observed
+platform boundary. Some backtracking rounds audited about 1,900-2,200 candidate
+routes, with individual planning calls taking up to 32.18 s. This remains the
+largest measured runtime hotspot; the fusion cache intentionally leaves those
+safety checks intact. / 三障碍场景达到 82.7% 已解释覆盖率，但观测平台边界尚未
+闭合。部分回溯轮次审计约 1,900-2,200 条候选路线，单次规划调用最高耗时
+32.18 s。这仍是当前最大的实测耗时热点；融合缓存有意保留了这些安全检查。

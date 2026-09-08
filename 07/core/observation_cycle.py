@@ -608,11 +608,14 @@ def perceive_easy_scene(
         or stationary_prior_scan
         or {}
     )
-    view_outputs: list[dict[str, object]] = list(
-        refinement_source_scan.get("_raw_view_outputs", ())
-        if (refinement_only or stationary_prior_scan is not None)
-        else ()
+    fusion_cache = clutter_perception.ViewFusionCache(
+        list(
+            refinement_source_scan.get("_raw_view_outputs", ())
+            if (refinement_only or stationary_prior_scan is not None)
+            else ()
+        )
     )
+    view_outputs = fusion_cache.view_outputs
 
     def merge_current_views() -> dict[str, object]:
         """Fuse current RGB-D geometry and overlay persistent coverage only.
@@ -620,7 +623,7 @@ def perceive_easy_scene(
         输出仍只含本轮障碍点云和 OBB；历史记忆只补充已验证工作台网格。
         """
 
-        merged = clutter_perception.merge_views(view_outputs)
+        merged = fusion_cache.merged()
         if coverage_memory is not None:
             merged = coverage_memory.apply_to_scan(merged)
         return merged
@@ -1029,7 +1032,7 @@ def perceive_easy_scene(
             data.cam_xpos[camera_id],
             dtype=np.float64,
         ).copy()
-        view_outputs.append(out)
+        fusion_cache.append(out)
         visited_qposes.append(measured_view_qpose.copy())
         merged = merge_current_views()
         latest_fused.update(
@@ -1948,6 +1951,7 @@ def perceive_easy_scene(
                 dict(fields),
             ),
             coverage_memory=coverage_memory,
+            fusion_cache=fusion_cache,
             route_planner=getattr(args, "_nbv_route_planner_adapter", None),
         )
         request = workspace_nbv_controller.WorkspaceNBVRequest(

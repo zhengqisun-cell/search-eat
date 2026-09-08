@@ -72,6 +72,12 @@ results. Internal planning does not consume MuJoCo object pose truth.
   不反馈给规划。
 - `config.py`: shared physical, perception, planning, and execution constants.
 - `rgbd_perception.py`, `clutter_perception.py`: RGB-D rendering and scan fusion.
+  One append-only `ViewFusionCache` recomputes target, obstacle OBB, occupancy,
+  and platform evidence only after a successful new capture; repeated NBV route
+  checks receive fresh top-level dictionaries from the same cached snapshot. /
+  一次观测会话使用一个追加式 `ViewFusionCache`，仅在成功采集新视角后重算
+  目标、障碍 OBB、占用和平台证据；重复 NBV 路线检查从同一缓存快照取得新的
+  顶层字典。
 - `point_cloud_overlay.py`: event-driven XY/XZ visualization of accumulated
   target, per-geom blocker, and platform observations. It rebuilds only after
   successful scans and never feeds display data back into planning. /

@@ -143,6 +143,10 @@ class WorkspaceNBVRuntime:
         capture_candidate: execute and capture one selected endpoint.
         mark_view_failed: suppress one failed name and optional qpose.
         log_stage: emit the existing structured stage log.
+        fusion_cache: optional observation-session cache. When present, repeated
+            route checks reuse fusion until ``capture_candidate`` appends a view.
+        ``fusion_cache``：可选的观测会话缓存；候选采集新视角前，重复路线
+            检查复用同一融合结果。
 
     Output / 输出:
         Mutable runtime adapter.  The controller updates only through the
@@ -161,6 +165,7 @@ class WorkspaceNBVRuntime:
     mark_view_failed: MarkViewFailed
     log_stage: StageLogger
     coverage_memory: workspace_nbv.WorkspaceCoverageMemory | None = None
+    fusion_cache: clutter_perception.ViewFusionCache | None = None
     route_planner: Any = None
 
 
@@ -757,7 +762,11 @@ def _merged_scan(
     输入：运行时视角列表和场景 epoch。输出：本轮新生成的融合扫描字典。
     """
 
-    scan = clutter_perception.merge_views(runtime.view_outputs)
+    scan = (
+        runtime.fusion_cache.merged()
+        if runtime.fusion_cache is not None
+        else clutter_perception.merge_views(runtime.view_outputs)
+    )
     if runtime.coverage_memory is not None:
         scan = runtime.coverage_memory.apply_to_scan(scan)
     # OBB convergence compares the newest observation with earlier per-view

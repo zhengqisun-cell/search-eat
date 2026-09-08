@@ -26,6 +26,7 @@ if str(CORE_DIR) not in sys.path:
 
 import workspace_nbv
 import workspace_nbv_controller
+import clutter_perception
 import config as cfg
 from observed_platform import PlatformViewEvidence
 
@@ -116,6 +117,48 @@ def _request() -> workspace_nbv_controller.WorkspaceNBVRequest:
 
 class WorkspaceNBVControllerTests(unittest.TestCase):
     """Verify the new module boundary without changing planner semantics."""
+
+    def test_view_fusion_cache_recomputes_only_after_append(self) -> None:
+        """同一批视角只融合一次，新增视角后恰好重算一次。"""
+
+        views = [{"name": "home"}]
+        cache = clutter_perception.ViewFusionCache(views)
+        with patch.object(
+            clutter_perception,
+            "merge_views",
+            side_effect=lambda items: {"view_count": len(items)},
+        ) as merge:
+            first = cache.merged()
+            first["phase_local"] = True
+            second = cache.merged()
+            cache.append({"name": "nbv_0"})
+            third = cache.merged()
+
+        self.assertEqual(2, merge.call_count)
+        self.assertEqual({"view_count": 1}, second)
+        self.assertEqual({"view_count": 2}, third)
+        self.assertEqual(2, cache.recomputations)
+        self.assertEqual(1, cache.cache_hits)
+
+    def test_controller_merged_scan_reuses_observation_cache(self) -> None:
+        """控制器重复读取同一观测时不得重新构建占用和 OBB。"""
+
+        runtime = _runtime()
+        runtime.fusion_cache = clutter_perception.ViewFusionCache(
+            runtime.view_outputs
+        )
+        request = _request()
+        with patch.object(
+            clutter_perception,
+            "merge_views",
+            return_value={"occupancies": {}},
+        ) as merge:
+            first = workspace_nbv_controller._merged_scan(runtime, request)
+            second = workspace_nbv_controller._merged_scan(runtime, request)
+
+        self.assertEqual(1, merge.call_count)
+        self.assertEqual(request.scene_epoch, first["scene_epoch"])
+        self.assertEqual(request.scene_epoch, second["scene_epoch"])
 
     def test_shadow_geometry_status_requires_converged_blocker_obb(self) -> None:
         """高阴影收益障碍的 OBB 未收敛时不得提前结束扫描。"""
