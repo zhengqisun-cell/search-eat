@@ -88,6 +88,10 @@ results. Internal planning does not consume MuJoCo object pose truth.
   rank online camera candidates, and plan checked routes. It is a pure planner:
   it does not execute motion or capture images. / 根据观测构建工作区覆盖与
   frontier，生成、排序在线相机候选并规划受检路线；只规划，不执行运动或采图。
+  `SafeCameraRoutePlanningSession` reuses pure IK, FK, visibility, point-index,
+  and route-edge audits only for the exact same scan and coverage objects. /
+  `SafeCameraRoutePlanningSession` 只在扫描与覆盖对象完全相同时复用纯 IK、
+  FK、可见性、点索引和路线边审计。
   `WorkspaceCoverageMemory` persists only explained workplane cells across a
   clear action; moved-object swept cells are invalidated, while point clouds,
   occupancy, and OBB geometry remain scene-local. / 覆盖记忆只跨清障动作
@@ -99,6 +103,10 @@ results. Internal planning does not consume MuJoCo object pose truth.
   and returns the scan-to-clearing audit. / 工作空间扫描闭环控制器；唯一公开
   入口逐视角规划，通过工作流适配器执行运动与采图，核算真实 RGB-D 收益，
   沿已验证路线回退，并返回扫描到清障的交接审计。
+  One observation-versioned belief snapshot survives no-capture backtracking;
+  every successful RGB-D capture invalidates both that snapshot and its
+  planning session before another decision. / 一份按观测版本管理的信念快照可
+  跨无采图回溯复用；每次成功采图都会在下一决策前令快照及规划会话失效。
 - `nbv_policy.py`: the sole production `safe_roadmap` phase policy plus the
   scan-to-clearing semantic gate. It consumes fused observation evidence and
   never executes robot motion. / 唯一主流程 `safe_roadmap` 阶段策略，

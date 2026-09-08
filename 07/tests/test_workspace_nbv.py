@@ -78,6 +78,20 @@ class WorkplaneCoverageTests(unittest.TestCase):
             )
             self.assertIs(session.edge_check_cache, call.kwargs["edge_check_cache"])
             self.assertIs(session.cache_stats, call.kwargs["cache_stats"])
+        session.ik_cache[(0.0,)] = (np.zeros(6), 0.0, 0.0)
+        session.visibility_cache[(0.0,)] = (
+            np.zeros(3),
+            np.eye(3),
+            (None,),
+            frozenset({1}),
+        )
+        session.cache_stats.update({"ik": 2, "visibility": 3, "route_edge": 4})
+        evidence = session.to_json()
+        self.assertEqual(1, evidence["ik_cache_entries"])
+        self.assertEqual(1, evidence["visibility_cache_entries"])
+        self.assertEqual(2, evidence["ik_cache_hits"])
+        self.assertEqual(3, evidence["visibility_cache_hits"])
+        self.assertEqual(4, evidence["edge_cache_hits"])
 
     def test_safe_camera_route_session_rejects_new_observation(self) -> None:
         """新 RGB-D 字典不得误用上一轮路线检查结果。"""

@@ -71,23 +71,33 @@ recycle material are excluded.
 | Metric / 指标 | Before / 修改前 | After / 修改后 | Change / 变化 |
 |---|---:|---:|---:|
 | Active Python files / 活跃 Python 文件 | 33 | 41 | +8 focused modules / +8 个专用模块 |
-| Active Python lines / 活跃 Python 行 | 57,750 | 58,696 | +946 net / 净增 946 |
-| Function definitions / 函数定义 | 833 | 843 | +10 interface/cache functions / +10 个接口与缓存函数 |
+| Active Python lines / 活跃 Python 行 | 57,750 | 58,904 | +1,154 net / 净增 1,154 |
+| Function definitions / 函数定义 | 833 | 847 | +14 interface/cache functions / +14 个接口与缓存函数 |
 | `workflow.py` lines / 行数 | 10,805 | 367 | -10,438 (-96.60%) |
 | `workflow.py` top-level functions / 顶层函数 | 90 | 8 | -82 local definitions |
 
 The eight focused workflow modules now contain 11,298 lines. Most of that code
 was relocated from the former root workflow rather than newly invented. Across
-the active production tree, the net change is +946 lines while `workflow.py`
+the active production tree, the net change is +1,154 lines while `workflow.py`
 itself loses 10,438 lines. Excluding this report, the 2026-09-08 cache follow-up
 changes five tracked files by +141/-7 lines: production code grows by 85 lines,
 and tests and structure documentation account for the remaining net 49 lines.
+The later observation-session optimization changes two production modules by
++261/-53 lines and two test modules by +95/-2 lines before documentation.
 
 8 个专用工作流模块目前共 11,298 行，其中绝大多数来自旧根工作流的迁移，
-并非新造逻辑。整个活跃生产代码净增 946 行，而 `workflow.py` 本身减少
+并非新造逻辑。整个活跃生产代码净增 1,154 行，而 `workflow.py` 本身减少
 10,438 行。除本报告外，2026-09-08 的缓存后续改动涉及 5 个受跟踪文件，共
 新增 141 行、删除 7 行；生产代码净增 85 行，其余净增 49 行来自测试和结构
-文档。
+文档。之后的观测会话优化在补写文档前涉及 2 个生产模块（+261/-53）和
+2 个测试模块（+95/-2）。
+
+The 10,438-line reduction in `workflow.py` is a structural relocation, not a
+claim that 10,438 lines of task behavior were deleted. Confirmed permanent
+removal is reported separately below: seven duplicate function bodies across
+four behavior families. / `workflow.py` 减少 10,438 行主要表示结构迁移，并非
+删除了 10,438 行任务行为。可确认的永久删除单独统计如下：4 组功能中的
+7 个重复函数体。
 
 ## 5. Duplicate Removal / 重复实现清理
 
@@ -133,9 +143,11 @@ docstrings on all 128 functions in the eight new modules. / 新增 3 项测试�
 公共外观边界、标准辅助函数所有权和迁移后的上下文管理器契约；AST 文档审计
 确认 8 个新模块中的 128 个函数均有双语 docstring。
 
-Current / 当前：`564 passed, 9 subtests passed`。The two additional tests lock
-the observation-fusion cache invalidation and controller reuse contracts. /
-新增 2 项测试锁定观测融合缓存的失效条件以及控制器复用契约。
+Current / 当前：`565 passed, 9 subtests passed`。Three added tests lock the
+fusion-cache invalidation, controller reuse, and observation-session lifetime;
+two existing tests additionally assert cache wiring and audit fields. /
+新增 3 项测试锁定融合缓存失效、控制器复用和观测会话生命周期；另增强
+2 项既有测试以检查缓存接线和审计字段。
 
 ## 7. Initial Scenario Regression / 首轮多场景回归
 
@@ -195,8 +207,10 @@ is excluded from the scoped check and from this commit. / 用户自行修改且�
 2. Align the survey gate's boundary-completion evidence with the clear planner
    without weakening the pre-action supervisor authorization. / 对齐平台边界
    完成证据与清障规划入口，但不削弱动作前监督器授权。
-3. Reduce NBV and constrained-route planning time as a separate measured change.
-   / 将 NBV 与受约束路线规划耗时作为独立、可测量的后续优化。
+3. Continue reducing the first complete route audit after each new RGB-D view.
+   No-capture backtracking reuse is now measured and retained, but a new belief
+   still needs one expensive safety audit. / 继续压缩每次新 RGB-D 观测后的首次
+   完整路线审计；无采图回溯复用已验证并保留，但新信念仍需一次昂贵安全审计。
 
 ## 10. Observation Fusion Cache Follow-up / 观测融合缓存后续优化
 
@@ -264,3 +278,68 @@ largest measured runtime hotspot; the fusion cache intentionally leaves those
 safety checks intact. / 三障碍场景达到 82.7% 已解释覆盖率，但观测平台边界尚未
 闭合。部分回溯轮次审计约 1,900-2,200 条候选路线，单次规划调用最高耗时
 32.18 s。这仍是当前最大的实测耗时热点；融合缓存有意保留了这些安全检查。
+
+## 11. Observation-Session Planning Reuse / 观测会话规划复用
+
+### 11.1 Boundary and rollback / 边界与回退
+
+`workspace_nbv_controller.py` now owns one exact fused scan, coverage state,
+and `SafeCameraRoutePlanningSession` for each append-only RGB-D revision. If a
+roadmap branch is rejected and the robot backtracks without taking an image,
+the next decision reuses pure IK, FK, camera visibility, point-index, and route
+edge audit results. A successful capture changes the revision and discards all
+mutable planning caches before the next decision.
+
+`workspace_nbv_controller.py` 现在为每个追加式 RGB-D 版本独占一份精确融合
+扫描、覆盖状态和 `SafeCameraRoutePlanningSession`。路线分支被拒绝且机器人
+只回退、不采图时，下一决策会复用纯 IK、FK、相机可见性、点索引和路线边审计；
+任何成功采图都会改变版本，并在下一次决策前丢弃全部可变规划缓存。
+
+Candidate generation, ranking, route-result ranking, current robot start pose,
+collision margins, pad checks, safety gates, and execution remain unchanged.
+The result JSON reports cumulative cache counters, but those counters never feed
+back into control. / 候选生成与排序、路线结果排序、当前机械臂起点、碰撞边界、
+夹垫检查、安全门控和执行均未改变。结果 JSON 只输出累计缓存计数，这些计数
+绝不反馈给控制。
+
+Rollback snapshot / 回退快照：
+`backups/nbv_observation_session_cache_20260908_085805/`。It contains the
+original files, SHA256 checksums, and restore instructions and is excluded from
+Git. / 其中保存原文件、SHA256 和恢复说明，并排除在 Git 提交之外。
+
+### 11.2 Strict triple-scene A/B / 三障碍严格对照
+
+The same `distributed_triple_clutter00_occlusion` command, scene, runtime seed,
+12-view budget, and headless backend were used before and after this change.
+All 12 successful view names, all 15 decision outcomes, final coverage, stop
+reason, and safety results are identical.
+
+严格对照使用相同三障碍场景、命令、运行时种子、12 视角预算和无头后端。
+12 个成功视角名称、15 次决策结果、最终覆盖、停止原因和安全结果逐项一致。
+
+| Metric / 指标 | Before / 修改前 | After / 修改后 | Change / 变化 |
+|---|---:|---:|---:|
+| Episode total / 回合总耗时 | 263.17 s | 230.83 s | -32.34 s (-12.3%) |
+| Summed planner time / 规划累计耗时 | 238.80 s | 206.55 s | -32.25 s (-13.5%) |
+| Accounted coverage / 已解释覆盖率 | 82.70% | 82.70% | identical / 相同 |
+| Successful views / 成功视角 | 12 | 12 | identical names and order / 名称与顺序相同 |
+| Decision attempts / 决策次数 | 15 | 15 | identical outcomes / 结果相同 |
+| Final result / 最终结果 | `dynamic_coverage_unreachable` (动态安全视角耗尽但仍有未解释区域) | same / 相同 | no policy change / 无策略变化 |
+
+Both runs performed zero physical actions and recorded no contact or object
+motion. / 两次运行均未执行物理动作，且没有接触或物体移动。
+
+### 11.3 Cross-scene regression / 跨场景回归
+
+| Scene / 场景 | Current result / 当前结果 | Time / 耗时 | Preserved evidence / 能力保持证据 |
+|---|---|---:|---|
+| `single_cube` | `grasp_ready` (已满足抓取条件) | 29.76 s | same 12-view sequence; no contact or motion / 12 视角序列相同，无接触或移动 |
+| `partial_occlusion` | `grasp_ready` (已满足抓取条件) | 160.97 s | one 62 mm root push, about 1 mm lateral drift, verified rescan / 一次 62 mm 爪根推动，约 1 mm 横漂并完成重扫 |
+| `dual_full_occlusion` | `blocker_geometry_refinement_required` (障碍几何补扫后仍不足) | 128.21 s | same six survey views and conservative stop before contact / 同一 6 视角并在接触前保守停止 |
+| `distributed_triple_clutter00_occlusion` | `dynamic_coverage_unreachable` (动态安全视角耗尽但仍有未解释区域) | 230.83 s | strict A/B identity; no contact or motion / 严格对照一致，无接触或移动 |
+
+The optimization preserves both successful behavior and conservative failures.
+It removes repeated work only when no new sensor evidence exists; it does not
+claim to solve the remaining dual/triple-scene planning limits. / 本优化同时
+保持成功行为和保守失败，只在没有新增传感器证据时删除重复计算；它不宣称
+已经解决双/三障碍场景剩余的规划限制。

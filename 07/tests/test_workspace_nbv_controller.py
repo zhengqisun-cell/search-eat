@@ -89,7 +89,7 @@ def _runtime() -> workspace_nbv_controller.WorkspaceNBVRuntime:
 
     data = SimpleNamespace(qpos=np.zeros(6, dtype=np.float64))
     return workspace_nbv_controller.WorkspaceNBVRuntime(
-        mujoco=SimpleNamespace(),
+        mujoco=SimpleNamespace(MjData=lambda _model: SimpleNamespace()),
         model=SimpleNamespace(),
         data=data,
         view_outputs=[{"name": "home"}],
@@ -159,6 +159,84 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
         self.assertEqual(1, merge.call_count)
         self.assertEqual(request.scene_epoch, first["scene_epoch"])
         self.assertEqual(request.scene_epoch, second["scene_epoch"])
+
+    def test_survey_belief_and_route_cache_expire_only_after_capture(self) -> None:
+        """无采图回溯复用完整信念；追加视角后必须创建新会话。"""
+
+        runtime = _runtime()
+        request = _request()
+        state = workspace_nbv_controller._SurveyState(
+            [],
+            [],
+            {},
+            workspace_nbv.WorkspaceRoadmapMemory(),
+        )
+        coverage = _coverage_state(coverage=0.4, views=1)
+        first_session = SimpleNamespace(
+            to_json=lambda: {
+                "edge_cache_entries": 7,
+                "ik_cache_hits": 3,
+            }
+        )
+        second_session = SimpleNamespace(to_json=lambda: {})
+        with (
+            patch.object(
+                workspace_nbv_controller.clutter_perception,
+                "merge_views",
+                return_value={"occupancies": {}},
+            ) as merge,
+            patch.object(
+                workspace_nbv_controller.workspace_nbv,
+                "build_workspace_coverage",
+                return_value=coverage,
+            ) as build,
+            patch.object(
+                workspace_nbv_controller.workspace_nbv.SafeCameraRoutePlanningSession,
+                "create",
+                side_effect=[first_session, second_session],
+            ) as create,
+        ):
+            first = workspace_nbv_controller._survey_belief(
+                runtime,
+                request,
+                state,
+            )
+            first_planning = workspace_nbv_controller._belief_planning_session(
+                runtime,
+                first,
+            )
+            repeated = workspace_nbv_controller._survey_belief(
+                runtime,
+                request,
+                state,
+            )
+            repeated_planning = workspace_nbv_controller._belief_planning_session(
+                runtime,
+                repeated,
+            )
+            runtime.view_outputs.append({"name": "nbv_0"})
+            refreshed = workspace_nbv_controller._survey_belief(
+                runtime,
+                request,
+                state,
+            )
+            refreshed_planning = workspace_nbv_controller._belief_planning_session(
+                runtime,
+                refreshed,
+            )
+
+        self.assertIs(first, repeated)
+        self.assertIs(first_planning, repeated_planning)
+        self.assertIsNot(first, refreshed)
+        self.assertIs(first_session, first_planning)
+        self.assertIs(second_session, refreshed_planning)
+        self.assertEqual(2, merge.call_count)
+        self.assertEqual(2, build.call_count)
+        self.assertEqual(2, create.call_count)
+        self.assertEqual(1, state.belief_cache_hits)
+        self.assertEqual(1, state.completed_planning_sessions)
+        self.assertEqual(7, state.planning_cache_totals["edge_cache_entries"])
+        self.assertEqual(3, state.planning_cache_totals["ik_cache_hits"])
 
     def test_shadow_geometry_status_requires_converged_blocker_obb(self) -> None:
         """高阴影收益障碍的 OBB 未收敛时不得提前结束扫描。"""
@@ -891,7 +969,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
                 workspace_nbv_controller.workspace_nbv,
                 "plan_next_workspace_view",
                 return_value=decision,
-            ),
+            ) as planner,
             patch.object(
                 workspace_nbv_controller.nbv_policy,
                 "evaluate_workspace_survey",
@@ -904,6 +982,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
             )
 
         runtime.capture_candidate.assert_called_once_with(candidate, 1, 13)
+        self.assertIsNotNone(planner.call_args.kwargs["planning_session"])
         # Successful handoff remains at the latest verified view. Backtracking
         # is reserved for exhausted/low-gain branches, not normal completion.
         # 成功交接停在最新安全视角；只有死路或低收益分支才执行回退。
