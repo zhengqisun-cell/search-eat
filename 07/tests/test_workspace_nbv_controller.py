@@ -417,7 +417,14 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
             cost=0.2,
             warnings=(),
         )
-        session = SimpleNamespace(cache_stats={})
+        session = SimpleNamespace(cache_stats={"route_edge": 5})
+
+        def plan_route_with_cache_hit(*_args, **_kwargs):
+            """模拟共享路线审计命中，但不改变候选结果。"""
+
+            session.cache_stats["route_edge"] += 7
+            return route
+
         with (
             patch.object(
                 workspace_nbv_controller.workspace_nbv.SafeCameraRoutePlanningSession,
@@ -432,7 +439,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
             patch.object(
                 workspace_nbv_controller.workspace_nbv,
                 "plan_safe_camera_route",
-                return_value=route,
+                side_effect=plan_route_with_cache_hit,
             ) as plan_route,
             patch.object(
                 workspace_nbv_controller.active_view_planning,
@@ -456,6 +463,8 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
         self.assertEqual("blocker_geometry:clutter_01", decision.selected.frontier_id)
         self.assertEqual("clutter_01", generate.call_args.args[4])
         plan_route.assert_called_once()
+        self.assertEqual(7, decision.route_cache_hits)
+        self.assertEqual(0, decision.visibility_cache_hits)
 
     def test_unavailable_geometry_refinement_uses_shared_backtrack(self) -> None:
         """障碍补扫候选耗尽时必须先复用路线图回退，不得直接结束。"""

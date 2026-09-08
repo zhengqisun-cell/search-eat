@@ -480,6 +480,20 @@ def _plan_shadow_geometry_view(
     else:
         planning_session.validate(runtime.model, scan, coverage)
         session = planning_session
+    route_edge_hits_before = int(session.cache_stats.get("route_edge", 0))
+
+    def route_edge_hits() -> int:
+        """Return cache hits produced by this refinement decision only.
+
+        中文：返回本次几何补扫决策新增的路线边缓存命中数。
+        """
+
+        return max(
+            0,
+            int(session.cache_stats.get("route_edge", 0))
+            - route_edge_hits_before,
+        )
+
     for blocker_name, hypothesis_cells in coverage.likely_occluders:
         blocker_name = str(blocker_name)
         if blocker_name not in unready:
@@ -603,10 +617,8 @@ def _plan_shadow_geometry_view(
                 stop_reason="shadow_blocker_geometry_refinement_selected",
                 cartesian_candidates_tested=candidates_tested,
                 cartesian_route_audits=route_audits,
-                route_cache_hits=int(session.cache_stats.get("route_cache_hits", 0)),
-                visibility_cache_hits=int(
-                    session.cache_stats.get("visibility_cache_hits", 0)
-                ),
+                route_cache_hits=route_edge_hits(),
+                visibility_cache_hits=0,
             )
     return workspace_nbv.WorkspaceViewDecision(
         selected=None,
@@ -616,10 +628,8 @@ def _plan_shadow_geometry_view(
         stop_reason="no_safe_shadow_geometry_refinement_view",
         cartesian_candidates_tested=candidates_tested,
         cartesian_route_audits=route_audits,
-        route_cache_hits=int(session.cache_stats.get("route_cache_hits", 0)),
-        visibility_cache_hits=int(
-            session.cache_stats.get("visibility_cache_hits", 0)
-        ),
+        route_cache_hits=route_edge_hits(),
+        visibility_cache_hits=0,
     )
 
 

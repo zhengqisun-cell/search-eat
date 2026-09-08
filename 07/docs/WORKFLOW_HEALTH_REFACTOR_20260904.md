@@ -71,26 +71,29 @@ recycle material are excluded.
 | Metric / 指标 | Before / 修改前 | After / 修改后 | Change / 变化 |
 |---|---:|---:|---:|
 | Active Python files / 活跃 Python 文件 | 33 | 41 | +8 focused modules / +8 个专用模块 |
-| Active Python lines / 活跃 Python 行 | 57,750 | 58,904 | +1,154 net / 净增 1,154 |
-| Function definitions / 函数定义 | 833 | 847 | +14 interface/cache functions / +14 个接口与缓存函数 |
+| Active Python lines / 活跃 Python 行 | 57,750 | 58,914 | +1,164 net / 净增 1,164 |
+| Function definitions / 函数定义 | 833 | 848 | +15 interface/cache functions / +15 个接口与缓存函数 |
 | `workflow.py` lines / 行数 | 10,805 | 367 | -10,438 (-96.60%) |
 | `workflow.py` top-level functions / 顶层函数 | 90 | 8 | -82 local definitions |
 
 The eight focused workflow modules now contain 11,298 lines. Most of that code
 was relocated from the former root workflow rather than newly invented. Across
-the active production tree, the net change is +1,154 lines while `workflow.py`
+the active production tree, the net change is +1,164 lines while `workflow.py`
 itself loses 10,438 lines. Excluding this report, the 2026-09-08 cache follow-up
 changes five tracked files by +141/-7 lines: production code grows by 85 lines,
 and tests and structure documentation account for the remaining net 49 lines.
 The later observation-session optimization changes two production modules by
-+261/-53 lines and two test modules by +95/-2 lines before documentation.
++261/-53 lines and two test modules by +95/-2 lines before documentation. A
+final diagnostic-key correction adds +18/-8 production lines and +11/-2 test
+lines without changing control behavior.
 
 8 个专用工作流模块目前共 11,298 行，其中绝大多数来自旧根工作流的迁移，
-并非新造逻辑。整个活跃生产代码净增 1,154 行，而 `workflow.py` 本身减少
+并非新造逻辑。整个活跃生产代码净增 1,164 行，而 `workflow.py` 本身减少
 10,438 行。除本报告外，2026-09-08 的缓存后续改动涉及 5 个受跟踪文件，共
 新增 141 行、删除 7 行；生产代码净增 85 行，其余净增 49 行来自测试和结构
 文档。之后的观测会话优化在补写文档前涉及 2 个生产模块（+261/-53）和
-2 个测试模块（+95/-2）。
+2 个测试模块（+95/-2）。最后的诊断键修正增加生产代码 +18/-8 行、测试
+代码 +11/-2 行，不改变控制行为。
 
 The 10,438-line reduction in `workflow.py` is a structural relocation, not a
 claim that 10,438 lines of task behavior were deleted. Confirmed permanent
