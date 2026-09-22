@@ -353,6 +353,9 @@ def _shadow_blocker_geometry_status(
                 "obb_expansion_constrained": bool(
                     evidence.get("obb_expansion_constrained", False)
                 ),
+                "obb_unconstrained_directions": list(
+                    evidence.get("obb_unconstrained_directions", ())
+                ),
                 "obb_center_shift_ratio": evidence.get("obb_center_shift_ratio"),
                 "obb_size_change_ratio": evidence.get("obb_size_change_ratio"),
                 "obb_yaw_change_deg": evidence.get("obb_yaw_change_deg"),
@@ -414,10 +417,13 @@ def _shadow_geometry_progress(
     before: Mapping[str, object],
     after: Mapping[str, object],
 ) -> bool:
-    """Return whether one view added blocker evidence or completed an OBB gate.
+    """Distinguish new geometric evidence from repeated source-view names.
 
-    输入补扫前后审计；输出该视角是否增加了相关障碍来源视角，或让任一
-    障碍从未收敛变为收敛。它只影响低收益分支抑制，不改变候选排序。
+    Inputs are before/after blocker audits. Output is true for a changed OBB,
+    newly supported directions or a completed gate. Without geometric evidence,
+    source counts retain their compatibility meaning. No gate is relaxed.
+    输入补扫前后审计；盒体变化、新方向获得支撑或门控通过才算几何进展。
+    缺少几何证据时保留来源视角数的兼容判定，不放宽任何充分性门限。
     """
 
     old = {
@@ -429,11 +435,25 @@ def _shadow_geometry_progress(
         if not isinstance(item, Mapping):
             continue
         previous = old.get(str(item.get("blocker", "")), {})
-        if int(item.get("source_views", 0)) > int(previous.get("source_views", 0)):
-            return True
+        if bool(item.get("geometry_anomalous", False)):
+            continue
         if bool(item.get("sufficient", False)) and not bool(
             previous.get("sufficient", False)
         ):
+            return True
+        if bool(item.get("obb_convergence_available", False)):
+            if item.get("obb_converged") is False:
+                return True
+            if any(
+                bool(item.get(gate, False)) and not bool(previous.get(gate, False))
+                for gate in ("obb_converged", "obb_surface_fit", "obb_expansion_constrained")
+            ):
+                return True
+            if set(item.get("obb_unconstrained_directions", ())) < set(
+                previous.get("obb_unconstrained_directions", ())
+            ):
+                return True
+        elif int(item.get("source_views", 0)) > int(previous.get("source_views", 0)):
             return True
     return False
 
@@ -458,15 +478,22 @@ def _plan_shadow_geometry_view(
         保持既有 ``likely_occluders`` 排序；高收益层全部不可用后才检查下一层。
 
     Output / 输出:
-        The standard workspace decision type. It can be executed by the normal
-        controller without another motion path or collision implementation.
-        返回标准工作区决策类型，直接复用普通控制器的运动与碰撞执行路径。
+        The standard workspace decision type, ranked by the routed endpoint's
+        3-D bearing novelty within the highest available shadow tier. A clipped
+        route cannot inherit the unreachable goal's novelty. Motion and collision
+        checking still use the shared implementation.
+        返回标准决策类型；在最高可达阴影层内按实际路线终点的三维观测新颖度
+        排序，截短路线不能继承未到达目标的收益，运动和碰撞检查仍复用既有实现。
     """
 
     started_at = time.perf_counter()
     rejected: list[dict[str, object]] = []
     candidates_tested = 0
     route_audits = 0
+    failed_geometry_names = {
+        str(name).split("__safe_prefix_", 1)[0]
+        for name in runtime.failed_names
+    }
     unready = {
         str(name) for name in shadow_geometry.get("unready_blockers", ())
     }
@@ -515,8 +542,19 @@ def _plan_shadow_geometry_view(
                 }
             )
             continue
+        safe_candidates: list[workspace_nbv.WorkspaceViewCandidate] = []
         for geometry_candidate in generated:
             candidates_tested += 1
+            if geometry_candidate.name in failed_geometry_names:
+                rejected.append(
+                    {
+                        "blocker": blocker_name,
+                        "hypothesis_cells": int(hypothesis_cells),
+                        "candidate": geometry_candidate.name,
+                        "reason": "geometry_candidate_low_gain",
+                    }
+                )
+                continue
             route = workspace_nbv.plan_safe_camera_route(
                 runtime.mujoco,
                 runtime.model,
@@ -569,6 +607,25 @@ def _plan_shadow_geometry_view(
                 scratch.cam_xpos[camera_id],
                 dtype=np.float64,
             ).copy()
+            look_at = np.asarray(geometry_candidate.look_at, dtype=np.float64)
+            ray = effective_camera_position - look_at
+            ray /= max(float(np.linalg.norm(ray)), 1e-9)
+            angular_novelty = float(geometry_candidate.angular_novelty)
+            observed_angles = []
+            for view in scan.get("views", ()):
+                if blocker_name not in view.get("clutter_names", ()):
+                    continue
+                old_camera = np.asarray(view.get("camera_position", ()), dtype=np.float64)
+                if old_camera.shape != (3,) or not np.all(np.isfinite(old_camera)):
+                    continue
+                old_ray = old_camera - look_at
+                distance = float(np.linalg.norm(old_ray))
+                if distance > 1e-9:
+                    observed_angles.append(
+                        float(np.arccos(np.clip(np.dot(ray, old_ray / distance), -1.0, 1.0)))
+                    )
+            if observed_angles:
+                angular_novelty = min(observed_angles)
             selected_name = geometry_candidate.name
             if str(route.mode).startswith("safe_prefix["):
                 progress = next(
@@ -588,8 +645,8 @@ def _plan_shadow_geometry_view(
                 qpos=effective_qpose,
                 frontier_id=f"blocker_geometry:{blocker_name}",
                 camera_position=effective_camera_position,
-                look_at=np.asarray(geometry_candidate.look_at, dtype=np.float64),
-                score=float(geometry_candidate.angular_novelty),
+                look_at=look_at,
+                score=angular_novelty,
                 expected_gain=1.0,
                 predicted_new_cells=frozenset(),
                 predicted_frontier_cells=0,
@@ -597,7 +654,7 @@ def _plan_shadow_geometry_view(
                 position_error=float(geometry_candidate.position_error),
                 angular_error=float(geometry_candidate.angular_error),
                 camera_diversity=float(
-                    min(1.0, geometry_candidate.angular_novelty / np.pi)
+                    min(1.0, angular_novelty / np.pi)
                 ),
                 joint_step_distance=float(
                     np.linalg.norm(effective_qpose[:5] - current[:5])
@@ -609,9 +666,12 @@ def _plan_shadow_geometry_view(
                 route_cost=float(route.cost),
                 route_warnings=tuple(route.warnings),
             )
+            safe_candidates.append(selected)
+        if safe_candidates:
+            safe_candidates.sort(key=lambda item: (-item.score, item.route_cost, item.name))
             return workspace_nbv.WorkspaceViewDecision(
-                selected=selected,
-                candidates=(selected,),
+                selected=safe_candidates[0],
+                candidates=tuple(safe_candidates),
                 rejected=tuple(rejected),
                 planning_time_s=float(time.perf_counter() - started_at),
                 stop_reason="shadow_blocker_geometry_refinement_selected",

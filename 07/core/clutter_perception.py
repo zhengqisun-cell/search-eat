@@ -718,15 +718,30 @@ def perceive_current_view(
     valid = depth_valid & (world[:, :, 2] > min_z)
 
     segmentation_geom_ids = np.asarray(seg[..., 0], dtype=np.int64)
+    clutter_geom_names = _clutter_geom_ids(model)
+    try:
+        workplane_geom_id = int(model.geom("platform").id)
+    except KeyError:
+        workplane_geom_id = None
+    environment_ids = list(clutter_geom_names)
+    if workplane_geom_id is not None:
+        environment_ids.append(workplane_geom_id)
+    environment_mask = np.isin(segmentation_geom_ids, environment_ids)
     target_color_mask = magenta_target_mask(rgb) & valid
-    target_geom_pixels = np.asarray(segmentation_geom_ids[target_color_mask], dtype=np.int64)
-    target_geom_pixels = target_geom_pixels[target_geom_pixels >= 0]
+    # Reuse visible semantic labels: one pixel cannot be both obstacle and
+    # target. This reads no object bounds or hidden target identity/pose.
+    # 复用可见分割标签，禁止同一像素同时属于障碍和目标；
+    # 不读取物体边界或隐藏目标的身份、位置真值。
+    target_eligible_mask = (
+        target_color_mask & ~environment_mask & (segmentation_geom_ids >= 0)
+    )
+    target_geom_pixels = segmentation_geom_ids[target_eligible_mask]
     target_geom_id = (
         int(np.bincount(target_geom_pixels).argmax())
         if len(target_geom_pixels)
         else None
     )
-    target_mask = target_color_mask.copy()
+    target_mask = target_eligible_mask.copy()
     if target_geom_id is not None:
         target_mask &= segmentation_interior_mask(
             segmentation_geom_ids,
@@ -734,10 +749,6 @@ def perceive_current_view(
         )
     target_points = world[target_mask]
     target_colors = rgb[target_mask].astype(np.float64) / 255.0
-    try:
-        workplane_geom_id = int(model.geom("platform").id)
-    except KeyError:
-        workplane_geom_id = None
     object_clouds = []
     target_cloud = _object_cloud(
         "target_body",
@@ -753,7 +764,7 @@ def perceive_current_view(
     blocker_geom_id: dict[str, int] = {}
     blocker_filter_counts: dict[str, dict[str, int]] = {}
     object_pixel_mask = target_mask.copy()
-    for geom_id, blocker_name in _clutter_geom_ids(model).items():
+    for geom_id, blocker_name in clutter_geom_names.items():
         raw_geom_mask = valid & (segmentation_geom_ids == geom_id)
         mask = valid & segmentation_interior_mask(
             segmentation_geom_ids,
@@ -854,6 +865,9 @@ def perceive_current_view(
         "segmentation_interior_filter": {
             "erosion_pixels": int(cfg.RGBD_GEOM_INTERIOR_EROSION_PIXELS),
             "target_raw_pixels": int(target_color_mask.sum()),
+            "target_rejected_environment_pixels": int(
+                (target_color_mask & environment_mask).sum()
+            ),
             "target_interior_pixels": int(target_mask.sum()),
             "blockers": blocker_filter_counts,
         },

@@ -916,6 +916,10 @@ def execute_local_clear(
                     diagnostics=group_diagnostics,
                     allow_conservative_uncertain=group_conservative,
                     group_members=push_group.members,
+                    geometry_refinement_completed=blocker_geometry_refinement_completed(
+                        scan,
+                        push_group.contact.name,
+                    ),
                 )
             group_key = "group:" + "+".join(push_group.names)
             diagnostics_by_blocker[group_key] = group_diagnostics
@@ -1006,6 +1010,10 @@ def execute_local_clear(
                     avoid_clutter=True,
                     diagnostics=diagnostics,
                     allow_conservative_uncertain=blocker.name in conservative_push_names,
+                    geometry_refinement_completed=blocker_geometry_refinement_completed(
+                        scan,
+                        blocker.name,
+                    ),
                 )
                 if (
                     plan is None
@@ -1026,6 +1034,10 @@ def execute_local_clear(
                             blocker.name in conservative_push_names
                         ),
                         risk_mode=True,
+                        geometry_refinement_completed=blocker_geometry_refinement_completed(
+                            scan,
+                            blocker.name,
+                        ),
                     )
                     diagnostics = {
                         **risk_diagnostics,
@@ -2235,21 +2247,38 @@ def _execute_size_aware_clear_once(
                 and not new_pushes
                 and not new_relocations
             ):
-                # Preserve the planner's single structured low-margin signal.
-                # The existing workflow/coordinator refinement path owns the
-                # rescan and same-epoch cloud fusion; do not fall through to a
-                # relocation or another physical-action branch.
-                # 保留规划器唯一的低裕量结构化信号。补扫与同 epoch 点云融合
-                # 仍由现有 workflow/coordinator 链路负责，不再转入搬移或另一条
-                # 物理动作分支。
-                return False, {
+                refinement_blocker = str(result.get("blocker", blocker.name))
+                refinement = dict(
+                    (scan.get("blocker_geometry_refinement_records", {}) or {}).get(
+                        refinement_blocker, {}
+                    ) or {}
+                )
+                # Preserve a new request; a same-epoch attempt that still cannot
+                # satisfy the planner must not request itself indefinitely.
+                # This rejects the current blocker, not the geometry guard.
+                # 首次请求仍交给协调器；同场景已尝试但仍不满足规划要求时，
+                # 拒绝当前障碍并检查替代者，不把零新帧补扫伪装成成功。
+                if not (
+                    refinement.get("requested", False)
+                    and int(refinement.get("scene_epoch", -1))
+                    == int(scan.get("scene_epoch", 0) or 0)
+                ):
+                    return False, {
+                        **result,
+                        "blocker": refinement_blocker,
+                        "assessment": assessment.to_log(),
+                        "previous_blocker_failures": failures,
+                        "current_action_executed": False,
+                        "pushes": accumulated_pushes,
+                        "relocations": accumulated_relocations,
+                    }
+                result = {
                     **result,
-                    "blocker": str(result.get("blocker", blocker.name)),
-                    "assessment": assessment.to_log(),
-                    "previous_blocker_failures": failures,
-                    "current_action_executed": False,
-                    "pushes": accumulated_pushes,
-                    "relocations": accumulated_relocations,
+                    "reason": "blocker_geometry_refinement_exhausted",
+                    "detail": {
+                        "planning": result.get("detail"),
+                        "refinement": refinement,
+                    },
                 }
 
             failure = {
@@ -2260,6 +2289,11 @@ def _execute_size_aware_clear_once(
                 "planning_diagnostics": result.get("planning_diagnostics", {}),
             }
             candidate_failures.append(failure)
+            if result.get("reason") == "blocker_geometry_refinement_exhausted":
+                # No physical action occurred. Keep the rejection evidence and
+                # use the existing next-blocker loop, not a relocation shortcut.
+                # 本次尚未执行物理动作；保留拒绝证据并转入既有替代障碍循环。
+                break
             # Any failed execution attempt makes the observation state unsafe to
             # reuse. Whether the object actually moved is deliberately not
             # inferred from MuJoCo body pose: that value is offline telemetry.

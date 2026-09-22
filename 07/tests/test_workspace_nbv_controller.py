@@ -444,7 +444,7 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
             patch.object(
                 workspace_nbv_controller.active_view_planning,
                 "set_robot_only_state",
-            ),
+            ) as set_state,
         ):
             decision = workspace_nbv_controller._plan_shadow_geometry_view(
                 runtime,
@@ -455,6 +455,39 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
                     "unready_blockers": ["clutter_01", "clutter_00"],
                 },
             )
+            runtime.failed_names.add(geometry_candidate.name + "__safe_prefix_18")
+            alternative = SimpleNamespace(
+                **{**vars(geometry_candidate), "name": "nbv_blocker_refine_clutter_01_axis_1_side"}
+            )
+            generate.return_value = [geometry_candidate, alternative]
+            retry = workspace_nbv_controller._plan_shadow_geometry_view(
+                runtime, state, {}, coverage,
+                {"unready_blockers": ["clutter_01", "clutter_00"]},
+            )
+            self.assertEqual(plan_route.call_count, 2)
+
+            # A safe prefix at the old bearing must not keep its goal's score.
+            # 截短后停在旧方位的路线不能借用未到达目标的高新颖度。
+            runtime.failed_names.clear()
+            raised = SimpleNamespace(**{
+                **vars(geometry_candidate),
+                "name": "nbv_blocker_refine_clutter_01_raised_current",
+                "qpos": np.full(6, 0.2), "angular_novelty": 0.0,
+            })
+            generate.return_value = [geometry_candidate, raised]
+            plan_route.side_effect = lambda *args, **_kwargs: SimpleNamespace(
+                available=True, qposes=(args[3],), cost=0.2,
+                mode="safe_prefix[direct]", warnings=({"route_progress": 0.15},),
+            )
+            set_state.side_effect = lambda _mj, _model, scratch, q: setattr(
+                scratch, "cam_xpos", np.array([[0.2, 0.1, 0.1 + q[0]]])
+            )
+            ranked = workspace_nbv_controller._plan_shadow_geometry_view(
+                runtime, state,
+                {"views": [{"clutter_names": ["clutter_01"],
+                            "camera_position": [0.2, 0.1, 0.2]}]},
+                coverage, {"unready_blockers": ["clutter_01", "clutter_00"]},
+            )
 
         self.assertEqual(
             "nbv_blocker_refine_clutter_01_axis_0_side",
@@ -462,9 +495,118 @@ class WorkspaceNBVControllerTests(unittest.TestCase):
         )
         self.assertEqual("blocker_geometry:clutter_01", decision.selected.frontier_id)
         self.assertEqual("clutter_01", generate.call_args.args[4])
-        plan_route.assert_called_once()
+        self.assertEqual(plan_route.call_count, 4)
+        self.assertEqual(retry.selected.name, alternative.name)
+        self.assertEqual(retry.rejected[0]["reason"], "geometry_candidate_low_gain")
         self.assertEqual(7, decision.route_cache_hits)
         self.assertEqual(0, decision.visibility_cache_hits)
+        self.assertTrue(ranked.selected.name.startswith(raised.name))
+        self.assertGreater(ranked.candidates[0].score, ranked.candidates[1].score)
+        self.assertAlmostEqual(ranked.candidates[1].score, 0.0)
+
+    def test_geometry_progress_requires_new_geometric_evidence(self) -> None:
+        """New source names cannot turn an unchanged thin OBB into progress.
+
+        新视角名称不能把未变化的薄片盒体伪装成几何进展。
+        """
+
+        previous = {
+            "blocker": "clutter_01", "source_views": 3, "sufficient": False,
+            "obb_convergence_available": True, "obb_converged": True,
+            "obb_surface_fit": True, "obb_expansion_constrained": False,
+            "obb_unconstrained_directions": ["axis_1_min", "axis_1_max"],
+            "geometry_anomalous": False,
+        }
+        for change, expected in (
+            ({}, False),
+            ({"obb_converged": False}, True),
+            ({"obb_unconstrained_directions": ["axis_1_max"]}, True),
+            ({"obb_expansion_constrained": True}, True),
+            ({"sufficient": True}, True),
+            ({"geometry_anomalous": True, "obb_converged": False}, False),
+        ):
+            with self.subTest(change=change):
+                current = {**previous, "source_views": 4, **change}
+                self.assertEqual(
+                    workspace_nbv_controller._shadow_geometry_progress(
+                        {"blockers": [previous]}, {"blockers": [current]},
+                    ),
+                    expected,
+                )
+
+    def test_frontier_exhaustion_preserves_unknown_region_recovery(self) -> None:
+        """Unresolved workspace search must retain the normal roadmap recovery.
+
+        未解析的工作区仍走既有路线图恢复，不能提前改成局部几何补扫。
+        """
+
+        for frontier_available, unready, coverage_ratio, boundary_complete in (
+            (False, True, 0.81, True), (True, True, 0.81, True),
+            (False, False, 0.81, True), (True, False, 0.81, True),
+            (False, True, 0.74, True), (False, True, 0.81, False),
+        ):
+            with self.subTest(frontier=frontier_available, unready=unready,
+                              coverage=coverage_ratio, boundary=boundary_complete):
+                runtime = _runtime()
+                endpoint = np.full(6, 0.02)
+                candidate = workspace_nbv.WorkspaceViewCandidate(
+                    name="nbv_blocker_refine_test", qpos=endpoint,
+                    frontier_id="blocker_geometry:test", camera_position=np.zeros(3),
+                    look_at=np.zeros(3), score=1.0, expected_gain=1.0,
+                    predicted_new_cells=frozenset(), predicted_frontier_cells=0,
+                    motion_cost=0.1, position_error=0.0, angular_error=0.0,
+                    route_qposes=(endpoint,),
+                )
+                frontier = workspace_nbv.WorkspaceViewDecision(
+                    selected=candidate if frontier_available else None,
+                    candidates=(candidate,) if frontier_available else (),
+                    rejected=({"name": "frontier_rejected", "reason": "unknown_workplane_path"},),
+                    planning_time_s=0.4, stop_reason="frontier_exhausted",
+                    cartesian_candidates_tested=24, joint_candidates_tested=48,
+                )
+                coverage = _coverage_state(
+                    coverage=coverage_ratio, views=3, search=frozenset({7}),
+                    likely_occluders=(("test", 20),),
+                )
+                coverage.platform_boundary_complete = boundary_complete
+                geometry = {
+                    "ready": not unready, "reason": "geometry_unresolved",
+                    "blockers": [], "unready_blockers": ["test"] if unready else [],
+                    # Even a geometry fallback must not bypass unknown regions.
+                    "refinement_fallback_ready": True,
+                }
+                gate = SimpleNamespace(
+                    ready_for_physical_action=False, full_coverage_met=False,
+                    semantic_target_ready=False, semantic_shadow_ready=False,
+                    reason="unattributed_target_sized_region_remains",
+                )
+                with (
+                    patch.object(clutter_perception, "merge_views", return_value={}),
+                    patch.object(workspace_nbv, "build_workspace_coverage", return_value=coverage),
+                    patch.object(workspace_nbv_controller, "_shadow_blocker_geometry_status", return_value=geometry),
+                    patch.object(workspace_nbv, "plan_next_workspace_view", return_value=frontier) as plan,
+                    patch.object(workspace_nbv_controller, "_plan_shadow_geometry_view",
+                                 side_effect=AssertionError("premature geometry refinement")) as refine,
+                    patch.object(workspace_nbv_controller, "_execute_candidate_transit", side_effect=InterruptedError("test selected route")) as transit,
+                    patch.object(workspace_nbv_controller, "_record_unavailable_candidate", return_value=False) as recover,
+                    patch.object(workspace_nbv_controller.nbv_policy, "evaluate_workspace_survey", return_value=gate),
+                ):
+                    if frontier_available:
+                        with self.assertRaisesRegex(InterruptedError, "test selected route"):
+                            workspace_nbv_controller.run_workspace_survey(runtime, _request())
+                        record = transit.call_args.args[3]
+                        self.assertAlmostEqual(record["planning_time_s"], 0.4)
+                        self.assertEqual(record["cartesian_candidates_tested"], 24)
+                        self.assertEqual(record["joint_candidates_tested"], 48)
+                        self.assertIn(frontier.rejected[0], record["rejected"])
+                    else:
+                        result = workspace_nbv_controller.run_workspace_survey(runtime, _request())
+                        self.assertFalse(result["survey_ready"])
+                        transit.assert_not_called()
+                        recover.assert_called_once()
+                    plan.assert_called_once()
+                    refine.assert_not_called()
+                    runtime.capture_candidate.assert_not_called()
 
     def test_unavailable_geometry_refinement_uses_shared_backtrack(self) -> None:
         """障碍补扫候选耗尽时必须先复用路线图回退，不得直接结束。"""

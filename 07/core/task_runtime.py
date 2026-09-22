@@ -351,16 +351,13 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
         direct_grasp_history: list[dict[str, object]] = []
         target_completion_refined_epochs: set[int] = set()
         workspace_residual_refined_epochs: set[int] = set()
-        # A failed direct grasp does not change the physical scene. Retain the
-        # raw RGB-D evidence for exactly one follow-up cycle and revisit the
-        # camera directions that contributed most target points. This prevents
-        # a HOME-only observation from replacing a verified target cloud before
-        # workspace clearing is planned.
-        # 直接抓取失败不会改变物理场景，因此只在下一轮保留原始
-        # RGB-D 证据，并优先重访目标点贡献最大的相机位姿。一次消费
-        # 后立即清空，不会跨越真实推动沿用旧几何。
-        grasp_retry_prior_scan: dict[str, object] | None = None
-        grasp_retry_revisit_views: list[dict[str, object]] = []
+        # One single-use context retains unchanged RGB-D evidence after a
+        # planning-only grasp failure or a contact-free geometry refinement.
+        # The next survey recomputes readiness; real scene changes invalidate it.
+        # 抓取纯规划失败或无接触几何补扫共用一个一次性观测上下文；
+        # 下一轮重新判定就绪，真实场景变化后不复用旧几何。
+        observation_retry_prior_scan: dict[str, object] | None = None
+        observation_retry_revisit_views: list[dict[str, object]] = []
         grasp_corridor_short_clear_actions = 0
         grasp_corridor_short_clear_history: list[dict[str, object]] = []
         args.grasp_candidate_diagnostics_history = []
@@ -392,12 +389,17 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                 )
             )
             retry_prior_scan = (
-                grasp_retry_prior_scan
+                observation_retry_prior_scan
                 if pending_clear is None and active_refinement_request is None
+                and observation_retry_prior_scan is not None
+                and observation_retry_prior_scan.get("scene_epoch")
+                == clear_coordinator.scene_epoch
+                and "scan_motion_contacts" in observation_retry_prior_scan
+                and not observation_retry_prior_scan.get("scan_motion_contacts")
                 else None
             )
             retry_revisit_views = (
-                list(grasp_retry_revisit_views)
+                list(observation_retry_revisit_views)
                 if retry_prior_scan is not None
                 else []
             )
@@ -430,15 +432,19 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                     bootstrap_qpose=(
                         pending_clear.get("return_anchor_qpose")
                         if pending_clear is not None
-                        else None
+                        else (
+                            np.asarray(data.qpos[:6], dtype=np.float64).copy()
+                            if retry_prior_scan is not None
+                            else None
+                        )
                     ),
                 )
                 if retry_prior_scan is not None:
                     # The context is intentionally single-use. The merged scan
                     # now owns the retained evidence and any fresh revisit.
                     # 该上下文只使用一次；融合后的新 scan 已经接管旧证据和新重访。
-                    grasp_retry_prior_scan = None
-                    grasp_retry_revisit_views = []
+                    observation_retry_prior_scan = None
+                    observation_retry_revisit_views = []
             except RuntimeError as exc:
                 record_timing(
                     timings,
@@ -692,6 +698,17 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                     verification_args = argparse.Namespace(**vars(args))
                     verification_args.workspace_scan_policy = "dynamic_only"
                     verification_args.max_active_views = 1
+                    # Reuse a pose and clouds only from a contact-free scan in
+                    # this epoch; otherwise retain the guarded recovery entry.
+                    # 同场景且全程无接触才复用姿态和点云；否则走原有受保护
+                    # 恢复入口，不把中止后的贴障姿态当作安全锚点。
+                    verification_prior_scan = (
+                        scan
+                        if scan.get("scene_epoch") == clear_coordinator.scene_epoch
+                        and "scan_motion_contacts" in scan
+                        and not scan.get("scan_motion_contacts")
+                        else None
+                    )
                     verification_scan = perceive_easy_scene(
                         mujoco,
                         model,
@@ -699,7 +716,15 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                         verification_args,
                         viewer=viewer,
                         scene_epoch=clear_coordinator.scene_epoch,
+                        revisit_views=pending_clear.get("target_revisit_views"),
+                        reacquisition_hints=pending_clear.get("blocker_reacquisition_hints"),
+                        stationary_prior_scan=verification_prior_scan,
                         coverage_memory=clear_coordinator.coverage_memory,
+                        bootstrap_qpose=(
+                            np.asarray(data.qpos[:6], dtype=np.float64).copy()
+                            if verification_prior_scan is not None
+                            else None
+                        ),
                     )
                     verification = evaluate_clear_verification(
                         pending_clear,
@@ -707,6 +732,12 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                         args,
                     )
                     verification["bounded_refinement_attempted"] = True
+                    verification["reacquisition_audit"] = {
+                        "initial": scan.get("post_clear_reacquisition", {}),
+                        "retry": verification_scan.get("post_clear_reacquisition", {}),
+                        "initial_scan_contacts": scan.get("scan_motion_contacts", []),
+                        "retry_scan_contacts": verification_scan.get("scan_motion_contacts", []),
+                    }
                     if bool(verification["accepted"]):
                         scan = verification_scan
                         cloud = scan["cloud"]
@@ -803,6 +834,14 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                 and post_scan_directive.reason
                 == "survey_retry_after_geometry_refinement"
             ):
+                observation_retry_prior_scan = (
+                    scan
+                    if scan.get("scene_epoch") == clear_coordinator.scene_epoch
+                    and "scan_motion_contacts" in scan
+                    and not scan.get("scan_motion_contacts")
+                    else None
+                )
+                observation_retry_revisit_views = []
                 shape_runner.print_stage(
                     "survey retry after geometry refinement",
                     {
@@ -810,6 +849,9 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                         "scene_epoch": clear_coordinator.scene_epoch,
                         "reason": post_scan_directive.reason,
                         "action": "dynamic_survey_before_next_physical_action",
+                        "retained_raw_views": len(
+                            (observation_retry_prior_scan or {}).get("_raw_view_outputs", ())
+                        ),
                     },
                 )
                 continue
@@ -937,8 +979,8 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
             ):
                 target_completion_refined_epochs.add(clear_coordinator.scene_epoch)
                 (
-                    grasp_retry_prior_scan,
-                    grasp_retry_revisit_views,
+                    observation_retry_prior_scan,
+                    observation_retry_revisit_views,
                 ) = target_observation_retry_context(scan)
                 shape_runner.print_stage(
                     "target completion refinement",
@@ -949,7 +991,7 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                             getattr(cfg, "CLUTTER_GRASP_READY_TARGET_POINTS", 700)
                         ),
                         "workspace_blockers": "-",
-                        "revisit_views": len(grasp_retry_revisit_views),
+                        "revisit_views": len(observation_retry_revisit_views),
                         "action_budget_cost": 0,
                     },
                 )
@@ -1314,8 +1356,8 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                         clear_coordinator.scene_epoch
                     )
                     (
-                        grasp_retry_prior_scan,
-                        grasp_retry_revisit_views,
+                        observation_retry_prior_scan,
+                        observation_retry_revisit_views,
                     ) = target_observation_retry_context(
                         scan,
                         intruder_names,
@@ -1330,7 +1372,7 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                             "scene_epoch": clear_coordinator.scene_epoch,
                             "max_residual": f"{max(residuals, default=0.0):.4f}",
                             "margin": f"{float(getattr(cfg, 'TARGET_WORKSPACE_RESIDUAL_RESCAN_MARGIN', 0.0025)):.4f}",
-                            "revisit_views": len(grasp_retry_revisit_views),
+                            "revisit_views": len(observation_retry_revisit_views),
                             "action_budget_cost": 0,
                         },
                     )
@@ -1798,6 +1840,15 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                     "non_target_motion_failures": [],
                     "pushes": all_pushes,
                 }
+                # Candidate rejection made no physical change. Both grasp
+                # entry paths retain the same evidence; the next observation
+                # validates its epoch and contact history before using it.
+                # 候选被拒尚未产生物理动作；两种抓取入口共用旧观测，
+                # 下一轮使用前统一检查场景 epoch 和接触记录。
+                (
+                    observation_retry_prior_scan,
+                    observation_retry_revisit_views,
+                ) = target_observation_retry_context(scan)
                 if direct_grasp_probe_this_cycle:
                     latest_selection = (
                         args.grasp_candidate_diagnostics_history[-1]
@@ -1846,16 +1897,12 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                             },
                         )
                     else:
-                        (
-                            grasp_retry_prior_scan,
-                            grasp_retry_revisit_views,
-                        ) = target_observation_retry_context(scan)
                         direct_grasp_history[-1].update(
                             {
                                 "retained_target_points": int(len(target_points)),
                                 "retry_revisit_views": [
                                     str(view.get("source_view_name", "unknown"))
-                                    for view in grasp_retry_revisit_views
+                                    for view in observation_retry_revisit_views
                                 ],
                                 "stationary_evidence_retained": True,
                             }
@@ -1867,7 +1914,7 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                                 "reason": info["reason"],
                                 "next": "revisit_target_views_then_workspace_clear",
                                 "retained_target_points": int(len(target_points)),
-                                "revisit_views": len(grasp_retry_revisit_views),
+                                "revisit_views": len(observation_retry_revisit_views),
                             },
                         )
             post_grasp_directive = task_controller.decide(
@@ -1926,6 +1973,7 @@ def run_episode(argv: Sequence[str] | None = None) -> int:
                             "reason": info.get("reason"),
                             "attempt": reactive_active_rescans,
                             "action": "rescan_before_clear",
+                            "stationary_context_pending": observation_retry_prior_scan is not None,
                         },
                     )
                 continue

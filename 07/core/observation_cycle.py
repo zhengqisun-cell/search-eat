@@ -538,19 +538,19 @@ def perceive_easy_scene(
         blocker_refinement_request: optional one-shot request containing the
             previous static scan and the selected blocker name. It is accepted
             only after a planning-only clear failure.
-        stationary_prior_scan: optional pre-action scan retained only after an
-            execution attempt whose measured object motion stayed below the
-            scene-change threshold. Its raw RGB-D views remain valid evidence
-            and are fused with the recovery scan.
+        stationary_prior_scan: optional unchanged scan, from a zero-motion
+            execution attempt or contact-free verification/geometry refinement
+            in the same scene epoch. Its raw RGB-D views are fused with the next
+            scan; readiness is recomputed and no geometry crosses a scene change.
         当前场景、观测参数，以及可选的可视化/录制对象。
         ``revisit_views`` 为清障前保存的关键相机方向。
         ``reacquisition_hints`` 是只用于引导新验证视角的低置信
         障碍位置预测，不作为规划几何。
         ``blocker_refinement_request`` 是纯规划失败后的一次性障碍几何
         补扫请求，包含未发生物理变化的上一次扫描和障碍名称。
-        ``stationary_prior_scan`` 仅在实测物体位移低于场景变化
-        门限时传入；它的原始 RGB-D 视角仍然有效，并与回撤后
-        的新观测合并。
+        ``stationary_prior_scan`` 来自零位移动作，或同一场景内无接触的验证
+        扫描及几何补扫；只融合仍有效的原始 RGB-D 视角并重算就绪条件，
+        真实场景变化前的几何不得跨越推动复用。
         coverage_memory: persistent workplane coverage without point clouds or
             obstacle geometry. Moved-object swept cells have already been
             invalidated by the caller.
@@ -741,6 +741,8 @@ def perceive_easy_scene(
                 model.geom_conaffinity[geom_id] = conaffinity
             mujoco.mj_forward(model, data)
 
+    scan_motion_contacts: set[str] = set()
+
     def scan_motion_guard():
         """Stop scan motion when the robot first contacts an observed object.
 
@@ -758,13 +760,16 @@ def perceive_easy_scene(
             scan_guard_geom_ids,
             max_distance=0.0,
         )
-        if not scan_proxy_names:
-            return contacts
-        return [
-            contact
-            for contact in contacts
-            if not any(proxy_name in str(contact) for proxy_name in scan_proxy_names)
-        ]
+        if scan_proxy_names:
+            contacts = [
+                contact
+                for contact in contacts
+                if not any(proxy_name in str(contact) for proxy_name in scan_proxy_names)
+            ]
+        # A later contact-free frame does not certify earlier geometry static.
+        # 后续帧没有接触，也不能证明先前点云仍对应未移动的物体。
+        scan_motion_contacts.update(str(contact) for contact in contacts)
+        return contacts
 
     def move_verified_scan_segment(
         goal_qpose: np.ndarray,
@@ -1375,6 +1380,7 @@ def perceive_easy_scene(
                     "look_at": look_at.tolist(),
                     "ik_position_error": float(position_error),
                     "ik_angular_error": float(angular_error),
+                    "ik_task": "camera_pose",
                 }
             )
             if position_error > float(
@@ -1382,9 +1388,36 @@ def perceive_easy_scene(
             ) or angular_error > float(
                 getattr(cfg, "POST_CLEAR_REACQUISITION_MAX_IK_ANGULAR_ERROR", 0.25)
             ):
-                audit["reason"] = "reacquisition_ik_error"
-                reacquisition_attempts.append(audit)
-                continue
+                # The translated camera position is a preference, not a contact
+                # waypoint. Reuse the existing gaze task before abandoning it.
+                # 平移后的相机位置只是观察偏好，不是必须抵达的接触点；
+                # 复用凝视求解器寻找附近视角，后续路线和接触守卫保持不变。
+                gaze_solutions = []
+                for seed in seeds:
+                    if seed.shape != (6,) or not np.all(np.isfinite(seed)):
+                        continue
+                    gaze_q, gaze_error = active_view_planning.camera_look_at_ik(
+                        mujoco, model, data, camera_id, look_at, seed,
+                    )
+                    if (
+                        np.all(np.isfinite(gaze_q))
+                        and np.isfinite(gaze_error)
+                        and gaze_error <= float(
+                            getattr(cfg, "POST_CLEAR_REACQUISITION_MAX_IK_ANGULAR_ERROR", 0.25)
+                        )
+                    ):
+                        motion_cost = float(np.linalg.norm(gaze_q[:5] - data.qpos[:5]))
+                        gaze_solutions.append((gaze_error + 0.02 * motion_cost, gaze_q, gaze_error))
+                if not gaze_solutions:
+                    audit["reason"] = "reacquisition_ik_error"
+                    reacquisition_attempts.append(audit)
+                    continue
+                _, qpose, angular_error = min(gaze_solutions, key=lambda item: item[0])
+                audit["full_pose_ik_position_error"] = audit["ik_position_error"]
+                audit["full_pose_ik_angular_error"] = audit["ik_angular_error"]
+                audit["ik_task"] = "look_at"
+                audit["ik_position_error"] = None
+                audit["ik_angular_error"] = float(angular_error)
             working_scan = complete_scan(merge_current_views())
             route_state = workspace_nbv.build_workspace_coverage(
                 working_scan,
@@ -1485,7 +1518,11 @@ def perceive_easy_scene(
                     "matched": audit["matched"],
                     "reason": audit["reason"],
                     "route": audit.get("route_mode") or "-",
-                    "ik_position_error": f"{position_error:.4f}",
+                    "ik_task": audit["ik_task"],
+                    "ik_position_error": (
+                        f"{position_error:.4f}" if audit["ik_task"] == "camera_pose" else "-"
+                    ),
+                    "full_pose_ik_position_error": f"{position_error:.4f}",
                     "ik_angular_error": f"{angular_error:.4f}",
                 },
             )
@@ -1992,10 +2029,14 @@ def perceive_easy_scene(
                     "stop_reason", "dynamic_coverage_unreachable"
                 )
             )
-            return scan
+            # Keep the failure, but still finalize contact/revisit evidence and
+            # the measured return route below. Missing metadata is not safety.
+            # 保留扫描失败，但仍经统一收尾输出接触、重访和实测回撤路线；
+            # 不能把缺失的记录解释为没有接触或没有重定位尝试。
     scan["environment_survey"] = environment_survey
     if (
         not refinement_only
+        and not scan.get("scan_failure_reason")
         and not bool(getattr(args, "stop_after_workspace_survey", False))
         and args.active_view_planning
         and args.observation_mode != "single"
@@ -2539,6 +2580,7 @@ def perceive_easy_scene(
     )
     scan["environment_survey"] = environment_survey
     scan["blocker_geometry_refinement"] = blocker_refinement
+    scan["scan_motion_contacts"] = sorted(scan_motion_contacts)
     scan["verified_scan_terminal_qpose"] = np.asarray(
         data.qpos[:6], dtype=np.float64
     ).copy()

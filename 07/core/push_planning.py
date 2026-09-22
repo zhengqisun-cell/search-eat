@@ -4341,13 +4341,13 @@ def summarize_push_planning_failure(
             sum(
                 count
                 for reason, count in outcome_counts.items()
-                if reason == "ik_unreachable"
+                if reason.split(":", 1)[0] == "ik_unreachable"
             )
         )
         post_ik_counts = {
             reason: count
             for reason, count in outcome_counts.items()
-            if reason != "ik_unreachable"
+            if reason.split(":", 1)[0] != "ik_unreachable"
         }
         post_ik_rejected = int(sum(post_ik_counts.values()))
 
@@ -10031,6 +10031,7 @@ def plan_target_reveal_push(
     group_members: tuple[ClutterAABB, ...] | None = None,
     _contact_mode_override: str | None = None,
     risk_mode: bool = False,
+    geometry_refinement_completed: bool = False,
 ) -> PushPlan | None:
     """Plan a short push that reveals, rather than enters, an occlusion shadow.
 
@@ -10052,6 +10053,10 @@ def plan_target_reveal_push(
             containment while relaxing shadow and neighbouring-object
             clearance. / 显式第二层回退；保留 IK 与平台范围，放宽阴影和
             邻近物体净空。
+        geometry_refinement_completed: sufficient targeted RGB-D refinement
+            already completed in this scene epoch. Suppresses duplicate rescan
+            requests, never platform or collision rejection. / 本场景中已完成
+            且充分的定向补扫；仅抑制重复申请，不放宽平台或碰撞检查。
 
     Output:
         A guarded ``search_reveal_push`` plan, or ``None`` when all lateral or
@@ -10199,6 +10204,7 @@ def plan_target_reveal_push(
                 group_members=group_members,
                 _contact_mode_override=mode,
                 risk_mode=risk_mode,
+                geometry_refinement_completed=geometry_refinement_completed,
             )
 
         return select_joint_push_contact_plan(
@@ -10572,10 +10578,13 @@ def plan_target_reveal_push(
             counts.get("observation_margin_requires_refinement", 0) > 0
             for counts in rejection_counts.values()
         )
+        request_geometry_refinement = bool(
+            low_observation_margin and not geometry_refinement_completed
+        )
         root_rejection_details = {
             "reason": (
                 "blocker_geometry_refinement_required"
-                if low_observation_margin
+                if request_geometry_refinement
                 else "no_safe_reveal_push_candidate"
             ),
             "candidate_directions": len(directions),
@@ -10590,22 +10599,14 @@ def plan_target_reveal_push(
             "blocked_edges": dict(blocked_edges),
             "rejection_counts": rejection_counts,
             "platform_gates": platform_gates,
-            "force_geometry_refinement": bool(low_observation_margin),
+            "force_geometry_refinement": request_geometry_refinement,
             "geometry_refinement_trigger": (
                 "push_route_observation_margin"
-                if low_observation_margin
+                if request_geometry_refinement
                 else None
             ),
+            "geometry_refinement_completed": bool(geometry_refinement_completed),
         }
-        if low_observation_margin:
-            if diagnostics is not None:
-                diagnostics.update(
-                    {
-                        "blocker": blocker.name,
-                        **root_rejection_details,
-                    }
-                )
-            return None
         if diagnostics is not None:
             diagnostics.update(
                 {
