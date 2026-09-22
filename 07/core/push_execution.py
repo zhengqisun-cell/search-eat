@@ -657,19 +657,19 @@ class PushExecutionTelemetry:
     ) -> None:
         """Record the first pose of each unauthorized robot-object contact.
 
-        Contact identity and object pose are privileged execution/audit inputs.
-        They stop the current motion and measure post-contact displacement, but
-        never select a view, blocker, push face, direction, or endpoint.
+        The execution guard supplies contact labels as body:geom pairs. This
+        recorder stores object poses for offline displacement acceptance only;
+        it does not stop motion or select views, blockers, faces, or endpoints.
 
-        记录每个未授权机器人-物体接触的起始位姿。这些真值只会中止
-        当前动作并审计接触后位移，不会参与视角、障碍、推面、方向或终点选择。
+        执行守卫传入“主体名:几何名”接触标签。这里只保存起始位姿用于离线
+        位移验收，不中止在线动作，也不参与视角、障碍、推面或终点选择。
         """
 
         for label in contacts:
             object_label, _, robot_and_distance = str(label).partition("<->")
             robot_label, _, distance_text = robot_and_distance.partition(" dist=")
-            object_geom = object_label.split(":", 1)[0]
-            robot_geom = robot_label.split(":", 1)[0]
+            object_geom = object_label.split(":", 1)[-1]
+            robot_geom = robot_label.split(":", 1)[-1]
             try:
                 geom_id = int(self.model.geom(object_geom).id)
             except KeyError:

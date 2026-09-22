@@ -718,15 +718,30 @@ def perceive_current_view(
     valid = depth_valid & (world[:, :, 2] > min_z)
 
     segmentation_geom_ids = np.asarray(seg[..., 0], dtype=np.int64)
+    clutter_geom_names = _clutter_geom_ids(model)
+    try:
+        workplane_geom_id = int(model.geom("platform").id)
+    except KeyError:
+        workplane_geom_id = None
+    environment_ids = list(clutter_geom_names)
+    if workplane_geom_id is not None:
+        environment_ids.append(workplane_geom_id)
+    environment_mask = np.isin(segmentation_geom_ids, environment_ids)
     target_color_mask = magenta_target_mask(rgb) & valid
-    target_geom_pixels = np.asarray(segmentation_geom_ids[target_color_mask], dtype=np.int64)
-    target_geom_pixels = target_geom_pixels[target_geom_pixels >= 0]
+    # Reuse visible semantic labels: one pixel cannot be both obstacle and
+    # target. This reads no object bounds or hidden target identity/pose.
+    # 复用可见分割标签，禁止同一像素同时属于障碍和目标；
+    # 不读取物体边界或隐藏目标的身份、位置真值。
+    target_eligible_mask = (
+        target_color_mask & ~environment_mask & (segmentation_geom_ids >= 0)
+    )
+    target_geom_pixels = segmentation_geom_ids[target_eligible_mask]
     target_geom_id = (
         int(np.bincount(target_geom_pixels).argmax())
         if len(target_geom_pixels)
         else None
     )
-    target_mask = target_color_mask.copy()
+    target_mask = target_eligible_mask.copy()
     if target_geom_id is not None:
         target_mask &= segmentation_interior_mask(
             segmentation_geom_ids,
@@ -734,10 +749,6 @@ def perceive_current_view(
         )
     target_points = world[target_mask]
     target_colors = rgb[target_mask].astype(np.float64) / 255.0
-    try:
-        workplane_geom_id = int(model.geom("platform").id)
-    except KeyError:
-        workplane_geom_id = None
     object_clouds = []
     target_cloud = _object_cloud(
         "target_body",
@@ -753,7 +764,7 @@ def perceive_current_view(
     blocker_geom_id: dict[str, int] = {}
     blocker_filter_counts: dict[str, dict[str, int]] = {}
     object_pixel_mask = target_mask.copy()
-    for geom_id, blocker_name in _clutter_geom_ids(model).items():
+    for geom_id, blocker_name in clutter_geom_names.items():
         raw_geom_mask = valid & (segmentation_geom_ids == geom_id)
         mask = valid & segmentation_interior_mask(
             segmentation_geom_ids,
@@ -854,6 +865,9 @@ def perceive_current_view(
         "segmentation_interior_filter": {
             "erosion_pixels": int(cfg.RGBD_GEOM_INTERIOR_EROSION_PIXELS),
             "target_raw_pixels": int(target_color_mask.sum()),
+            "target_rejected_environment_pixels": int(
+                (target_color_mask & environment_mask).sum()
+            ),
             "target_interior_pixels": int(target_mask.sum()),
             "blockers": blocker_filter_counts,
         },
@@ -1274,6 +1288,78 @@ def merge_views(view_outputs: list[dict[str, object]]) -> dict[str, object]:
             for idx, view in enumerate(view_outputs)
         ],
     }
+
+
+@dataclass
+class ViewFusionCache:
+    """Cache one append-only sequence of fused RGB-D view records.
+
+    English contract:
+        ``view_outputs`` is owned by one observation session and may only grow
+        through ``append``. ``merged`` recomputes target, obstacle, occupancy,
+        and platform evidence only after a new view arrives. Every return value
+        is a fresh top-level dictionary so callers may attach phase-local fields
+        without modifying the cached snapshot.
+
+    中文契约：
+        ``view_outputs`` 由一次观测会话独占，只能通过 ``append`` 追加。
+        ``merged`` 仅在新增视角后重新计算目标、障碍、占用和平台证据；每次
+        返回新的顶层字典，调用方可添加阶段字段而不会污染缓存快照。
+
+    Inputs / 输入:
+        Initial immutable-after-capture view dictionaries / 已采集后不再修改的视角字典。
+
+    Outputs / 输出:
+        A current merged scan with the same schema as ``merge_views``.
+        与 ``merge_views`` 结构相同的当前融合扫描。
+    """
+
+    view_outputs: list[dict[str, object]]
+    _cached_view_count: int = -1
+    _cached_last_view_id: int = 0
+    _cached_scan: dict[str, object] | None = None
+    recomputations: int = 0
+    cache_hits: int = 0
+
+    def append(self, view: dict[str, object]) -> None:
+        """Append one completed camera observation and invalidate the cache.
+
+        中文：追加一个已经完整采集的相机观测，并使旧融合缓存失效。
+
+        Input / 输入:
+            One immutable-after-capture RGB-D view record / 一份采集后不再修改的视角记录。
+        Output / 输出:
+            None / 无返回值。
+        """
+
+        self.view_outputs.append(view)
+        self._cached_scan = None
+
+    def merged(self) -> dict[str, object]:
+        """Return the current fusion, recomputing only after views change.
+
+        中文：返回当前融合结果；只有视角数量或最后一项发生变化时才重新计算。
+
+        Input / 输入:
+            The append-only records owned by this cache / 本缓存拥有的追加式视角记录。
+        Output / 输出:
+            A fresh top-level merged-scan dictionary / 新的顶层融合扫描字典。
+        """
+
+        view_count = len(self.view_outputs)
+        last_view_id = id(self.view_outputs[-1]) if self.view_outputs else 0
+        if (
+            self._cached_scan is None
+            or self._cached_view_count != view_count
+            or self._cached_last_view_id != last_view_id
+        ):
+            self._cached_scan = merge_views(self.view_outputs)
+            self._cached_view_count = view_count
+            self._cached_last_view_id = last_view_id
+            self.recomputations += 1
+        else:
+            self.cache_hits += 1
+        return dict(self._cached_scan)
 
 
 def complete_target_cloud_symmetric(

@@ -115,7 +115,7 @@ GLOBAL_VIEW_MAX_VIEWS = 6
 # D435 类窄纵向视场需要更多观察位姿，但前提是排序会主动选择不同视线并
 # 指向未闭合平台边界；宽视场生产配置仍保持原来的 6 次预算。
 GLOBAL_VIEW_NARROW_FOVY_THRESHOLD = 75.0
-GLOBAL_VIEW_NARROW_MAX_VIEWS = 8
+GLOBAL_VIEW_NARROW_MAX_VIEWS = 12
 GLOBAL_VIEW_NARROW_CELL_GAIN_REFERENCE = 32
 GLOBAL_VIEW_NARROW_POSITION_DIVERSITY_REFERENCE = 0.12
 GLOBAL_VIEW_NARROW_AXIS_DIVERSITY_DEGREES = 35.0
@@ -453,6 +453,14 @@ WORKSPACE_SCAN_POLICY = "dynamic_only"
 # 才允许在较低覆盖率下转入清障；这不代表“已完整扫描”。
 NBV_SEMANTIC_SHADOW_COVERAGE_FLOOR = 0.75
 NBV_SEMANTIC_SHADOW_MIN_VIEWS = 3
+# Once the platform survey is otherwise ready, spend remaining NBV views only
+# on blockers whose unresolved shadows are both substantial in absolute grid
+# area and close to the largest current shadow. This prevents a one-cell
+# residual from consuming the geometry-refinement budget.
+# 平台扫描满足其余交接条件后，仅对绝对面积足够、且接近当前最大收益的
+# 阴影障碍使用剩余 NBV 预算，避免单个残余网格耗尽几何补扫次数。
+NBV_SHADOW_GEOMETRY_MIN_HYPOTHESIS_CELLS = 8
+NBV_SHADOW_GEOMETRY_MIN_RELATIVE_GAIN = 0.50
 
 # On-demand pre-push blocker refinement / 按需推动前障碍补扫
 #
@@ -525,6 +533,17 @@ TARGET_HYPOTHESIS_MIN_BLOCKER_VIEWS = 2
 POST_CLEAR_REVISIT_MAX_VIEWS = 3
 POST_CLEAR_REVISIT_TARGET_POINT_RATIO = 0.80
 POST_CLEAR_REVISIT_MIN_JOINT_DISTANCE = 0.10
+# A pushed blocker's old OBB is translated by the commanded shove only to aim
+# the verification camera. Confidence is deliberately reduced and uncertainty
+# spans the full commanded displacement; fresh RGB-D must replace this hint
+# before collision or push planning.
+# 推动后仅用指令位移平移旧 OBB，用来引导验证相机。置信度主动
+# 降低，不确定区间覆盖完整指令位移；新 RGB-D 确认前不参与避障或推动。
+POST_CLEAR_REACQUISITION_CONFIDENCE_SCALE = 0.45
+POST_CLEAR_REACQUISITION_MIN_UNCERTAINTY = 0.008
+POST_CLEAR_REACQUISITION_MAX_VIEWS = 2
+POST_CLEAR_REACQUISITION_MAX_IK_POSITION_ERROR = 0.035
+POST_CLEAR_REACQUISITION_MAX_IK_ANGULAR_ERROR = 0.25
 # A clear action can expose a different target face, so matched rescans may
 # contain fewer points even when they still describe the same object. Accept
 # that case only when the XY footprint nearly coincides and the observed center

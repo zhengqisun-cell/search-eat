@@ -22,6 +22,34 @@ ENVIRONMENT_SUPPLEMENTAL_OFFSETS = {
 }
 
 
+def set_robot_only_state(mujoco, model, scratch, qpose: np.ndarray) -> None:
+    """Apply robot joints to scratch data without copying object truth.
+
+    中文：只把机器人关节写入规划用临时状态，不复制任何物体真值。
+
+    Inputs / 输入:
+        mujoco/model: MuJoCo API and loaded robot model.
+        scratch: isolated ``MjData`` used for kinematics or collision checks.
+        qpose: command containing up to the first six robot joints.
+        MuJoCo 接口、模型、隔离的规划状态和最多六个机器人关节值。
+
+    Outputs / 输出:
+        None. Robot state and forward kinematics in ``scratch`` are updated;
+        free-joint object poses remain untouched.
+        无返回值；更新临时状态中的机器人关节和正向运动学，
+        不改动物体自由关节位姿。
+    """
+
+    q = np.asarray(qpose, dtype=np.float64).reshape(-1)
+    nq = min(6, model.nq, len(q))
+    nu = min(6, model.nu, len(q))
+    scratch.qpos[:nq] = q[:nq]
+    if nu:
+        scratch.ctrl[:nu] = q[:nu]
+    scratch.qvel[:] = 0.0
+    mujoco.mj_forward(model, scratch)
+
+
 def _offset_qposes(
     model,
     offsets: dict[str, np.ndarray],

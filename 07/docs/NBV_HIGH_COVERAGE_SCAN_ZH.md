@@ -144,10 +144,18 @@ the startup, emergency retreat, and last-resort recovery pose.
 为了减少同一轮决策中的重复计算，规划器会在**单次 NBV 决策内**缓存三类结果：
 
 - 完全相同的相机位姿 IK；
-- 同一起点、终点和 frontier 的安全路线审计；
+- 同一起点、终点和 frontier 的安全路线审计；多条候选路线共享的关节路线段会批量拆出并只审计一次；
 - 同一终点的相机正运动学、取景、视锥和视线可见网格。
 
 缓存不改变候选排序，也不跨观测保留。新 RGB-D 帧一到，下一次决策会重建缓存，因此不会使用过期占用。结果中的 `ik_cache_hits`、`route_cache_hits` 和 `visibility_cache_hits` 用于审计实际命中次数。
+
+路线段复用同时覆盖“与已观测障碍保持净空”和“只能经过已确认自由空间”两种检查。输入是完整候选关节链，输出仍是原来的整链安全结果及失败采样位置。起点附近允许退出已有浅净空的规则仍由整链检查最终裁定，因此分段缓存既不会增加自由网格，也不会放宽碰撞条件。
+
+Shared route-segment reuse covers both observed-occupancy clearance and
+known-free-space checks. Its input is the complete candidate joint chain; its
+output remains the original whole-chain safety result and rejection sample.
+The unchanged whole-chain check still resolves the bounded start-clearance
+escape case, so segment reuse adds neither free cells nor collision tolerance.
 
 除了每个路径点的局部跟踪等待上限，整条扫描指令折线还共享 `6000` 个等待步的确定性工作预算。超出后返回 `path_tracking_total_wait_budget` 并沿实测历史回撤。这不会跳过路径点，只是防止很多局部计数反复清零后让一个无效视角无界占用时间。
 
@@ -174,6 +182,14 @@ the startup, emergency retreat, and last-resort recovery pose.
 - 新视角看到失效区域后，它们才能重新成为已观察平台或已解释占用。
 
 这避免了两种相反错误：既不会因为一个障碍移动而丢掉整个平台的扫描成果，也不会拿已经过期的障碍 OBB 继续规划。
+若清障后的纯观测几何补扫已完成，但新场景版本的扫描门尚未恢复，
+时序监督器只允许返回一轮新的动态扫描。它不会因为“补扫完成”而直接
+授权下一个物理动作；新一轮仍不达标时，任务会明确失败。
+
+After an observation-only geometry refinement, the temporal supervisor may
+request one fresh dynamic survey, but it never treats refinement completion as
+permission for another physical action. The task still fails explicitly if the
+new survey cannot restore the gate.
 
 ## 8. 什么时候停止工作区扫描
 
@@ -185,6 +201,21 @@ the startup, emergency retreat, and last-resort recovery pose.
 
 其中“80% + 平台边界”只是质量门槛，不再能跳过目标尺寸未知区检查。
 视角数量继续写入审计记录，但不能替代空间证据闭合。
+
+高阴影收益障碍的 OBB 通常还必须同时通过多视角收敛、表面拟合和
+未观测方向扩张受限三项检查。只有安全几何补扫路线已经耗尽，且某个障碍
+仅缺“时序收敛”、已有至少 3 个来源视角、表面拟合和扩张约束均通过、
+没有离散异常点团时，才允许使用已观测原始边界构成的保守几何进入后续
+阴影探索。这不会把 OBB 标记为已收敛，也不会跳过后续推动规划的保守几何和
+整机碰撞检查。`geometry_refinement_fallback_used` 和每个障碍的
+`refinement_fallback_eligible` 保存该交接的审计证据。
+
+Normally, a high-value shadow blocker's OBB must pass temporal convergence,
+surface fitting, and constrained unseen-direction expansion. A conservative
+handoff is allowed only after every safe refinement route is exhausted and the
+sole failed gate is temporal convergence, with at least three source views and
+no geometric anomaly. The OBB remains explicitly non-converged, and downstream
+conservative geometry and whole-arm collision checks remain mandatory.
 
 此外，单回合最多执行 6 个动态工作区 NBV。这是探索预算，不是完整覆盖的成功条件。
 

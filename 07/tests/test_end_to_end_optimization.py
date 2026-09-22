@@ -7,6 +7,7 @@ planning geometry; no MuJoCo body pose or qpos truth is used.
 from __future__ import annotations
 
 import dataclasses
+import ast
 import inspect
 import tempfile
 import unittest
@@ -96,6 +97,44 @@ def blocker_view(name, points, camera_position):
 
 
 class ObservedOccupancyTests(unittest.TestCase):
+    def test_geometry_refinement_can_raise_current_camera_with_shared_ik(self):
+        """A raised bearing is dynamic and uses the unchanged IK/repeat gates.
+
+        上移候选由当前相机和观测盒顶生成，仍受相同 IK 与重复位姿门控约束。
+        """
+
+        occupancy = SimpleNamespace(
+            center=np.array([0.24, -0.1, 0.1]),
+            robust_mins=np.array([0.21, -0.13, 0.05]),
+            robust_maxs=np.array([0.27, -0.07, 0.15]),
+            obb_axes_xy=np.eye(2), obb_half_xy=np.array([0.03, 0.03]),
+        )
+        scan = {"occupancies": {"observed_box": occupancy}}
+        data = SimpleNamespace(qpos=np.zeros(6), cam_xpos=np.array([[0.12, -0.02, 0.18]]))
+        mj = SimpleNamespace(mjtObj=SimpleNamespace(mjOBJ_CAMERA=1), mj_name2id=lambda *_: 0)
+
+        def solve(_mj, _model, _data, _id, eye, _look, _seed):
+            return np.r_[eye * 10.0, np.zeros(3)], 0.001, 0.01
+
+        with patch.object(active_view_planning, "camera_pose_ik", side_effect=solve) as ik:
+            candidates = active_view_planning.blocker_geometry_refinement_candidates(
+                mj, None, data, scan, "observed_box"
+            )
+            raised = next(item for item in candidates if item.name.endswith("raised_current"))
+            np.testing.assert_allclose(raised.camera_position, [0.12, -0.02, 0.275])
+            self.assertEqual(ik.call_count, 18)
+            repeated = active_view_planning.blocker_geometry_refinement_candidates(
+                mj, None, data, scan, "observed_box", [raised.qpos]
+            )
+            self.assertFalse(any(item.name.endswith("raised_current") for item in repeated))
+            ik.side_effect = lambda *args: (solve(*args)[0], 0.036, 0.01)
+            self.assertEqual(
+                active_view_planning.blocker_geometry_refinement_candidates(
+                    mj, None, data, scan, "observed_box"
+                ), []
+            )
+        np.testing.assert_allclose(data.cam_xpos, [[0.12, -0.02, 0.18]])
+
     @classmethod
     def setUpClass(cls):
         """Generate the derived MJCF needed by MuJoCo geometry tests."""
@@ -151,6 +190,69 @@ class ObservedOccupancyTests(unittest.TestCase):
             ),
             geom_ids == 7,
         )
+
+    def test_target_color_rejects_purple_without_losing_magenta(self):
+        """Separate target hue from purple across target brightness levels.
+
+        区分洋红色与紫色，不按场景名称或物体真值来识别目标。
+        """
+
+        rgb = np.array([[
+            [255, 0, 255], [230, 26, 217], [160, 18, 151],
+            [173, 97, 229], [180, 85, 240], [255, 255, 255],
+        ]], dtype=np.uint8)
+        np.testing.assert_array_equal(
+            clutter_perception.magenta_target_mask(rgb),
+            [[True, True, True, False, False, False]],
+        )
+
+    def test_target_pixels_cannot_also_belong_to_known_environment(self):
+        """Segmentation ownership wins over an ambiguous target color.
+
+        已知障碍和平台像素不能进入目标点云；目标隐藏时必须返回空目标。
+        使用合成图像和标签，不依赖物体位姿或 GPU 渲染。
+        """
+
+        for target_visible in (False, True):
+            with self.subTest(target_visible=target_visible):
+                rgb = np.full((24, 48, 3), 30, dtype=np.uint8)
+                seg = np.full((24, 48, 2), 99, dtype=np.int64)
+                rgb[2:22, 24:44] = [255, 0, 255]
+                seg[2:22, 24:44, 0] = 77
+                rgb[:2, :2] = [255, 0, 255]
+                seg[:2, :2, 0] = -1
+                rgb[:2, 5:7] = [255, 0, 255]
+                if target_visible:
+                    rgb[4:14, 4:14] = [230, 26, 217]
+                    seg[4:14, 4:14, 0] = 42
+                ys, xs = np.mgrid[:24, :48]
+                world = np.stack(
+                    [0.2 + xs * 0.001, ys * 0.001, np.full(xs.shape, 0.08)],
+                    axis=-1,
+                )
+                with (
+                    patch.object(clutter_perception, "render_wrist_rgbd_segmentation",
+                                 return_value=(rgb, np.full((24, 48), 0.3), seg)),
+                    patch.object(clutter_perception, "camera_points", return_value=world),
+                    patch.object(clutter_perception, "_clutter_geom_ids",
+                                 return_value={77: "clutter_00"}),
+                    patch.object(clutter_perception, "camera_workspace_cells", return_value=set()),
+                    patch.object(clutter_perception, "camera_workplane_cells", return_value=set()),
+                    patch.object(cfg, "PLATFORM_BOUNDARY_DISCOVERY_ENABLED", False),
+                    patch.object(cfg, "RGBD_GEOM_INTERIOR_EROSION_PIXELS", 1),
+                ):
+                    scan = clutter_perception.perceive_current_view(
+                        Mock(), SimpleNamespace(geom=lambda name: SimpleNamespace(id=99)),
+                        Mock(), width=48, height=24,
+                    )
+                self.assertEqual(scan["target_geom_id"], 42 if target_visible else None)
+                self.assertEqual(len(scan["target_points"]), 64 if target_visible else 0)
+                self.assertFalse(np.any(scan["target_mask"] & (seg[..., 0] != 42)))
+                self.assertEqual(scan["clutter"][0].name, "clutter_00")
+                self.assertEqual(
+                    scan["segmentation_interior_filter"]["target_rejected_environment_pixels"],
+                    404,
+                )
 
     def test_dense_new_top_view_does_not_drown_old_side_geometry(self):
         """A repeated top view must not erase older side/support evidence.
@@ -353,6 +455,53 @@ class ObservedOccupancyTests(unittest.TestCase):
             blocker.occupancy.obb_half_xy,
             prepared.occupancy.obb_half_xy,
         )
+
+    def test_blocker_geometry_accepts_supported_disconnected_surfaces(self):
+        """Occluded strips cannot overrule a converged, fully supported box.
+
+        顶部与底部属于同一盒面，中间未观测；只有三项几何证据齐全时放行。
+        """
+
+        x, y = np.meshgrid(np.linspace(0.22, 0.26, 21), np.linspace(-0.025, 0.025, 26))
+        top = np.column_stack([x.ravel(), y.ravel(), np.full(x.size, 0.14)])
+        y, z = np.meshgrid(np.linspace(-0.025, 0.025, 26), np.linspace(0.05, 0.07, 11))
+        lower = np.column_stack([np.full(y.size, 0.22), y.ravel(), z.ravel()])
+        upper = lower + [0.0, 0.0, 0.07]
+        chunks = [np.vstack([top, upper]), lower, top]
+        occupancy = build_occupancy(
+            "observed_box", np.vstack(chunks), source_views=("upper", "lower", "top"),
+            support_plane_z=0.05,
+        )
+        scan = {
+            "occupancies": {"observed_box": occupancy},
+            "views": [],
+            "_raw_view_outputs": [
+                {"source_view_name": name, "clutter": [SimpleNamespace(name="observed_box", points=points)]}
+                for name, points in zip(("upper", "lower", "top"), chunks)
+            ],
+        }
+        evidence = active_view_planning.blocker_geometry_evidence(scan, "observed_box")
+        self.assertTrue(evidence["geometry_sufficient"])
+        self.assertGreaterEqual(evidence["significant_component_count"], 2)
+        self.assertFalse(evidence["geometry_anomalous"])
+        self.assertTrue(evidence["sufficient"])
+        self.assertIn("disconnected_surface_patches", evidence["diagnostic_warnings"])
+        for helper, field in (
+            ("_cumulative_obb_convergence", "obb_converged"),
+            ("_obb_surface_fit", "obb_surface_fit"),
+            ("_obb_expansion_support", "obb_expansion_constrained"),
+        ):
+            original = getattr(active_view_planning, helper)
+            details = (
+                original(occupancy, active_view_planning._blocker_view_geometry_records(scan, "observed_box"))
+                if helper == "_cumulative_obb_convergence" else original(occupancy)
+            )
+            with self.subTest(missing=field), patch.object(
+                active_view_planning, helper, return_value={**details, field: False}
+            ):
+                rejected = active_view_planning.blocker_geometry_evidence(scan, "observed_box")
+                self.assertFalse(rejected["sufficient"])
+                self.assertIn("disconnected_observed_geometry", rejected["reason"])
 
     def test_blocker_geometry_evidence_rejects_disconnected_fused_span(self):
         """多个离散点团不得被包成一个可推动 OBB。"""
@@ -1715,6 +1864,24 @@ class ObservedOccupancyTests(unittest.TestCase):
             edge["post_ik_rejection_counts"],
         )
 
+    def test_push_failure_summary_recognizes_ik_mode_suffixes(self):
+        """IK pose-mode suffixes cannot be reported as a geometry rejection.
+
+        带姿态模式后缀的 IK 失败仍是 IK 失败，不能冒充已通过 IK。
+        """
+
+        summary = push_planning.summarize_push_planning_failure({
+            "rejection_counts": {"reveal_0": {
+                "ik_unreachable:position_only": 12,
+                "ik_unreachable:push_aligned": 12,
+            }},
+            "ik_attempts_by_direction": {"reveal_0": 24},
+        })
+        edge = summary["edges"][0]
+        self.assertEqual(edge["ik_rejected"], 24)
+        self.assertEqual(edge["post_ik_rejected"], 0)
+        self.assertEqual(edge["terminal_reason"], "all_candidates_failed_ik_accuracy")
+
     def test_target_reveal_uses_joint_complete_plan_selector(self):
         """隐藏目标揭露推动也必须统一比较两种完整接触计划。"""
 
@@ -1862,7 +2029,7 @@ class ObservedOccupancyTests(unittest.TestCase):
             blocker,
             away,
         )
-        self.assertEqual(len(directions), 1)
+        self.assertEqual(len(directions), 4)
         np.testing.assert_allclose(directions[0], -away, atol=1e-8)
         face_normals = push_clearance.observed_side_face_normals(blocker)
         self.assertTrue(
@@ -1891,19 +2058,45 @@ class ObservedOccupancyTests(unittest.TestCase):
         )
         self.assertEqual({float(item[0]) for item in variants}, {0.0})
 
-    def test_reveal_shadow_guard_uses_native_radial_axis(self):
-        """斜向候选只有在阴影原生轴上后退足够距离才可通过。"""
+    def test_reveal_shadow_guard_checks_full_obb_sweep(self):
+        """四个正推方向只拒绝真正扫入目标可能阴影的路线。"""
 
-        hypotheses = [{"away_direction": np.array([1.0, 0.0, 0.0])}]
-        angled_retreat = np.array([-0.5, np.sqrt(0.75)])
+        points = box_points([0.20, 0.0, 0.09], [0.02, 0.02, 0.04], seed=812)
+        occupancy = build_occupancy("clutter_00", points)
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=1,
+            points=occupancy.voxel_points,
+            mins=np.array([0.18, -0.02, cfg.PLAT_TOP]),
+            maxs=np.array([0.22, 0.02, 0.13]),
+            occupancy=occupancy,
+        )
+        hypotheses = [
+            {
+                "center": np.array([0.2725, 0.0, 0.09]),
+                "away_direction": np.array([1.0, 0.0, 0.0]),
+                "tangent_direction": np.array([0.0, 1.0, 0.0]),
+                "shadow_near": 0.030,
+                "shadow_far": 0.115,
+                "tangent_half_extent": 0.020,
+            }
+        ]
         self.assertTrue(
-            push_clearance.push_retreats_from_search_shadows(
-                angled_retreat, 0.035, hypotheses
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([-1.0, 0.0]), 0.035, hypotheses
+            )
+        )
+        # A perpendicular face push remains in front of the shadow cell and is
+        # therefore safe even though it does not retreat along the shadow axis.
+        # 垂直于阴影轴的正推仍留在阴影前方，因此应放行。
+        self.assertTrue(
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([0.0, 1.0]), 0.035, hypotheses
             )
         )
         self.assertFalse(
-            push_clearance.push_retreats_from_search_shadows(
-                np.array([0.1, 0.995]), 0.035, hypotheses
+            push_clearance.push_sweep_avoids_search_shadows(
+                blocker, np.array([1.0, 0.0]), 0.035, hypotheses
             )
         )
 
@@ -3110,6 +3303,36 @@ class ObservedOccupancyTests(unittest.TestCase):
             easy_runner.verified_scan_start_anchor(scan, terminal + 0.03)
         )
 
+    def test_hidden_target_clear_requires_home_anchor(self):
+        """目标仍隐藏时，观察相机姿态不得直接成为推动起点。"""
+
+        terminal = np.array([0.1, -0.7, 0.5, 0.6, 0.2, 0.5])
+        scan = {"verified_scan_terminal_qpose": terminal.copy()}
+
+        anchor, mode = easy_runner.select_local_clear_start_anchor(
+            scan,
+            terminal,
+            target_workspace_anchored=False,
+        )
+
+        self.assertIsNone(anchor)
+        self.assertEqual("home_target_reveal", mode)
+
+    def test_located_target_clear_requires_home_anchor(self):
+        """目标已定位时，扫描姿态仍不能直接成为推动起点。"""
+
+        terminal = np.array([0.1, -0.7, 0.5, 0.6, 0.2, 0.5])
+        scan = {"verified_scan_terminal_qpose": terminal.copy()}
+
+        anchor, mode = easy_runner.select_local_clear_start_anchor(
+            scan,
+            terminal,
+            target_workspace_anchored=True,
+        )
+
+        self.assertIsNone(anchor)
+        self.assertEqual("home_target_workspace", mode)
+
     def test_push_return_anchor_prefers_plan_and_falls_back_to_home(self):
         """执行器应返回计划锚点；无效锚点必须显式回退 HOME。"""
 
@@ -3422,6 +3645,86 @@ class ObservedOccupancyTests(unittest.TestCase):
             [call.kwargs["preferred_blocker_names"] for call in clear_mock.call_args_list],
             [["clutter_00"], ["clutter_01"]],
         )
+
+    def test_exhausted_refinement_checks_next_blocker_without_fake_completion(self):
+        """Unavailable same-epoch refinement permits alternates, not unsafe reuse.
+
+        同场景已尝试的补扫不能重复阻塞其他障碍，也不能伪装成补扫成功。
+        """
+
+        first = SimpleNamespace(name="clutter_00", occupancy=SimpleNamespace(uncertain=False))
+        second = SimpleNamespace(name="clutter_01", occupancy=SimpleNamespace(uncertain=False))
+        assessment = SimpleNamespace(
+            preferred_action="push", fallback_action="relocate",
+            to_log=lambda: {"preferred": "push"},
+        )
+        record = {
+            "blocker": "clutter_00", "scene_epoch": 2, "requested": True,
+            "performed": False, "after": {"sufficient": True},
+            "reason": "no_safe_informative_refinement_view",
+        }
+        for label, record_updates, record_key, physical, second_acted in (
+            ("exhausted", {}, "clutter_00", False, True),
+            ("stale", {"scene_epoch": 1}, "clutter_00", False, True),
+            ("not_requested", {"requested": False}, "clutter_00", False, True),
+            ("other_blocker", {}, "clutter_01", False, True),
+            ("physical_interruption", {}, "clutter_00", True, True),
+            ("all_unavailable", {}, "clutter_00", False, False),
+        ):
+            with self.subTest(case=label):
+                scan = {
+                    "scene_epoch": 2, "target_points": np.empty((0, 3)),
+                    "space_search": {"reveal_required": True},
+                    "likely_occluders": [first.name, second.name],
+                    "clutter": [first, second], "grasp_blockers": [],
+                    "blocker_geometry_refinement_records": {
+                        record_key: {**record, **record_updates},
+                    },
+                }
+                first_result = {
+                    "reason": "blocker_geometry_refinement_required",
+                    "blocker": first.name,
+                    "planning_diagnostics": {"clutter_00": {"reason": "low_margin"}},
+                    "pushes": [{"status": "interrupted"}] if physical else [],
+                }
+                with (
+                    patch.object(blocker_action_policy, "rank_blocker_actions",
+                                 return_value=[(first, assessment), (second, assessment)]),
+                    patch.object(easy_runner, "hidden_target_conservative_push_readiness",
+                                 return_value=(False, "not_needed")),
+                    patch.object(easy_runner, "execute_local_clear", side_effect=[
+                        (False, first_result),
+                        (second_acted, {"blocker": second.name,
+                                        "reason": "ok" if second_acted else "local_clear_unavailable",
+                                        "pushes": [{"status": "ok"}] if second_acted else []}),
+                    ]) as clear_mock,
+                    patch.object(easy_runner, "execute_blocker_relocation",
+                                 return_value=(False, {"reason": "unavailable", "relocations": []})) as relocate,
+                    patch.object(easy_runner.shape_runner, "print_stage"),
+                ):
+                    acted, result = easy_runner.execute_size_aware_clear(
+                        object(), object(), object(), scan, SimpleNamespace(),
+                        graspnet_class=object(),
+                    )
+                self.assertFalse(easy_runner.blocker_geometry_refinement_completed(scan, first.name))
+                if label in {"exhausted", "all_unavailable"}:
+                    self.assertEqual(acted, second_acted)
+                    self.assertEqual(clear_mock.call_count, 2)
+                    failures = result.get("previous_blocker_failures", result.get("planning_failures"))
+                    self.assertEqual(failures[0]["reason"], "blocker_geometry_refinement_exhausted")
+                    self.assertEqual(failures[0]["planning_diagnostics"], first_result["planning_diagnostics"])
+                    self.assertEqual(result["blocker"], second.name if second_acted else first.name)
+                    self.assertFalse(any(call.kwargs["preferred_blocker_names"] == [first.name]
+                                         for call in relocate.call_args_list))
+                    if not second_acted:
+                        self.assertEqual(result["reason"], "clear_action_unavailable")
+                else:
+                    self.assertFalse(acted)
+                    self.assertEqual(clear_mock.call_count, 1)
+                    relocate.assert_not_called()
+                    self.assertEqual(result["reason"],
+                                     "clear_action_interrupted_without_safe_rescan" if physical
+                                     else "blocker_geometry_refinement_required")
 
     def test_route_blocker_dependency_uses_only_structured_clutter_evidence(self):
         """前置清障只能由已观测障碍的结构化路线碰撞证据触发。"""
@@ -4209,6 +4512,52 @@ class ObservedOccupancyTests(unittest.TestCase):
             workflow_source,
         )
 
+    def test_unplanned_contact_audit_decodes_body_geom_labels(self):
+        """Decode body:geom labels without losing target or finger identity.
+
+        正确区分主体名与几何名，保留目标接触和两爪各自的离线位移记录。
+        """
+
+        for prefixed in (True, False):
+            with self.subTest(prefixed=prefixed):
+                model = Mock(geom_bodyid=np.array([1], dtype=int))
+                model.geom.side_effect = lambda name: SimpleNamespace(
+                    id={"target": 0}[name]
+                )
+                model.body.return_value = SimpleNamespace(name="target_body")
+                data = SimpleNamespace(
+                    time=1.0,
+                    xpos=np.array([[0.0, 0.0, 0.0], [0.2, 0.0, 0.05]]),
+                )
+                telemetry = object.__new__(push_execution.PushExecutionTelemetry)
+                telemetry.model = model
+                telemetry.data = data
+                telemetry.unplanned_contact_events = []
+                object_label = "target_body:target" if prefixed else "target"
+                parts = ("fixed_finger_col", "moving_finger_col")
+                labels = [
+                    f"{object_label}<->{('gripper:' if prefixed else '')}{part}"
+                    " dist=-0.0001"
+                    for part in parts
+                ]
+
+                telemetry.record_unplanned_contacts(labels + labels[:1], "retreat")
+
+                self.assertEqual(len(telemetry.unplanned_contact_events), 2)
+                self.assertEqual(
+                    [event["robot_part"] for event in telemetry.unplanned_contact_events],
+                    list(parts),
+                )
+                data.xpos[1, 0] += 0.006
+                telemetry.mark_contact_recovery(True)
+                for event in telemetry.contact_event_summary():
+                    self.assertEqual(event["object"], "target_body")
+                    self.assertAlmostEqual(event["penetration_m"], 0.0001)
+                    self.assertAlmostEqual(event["displacement_m"], 0.006)
+                    self.assertTrue(event["hard_failure"])
+                    self.assertEqual(event["audit_scope"], "offline_only")
+                    self.assertEqual(event["recovery_result"], "safe_retreat_complete")
+
     def test_push_end_snapshot_separates_push_from_retreat_motion(self):
         """推动末端快照不得被后续回撤中的物体位移覆盖。"""
 
@@ -4650,6 +4999,353 @@ class ObservedOccupancyTests(unittest.TestCase):
         }
         self.assertFalse(easy_runner.target_observation_ready(insufficient, args)["ready"])
         self.assertTrue(easy_runner.target_observation_ready(enough, args)["ready"])
+
+    def test_bounded_verification_retains_only_fresh_contact_free_context(self):
+        """恢复重扫保留提示和同 epoch 无接触点云，不带入推动前的旧几何。"""
+
+        source = ast.parse(inspect.getsource(easy_runner.run))
+        call = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "perceive_easy_scene"
+            and len(node.args) > 3
+            and isinstance(node.args[3], ast.Name)
+            and node.args[3].id == "verification_args"
+        )
+        prior_assignment = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "verification_prior_scan"
+                for target in node.targets
+            )
+        )
+        expression = compile(ast.fix_missing_locations(ast.Module(
+            body=[prior_assignment, ast.Expr(value=call)], type_ignores=[],
+        )), "verification_call", "exec")
+        pre_action = {"scene_epoch": 2, "_raw_view_outputs": [object()]}
+        views = [{"source_view_name": "last_safe", "clutter_names": ["clutter_02"]}]
+        hints = [{"blocker": "clutter_02", "planning_use": "reacquisition_only"}]
+        pending = {
+            "stationary_prior_scan": pre_action,
+            "target_revisit_views": views,
+            "blocker_reacquisition_hints": hints,
+        }
+        current_qpose = np.arange(6, dtype=float)
+        for epoch, contacts, expected_reuse in (
+            (3, [], True),
+            (2, [], False),
+            (3, ["clutter_02<->fixed_root_col"], False),
+            (3, None, False),
+        ):
+            with self.subTest(epoch=epoch, contacts=contacts):
+                fresh = {
+                    "scene_epoch": epoch,
+                    "scan_motion_contacts": contacts,
+                    "_raw_view_outputs": [object()],
+                }
+                if contacts is None:
+                    fresh.pop("scan_motion_contacts")
+                perceive = Mock()
+                exec(expression, {
+                    "perceive_easy_scene": perceive,
+                    "mujoco": object(), "model": object(),
+                    "data": SimpleNamespace(qpos=current_qpose),
+                    "verification_args": SimpleNamespace(max_active_views=1),
+                    "viewer": None, "np": np, "scan": fresh,
+                    "pending_clear": pending,
+                    "clear_coordinator": SimpleNamespace(
+                        scene_epoch=3, coverage_memory=object(),
+                    ),
+                })
+                kwargs = perceive.call_args.kwargs
+                self.assertIs(kwargs["revisit_views"], views)
+                self.assertIs(kwargs["reacquisition_hints"], hints)
+                self.assertIs(
+                    kwargs["stationary_prior_scan"], fresh if expected_reuse else None,
+                )
+                if expected_reuse:
+                    np.testing.assert_array_equal(kwargs["bootstrap_qpose"], current_qpose)
+                    self.assertFalse(np.shares_memory(kwargs["bootstrap_qpose"], current_qpose))
+                else:
+                    self.assertIsNone(kwargs["bootstrap_qpose"])
+
+    def test_standard_grasp_planning_failure_reuses_stationary_observation(self):
+        """普通候选规划失败也保留点云；同 epoch 无接触重扫从当前姿态开始。"""
+
+        source = ast.parse(inspect.getsource(easy_runner.run))
+        choice_branch = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "choice is not None"
+        )
+        scan = {"scene_epoch": 3, "scan_motion_contacts": [], "_raw_view_outputs": [object()]}
+        revisit = [{"source_view_name": "last_target_view"}]
+        context = Mock(return_value=(scan, revisit))
+        namespace = {
+            "scan": scan, "direct_grasp_probe_this_cycle": False,
+            "all_pushes": [], "target_observation_retry_context": context,
+            "observation_retry_prior_scan": None,
+            "observation_retry_revisit_views": [],
+        }
+        exec(compile(ast.Module(body=choice_branch.orelse, type_ignores=[]), "no_grasp_choice", "exec"), namespace)
+        context.assert_called_once_with(scan)
+        self.assertIs(namespace["observation_retry_prior_scan"], scan)
+        self.assertIs(namespace["observation_retry_revisit_views"], revisit)
+        self.assertNotIn("target_observation_retry_context", ast.unparse(choice_branch.body))
+
+        assignments = [
+            node for node in ast.walk(source)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id in {"retry_prior_scan", "retry_revisit_views"} for t in node.targets)
+        ]
+        call = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "perceive_easy_scene"
+            and len(node.args) > 3 and isinstance(node.args[3], ast.Name)
+            and node.args[3].id == "args"
+        )
+        code = compile(ast.fix_missing_locations(ast.Module(
+            body=[*assignments, ast.Expr(value=call)], type_ignores=[],
+        )), "stationary_retry_entry", "exec")
+        qpos = np.arange(6, dtype=float)
+        for epoch, contacts, retained in (
+            (3, [], True), (2, [], False),
+            (3, ["clutter_02<->fixed_pad_col"], False), (3, None, False),
+        ):
+            with self.subTest(epoch=epoch, contacts=contacts):
+                prior = {"scene_epoch": epoch, "_raw_view_outputs": [object()]}
+                if contacts is not None:
+                    prior["scan_motion_contacts"] = contacts
+                perceive = Mock()
+                namespace = {
+                    "observation_retry_prior_scan": prior,
+                    "observation_retry_revisit_views": revisit,
+                    "pending_clear": None, "active_refinement_request": None,
+                    "clear_coordinator": SimpleNamespace(scene_epoch=3, coverage_memory=object()),
+                    "perceive_easy_scene": perceive, "mujoco": object(),
+                    "model": object(), "data": SimpleNamespace(qpos=qpos),
+                    "args": object(), "viewer": None, "np": np,
+                }
+                exec(code, namespace)
+                kwargs = perceive.call_args.kwargs
+                self.assertIs(kwargs["stationary_prior_scan"], prior if retained else None)
+                self.assertEqual(kwargs["revisit_views"], revisit if retained else [])
+                if retained:
+                    np.testing.assert_array_equal(kwargs["bootstrap_qpose"], qpos)
+                    self.assertFalse(np.shares_memory(kwargs["bootstrap_qpose"], qpos))
+                else:
+                    self.assertIsNone(kwargs["bootstrap_qpose"])
+
+    def test_refined_geometry_survives_one_contact_free_survey_retry(self):
+        """补扫后的同场景无接触点云传入下一轮，不能跨推动或另一个补扫复用。"""
+
+        source = ast.parse(inspect.getsource(easy_runner.run))
+        retry_branch = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.If)
+            and "survey_retry_after_geometry_refinement" in ast.unparse(node.test)
+        )
+        body = [node for node in retry_branch.body if not isinstance(node, ast.Continue)]
+        code = compile(ast.Module(body=body, type_ignores=[]), "refinement_retry", "exec")
+        for epoch, contacts, retained in (
+            (3, [], True), (2, [], False),
+            (3, ["clutter_01<->fixed_root_col"], False), (3, None, False),
+        ):
+            with self.subTest(epoch=epoch, contacts=contacts):
+                scan = {"scene_epoch": epoch, "_raw_view_outputs": [object()] * 5}
+                if contacts is not None:
+                    scan["scan_motion_contacts"] = contacts
+                namespace = {
+                    "scan": scan,
+                    "observation_retry_prior_scan": None,
+                    "observation_retry_revisit_views": [],
+                    "clear_coordinator": SimpleNamespace(scene_epoch=3),
+                    "refinement_record": {"blocker": "clutter_01"},
+                    "post_scan_directive": SimpleNamespace(
+                        reason="survey_retry_after_geometry_refinement",
+                    ),
+                    "shape_runner": SimpleNamespace(print_stage=Mock()),
+                }
+                exec(code, namespace)
+                self.assertIs(namespace["observation_retry_prior_scan"], scan if retained else None)
+                self.assertEqual(namespace["observation_retry_revisit_views"], [])
+
+        assignment = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "retry_prior_scan" for t in node.targets)
+        )
+        code = compile(ast.Module(body=[assignment], type_ignores=[]), "retry_consumer", "exec")
+        for pending, refinement, epoch, accepted in (
+            (None, None, 3, True), (object(), None, 3, False),
+            (None, object(), 3, False), (None, None, 4, False),
+        ):
+            with self.subTest(pending=pending, refinement=refinement, epoch=epoch):
+                scan = {"scene_epoch": 3, "scan_motion_contacts": []}
+                namespace = {
+                    "observation_retry_prior_scan": scan,
+                    "pending_clear": pending, "active_refinement_request": refinement,
+                    "clear_coordinator": SimpleNamespace(scene_epoch=epoch),
+                }
+                exec(code, namespace)
+                self.assertIs(namespace["retry_prior_scan"], scan if accepted else None)
+
+    def test_scan_contact_guard_records_contacts_without_relaxing_stop(self):
+        """首次扫描接触照常中止，同时使后续点云复用失效。"""
+
+        source = ast.parse(inspect.getsource(easy_runner.perceive_easy_scene))
+        guard = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.FunctionDef) and node.name == "scan_motion_guard"
+        )
+        contacts = ["clutter_02<->fixed_pad_col"]
+        recorded = set()
+        getter = Mock(return_value=contacts)
+        namespace = {
+            "scan_motion_contacts": recorded,
+            "eval_shapes": SimpleNamespace(robot_contacts_with_geoms=getter),
+            "model": object(), "data": object(),
+            "scan_guard_geom_ids": (1, 2), "scan_proxy_names": (),
+        }
+        exec(compile(ast.Module(body=[guard], type_ignores=[]), "scan_guard", "exec"), namespace)
+        self.assertEqual(namespace["scan_motion_guard"](), contacts)
+        self.assertEqual(recorded, set(contacts))
+        getter.return_value = []
+        self.assertEqual(namespace["scan_motion_guard"](), [])
+        self.assertEqual(recorded, set(contacts))
+
+    def test_incomplete_survey_keeps_verification_metadata(self):
+        """扫描门控未达标也必须完成统一收尾，不能丢失接触和重定位记录。"""
+
+        import mujoco
+
+        model = mujoco.MjModel.from_xml_path(str(self.partial_occlusion_xml))
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        args = easy_runner.make_parser().parse_args([
+            "--no-gui", "--active-view-planning",
+            "--workspace-scan-policy", "dynamic_only",
+            "--observation-mode", "active",
+        ])
+        with (
+            patch.object(easy_runner.bridge, "observation_qposes", return_value=[]),
+            patch.object(easy_runner.workspace_nbv_controller, "run_workspace_survey", return_value={
+                "coverage_met": False,
+                "survey_ready": False,
+                "stop_reason": "blocker_geometry_unresolved",
+            }) as survey,
+            patch.object(
+                active_view_planning, "rank_active_view_candidates",
+                side_effect=AssertionError("Incomplete survey must not start target NBV"),
+            ),
+        ):
+            scan = easy_runner.perceive_easy_scene(
+                mujoco, model, data, args, scene_epoch=3,
+                reacquisition_hints=[{"blocker": "clutter_02"}],
+            )
+        survey.assert_called_once()
+        self.assertEqual(scan["scene_epoch"], 3)
+        self.assertEqual(scan["scan_failure_reason"], "blocker_geometry_unresolved")
+        self.assertEqual(scan["scan_motion_contacts"], [])
+        self.assertEqual(scan["post_clear_reacquisition"]["requested"], ["clutter_02"])
+        self.assertFalse(scan["post_clear_reacquisition"]["complete"])
+        self.assertIn("verified_scan_terminal_qpose", scan)
+        self.assertIn("verified_scan_return_qposes", scan)
+        self.assertIn("blocker_geometry_refinement", scan)
+
+    def test_reacquisition_gaze_fallback_preserves_route_and_capture_guards(self):
+        """指定相机位置不可达时可凝视，但仍须安全路线和真实新观测确认。"""
+
+        source = ast.parse(inspect.getsource(easy_runner.perceive_easy_scene))
+        loop = next(
+            node for node in ast.walk(source)
+            if isinstance(node, ast.For)
+            and isinstance(node.target, ast.Name) and node.target.id == "hint"
+            and isinstance(node.iter, ast.Subscript)
+            and isinstance(node.iter.value, ast.Name)
+            and node.iter.value.id == "reacquisition_plan"
+        )
+        executable = compile(ast.Module(body=[loop], type_ignores=[]), "reacquisition", "exec")
+        primary_q = np.zeros(6)
+        gaze_q = np.full(6, 0.01)
+        for position_error, gaze_error, safe_route, captured in (
+            (0.001, 0.01, True, True),
+            (0.03637, 0.01, True, True),
+            (0.03637, 0.4, True, True),
+            (0.03637, float("nan"), True, True),
+            (0.03637, 0.01, False, True),
+            (0.03637, 0.01, True, False),
+        ):
+            with self.subTest(position_error=position_error, gaze_error=gaze_error,
+                              safe_route=safe_route, captured=captured):
+                reference = {
+                    "source_view_name": "observed_view",
+                    "qpos": np.full(6, 0.2),
+                    "camera_position": [0.1, 0.0, 0.2],
+                    "clutter_names": ["blocker"],
+                }
+                hint = {"blocker": "blocker", "planning_use": "reacquisition_only"}
+                view_outputs = []
+
+                def capture(*args):
+                    if captured:
+                        view_outputs.append({"clutter": [SimpleNamespace(name="blocker")]})
+
+                pose_ik = Mock(return_value=(primary_q, position_error, 0.01))
+                gaze_ik = Mock(return_value=(gaze_q, gaze_error))
+                route = SimpleNamespace(
+                    available=safe_route, mode="direct", qposes=(gaze_q,),
+                    to_json=lambda: {"available": safe_route},
+                )
+                plan_route = Mock(return_value=route)
+                observation = {"occupancies": {"only_observed": object()}}
+                namespace = {
+                    "np": np, "cfg": cfg, "mujoco": object(), "model": object(),
+                    "data": SimpleNamespace(qpos=np.zeros(6)), "camera_id": 0,
+                    "args": SimpleNamespace(min_target_points=80), "scene_epoch": 3,
+                    "reacquisition_plan": [hint], "max_reacquisition_views": 2,
+                    "revisit_plan": [reference], "reacquisition_attempts": [],
+                    "reacquired_blockers": set(), "view_outputs": view_outputs,
+                    "qposes": [], "capture_view": Mock(side_effect=capture),
+                    "translated_reacquisition_view_goal": Mock(return_value=(
+                        np.array([0.1, 0.035, 0.2]), np.array([0.2, 0.035, 0.1]),
+                    )),
+                    "active_view_planning": SimpleNamespace(
+                        camera_pose_ik=pose_ik, camera_look_at_ik=gaze_ik,
+                    ),
+                    "workspace_nbv": SimpleNamespace(
+                        build_workspace_coverage=Mock(return_value=object()),
+                        plan_safe_camera_route=plan_route,
+                    ),
+                    "complete_scan": Mock(return_value=observation),
+                    "merge_current_views": Mock(return_value=observation),
+                    "verified_scan_route_prefixes": Mock(return_value=()),
+                    "shape_runner": SimpleNamespace(print_stage=Mock()),
+                }
+                exec(executable, namespace)
+                audit = namespace["reacquisition_attempts"][0]
+                gaze_valid = np.isfinite(gaze_error) and gaze_error <= 0.25
+                ik_valid = position_error <= 0.035 or gaze_valid
+                expected_capture = ik_valid and safe_route
+                self.assertEqual(namespace["capture_view"].called, expected_capture)
+                self.assertEqual(audit["matched"], expected_capture and captured)
+                self.assertEqual(gaze_ik.call_count, 0 if position_error <= 0.035 else 2)
+                if ik_valid:
+                    plan_route.assert_called_once()
+                    self.assertIs(plan_route.call_args.args[4], observation)
+                    self.assertEqual(plan_route.call_args.kwargs["route_policy"], "safe_roadmap")
+                    expected_q = primary_q if position_error <= 0.035 else gaze_q
+                    np.testing.assert_array_equal(plan_route.call_args.args[3], expected_q)
+                    if position_error > 0.035:
+                        self.assertEqual(audit["ik_task"], "look_at")
+                        self.assertIsNone(audit["ik_position_error"])
+                        self.assertEqual(audit["full_pose_ik_position_error"], position_error)
+                else:
+                    plan_route.assert_not_called()
+                    self.assertEqual(audit["reason"], "reacquisition_ik_error")
 
     def test_sparse_target_keeps_cross_blocker_shadow_search_enabled(self):
         """未达抓取就绪点数的目标碎片不得提前退出障碍阴影搜索。"""
@@ -5612,7 +6308,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         refinement_source = inspect.getsource(easy_runner.perceive_easy_scene)
         self.assertIn('and not bool(report["forced"])', refinement_source)
 
-    def test_completed_refinement_is_forwarded_to_local_push_planner(self):
+    def test_completed_refinement_is_forwarded_to_push_planners(self):
         """同 epoch 的充分补扫必须抑制重复补扫请求。"""
 
         scan = {
@@ -5632,22 +6328,98 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertFalse(
             easy_runner.blocker_geometry_refinement_completed(scan, "clutter_00")
         )
+        scan["scene_epoch"] = 4
+        record = scan["blocker_geometry_refinement_records"]["clutter_00"]
+        for performed, sufficient in ((False, True), (True, False)):
+            record["performed"] = performed
+            record["after"]["sufficient"] = sufficient
+            self.assertFalse(
+                easy_runner.blocker_geometry_refinement_completed(scan, "clutter_00")
+            )
 
         source = inspect.getsource(easy_runner.execute_local_clear)
-        self.assertIn(
-            "geometry_refinement_completed=blocker_geometry_refinement_completed",
-            source,
-        )
+        planner_names = {"plan_local_clear_push", "plan_target_reveal_push"}
+        calls = [
+            node for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in planner_names
+        ]
+        self.assertEqual({call.func.attr for call in calls}, planner_names)
+        for call in calls:
+            forwarding = next(
+                (arg.value for arg in call.keywords if arg.arg == "geometry_refinement_completed"),
+                None,
+            )
+            self.assertIsInstance(forwarding, ast.Call)
+            self.assertEqual(forwarding.func.id, "blocker_geometry_refinement_completed")
 
-        planner_source = inspect.getsource(push_clearance.plan_local_clear_push)
-        self.assertIn(
-            "low_observation_margin and not geometry_refinement_completed",
-            planner_source,
+        for planner in (push_clearance.plan_local_clear_push, push_clearance.plan_target_reveal_push):
+            planner_source = inspect.getsource(planner)
+            self.assertIn(
+                "low_observation_margin and not geometry_refinement_completed",
+                planner_source,
+            )
+            self.assertIn(
+                "geometry_refinement_completed=geometry_refinement_completed",
+                planner_source,
+            )
+
+    def test_reveal_refinement_completion_preserves_platform_rejection(self):
+        """补扫完成只消除重复申请，不放行有平台风险的任何接触模式。"""
+
+        occupancy = build_occupancy(
+            "clutter_00",
+            box_surface_points([0.24, 0.0, 0.09], [0.025, 0.020, 0.040]),
         )
-        self.assertIn(
-            "geometry_refinement_completed=geometry_refinement_completed",
-            planner_source,
+        blocker = ClutterAABB(
+            name="clutter_00",
+            geom_id=0,
+            points=occupancy.voxel_points,
+            mins=occupancy.robust_mins,
+            maxs=occupancy.robust_maxs,
+            occupancy=occupancy,
         )
+        seed = np.zeros(6, dtype=np.float64)
+        for nominal_ok in (False, True):
+            for completed in (False, True):
+                with self.subTest(nominal_ok=nominal_ok, completed=completed):
+                    diagnostics = {}
+                    with (
+                        patch.object(push_planning, "blocker_push_readiness", return_value=(True, "ok")),
+                        patch.object(push_planning, "fixed_root_roll_seed_candidates", return_value=[seed]),
+                        patch.object(push_planning, "fixed_pad_roll_seed_candidates", return_value=[seed]),
+                        patch.object(push_planning, "_reveal_search_variants", return_value=[(0.0, 0.5, 0.05, 0.07, 90.0, 0)]),
+                        patch.object(cfg, "BLOCKER_REVEAL_SHOVES", (0.035,)),
+                        patch.object(push_planning, "push_platform_safety_gate", return_value={"nominal_ok": nominal_ok, "envelope_ok": False}),
+                        patch.object(push_planning, "solve_push_waypoints") as solve,
+                    ):
+                        plan = push_planning.plan_target_reveal_push(
+                            object(), object(), blocker, seed,
+                            [{"blocker": "clutter_00", "away_direction": [1.0, 0.0]}],
+                            diagnostics=diagnostics,
+                            geometry_refinement_completed=completed,
+                        )
+                    self.assertIsNone(plan)
+                    solve.assert_not_called()
+                    request_expected = nominal_ok and not completed
+                    self.assertEqual(
+                        diagnostics["force_geometry_refinement"], request_expected
+                    )
+                    self.assertEqual(
+                        diagnostics["geometry_refinement_completed"], completed
+                    )
+                    expected_reason = (
+                        "blocker_geometry_refinement_required"
+                        if request_expected else "no_safe_reveal_push_candidate"
+                    )
+                    self.assertEqual(diagnostics["reason"], expected_reason)
+                    attempts = diagnostics["joint_contact_selection"]["attempts"]
+                    self.assertGreater(len(attempts), 1)
+                    self.assertTrue(all(a["reason"] == expected_reason for a in attempts))
+                    self.assertIsNone(
+                        diagnostics["joint_contact_selection"]["selected_mode"]
+                    )
 
     def test_direct_grasp_opportunity_is_opt_in_and_once_per_scene_epoch(self):
         """直接抓取默认关闭；显式开启后每个 scene epoch 只允许一次。"""
@@ -5724,7 +6496,7 @@ class ObservedOccupancyTests(unittest.TestCase):
         self.assertIn("stationary_prior_scan=(", source)
         self.assertIn("else retry_prior_scan", source)
         self.assertIn("else retry_revisit_views", source)
-        self.assertIn("grasp_retry_prior_scan = None", source)
+        self.assertIn("observation_retry_prior_scan = None", source)
         self.assertIn(
             '"next": "revisit_target_views_then_workspace_clear"',
             source,
@@ -10843,6 +11615,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "high",
                     "source_view_name": "high",
                     "visible_point_count": 500,
+                    "clutter_names": ["clutter_00"],
+                    "camera_position": [0.10, 0.20, 0.30],
                     "qpos": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 45.0,
                 },
@@ -10850,6 +11624,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "near_duplicate",
                     "source_view_name": "near_duplicate",
                     "visible_point_count": 400,
+                    "clutter_names": ["clutter_00"],
+                    "camera_position": [0.11, 0.20, 0.30],
                     "qpos": [0.52, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 45.0,
                 },
@@ -10857,6 +11633,8 @@ class PostClearRevisitTests(unittest.TestCase):
                     "name": "left",
                     "source_view_name": "left",
                     "visible_point_count": 300,
+                    "clutter_names": ["clutter_01"],
+                    "camera_position": [-0.10, 0.20, 0.30],
                     "qpos": [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
                     "camera_fovy": 60.0,
                 },
@@ -10868,6 +11646,47 @@ class PostClearRevisitTests(unittest.TestCase):
             ["high", "left"],
         )
         self.assertEqual(sum(view["visible_point_count"] for view in selected), 800)
+        self.assertEqual(selected[0]["clutter_names"], ["clutter_00"])
+        self.assertEqual(selected[0]["camera_position"], [0.10, 0.20, 0.30])
+
+    def test_translated_reacquisition_view_preserves_camera_object_relation(self):
+        """推动后相机与 OBB 同步平移，但预测仅作重捕用途。"""
+
+        goal = easy_runner.translated_reacquisition_view_goal(
+            {
+                "clutter_names": ["clutter_02"],
+                "camera_position": [0.10, -0.20, 0.30],
+            },
+            {
+                "blocker": "clutter_02",
+                "translation_xy": [0.035, -0.010],
+                "predicted_center": [0.235, 0.090, 0.090],
+                "planning_use": "reacquisition_only",
+            },
+        )
+
+        self.assertIsNotNone(goal)
+        camera, look_at = goal
+        np.testing.assert_allclose(camera, [0.135, -0.210, 0.30])
+        np.testing.assert_allclose(look_at, [0.235, 0.090, 0.090])
+
+    def test_translated_reacquisition_view_rejects_planning_geometry(self):
+        """没有重捕用途标记的几何不能进入该路径。"""
+
+        goal = easy_runner.translated_reacquisition_view_goal(
+            {
+                "clutter_names": ["clutter_02"],
+                "camera_position": [0.10, -0.20, 0.30],
+            },
+            {
+                "blocker": "clutter_02",
+                "translation_xy": [0.035, 0.0],
+                "predicted_center": [0.235, 0.10, 0.09],
+                "planning_use": "collision_geometry",
+            },
+        )
+
+        self.assertIsNone(goal)
 
     def test_matched_baseline_uses_only_selected_view_points(self):
         scan = {

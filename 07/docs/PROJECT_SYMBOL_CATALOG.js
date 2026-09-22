@@ -5770,9 +5770,9 @@ window.PROJECT_SYMBOL_CATALOG = {
     {
       "kind": "function",
       "scope": "运行时",
-      "name": "push_retreats_from_search_shadows",
-      "meaning": "搜索阴影沿相机到障碍的 ``away`` 轴生成，存储的 min/max 只是世界坐标",
-      "detail": "push_retreats_from_search_shadows(direction: np.ndarray, shove_distance: float, hypotheses: list[dict[str, object]])",
+      "name": "push_sweep_avoids_search_shadows",
+      "meaning": "连续检查平移障碍 OBB 是否扫入任一定向目标阴影单元",
+      "detail": "push_sweep_avoids_search_shadows(blocker: ClutterAABB, direction: np.ndarray, shove_distance: float, hypotheses: list[dict[str, object]])",
       "source": "core/push_clearance.py",
       "line": 2458,
       "id": 594

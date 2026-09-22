@@ -139,28 +139,23 @@ def render_wrist_rgbd(
 
 
 def magenta_target_mask(rgb: np.ndarray) -> np.ndarray:
-    """Implement the module's magenta target mask operation.
+    """Select visible magenta pixels without confusing purple with the target.
 
-    实现本模块的`magenta`目标`mask`功能。
+    Input: HxWx3 RGB values in the 0..255 range. Output: HxW boolean mask.
+    Keep the existing brightness thresholds and require hue within 15 degrees
+    of magenta (300 degrees). No geometry, scene identity, or pose is read.
 
-    English contract / 英文契约:
-        Purpose: ``magenta_target_mask`` implements the magenta target mask step.
-        Inputs: ``rgb``.
-        Output: Returns ``np.ndarray``.
-        Flow: directly calls ``rgb[:, :, 0].astype``, ``rgb[:, :, 1].astype``, ``rgb[:, :, 2].astype``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``magenta_target_mask`` 实现`magenta`目标`mask`步骤。
-        输入：``rgb``。
-        输出：返回 ``np.ndarray``。
-        流程：直接调用 ``rgb[:, :, 0].astype``、``rgb[:, :, 1].astype``、``rgb[:, :, 2].astype``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
+    输入为 0..255 的 HxWx3 RGB 图像，输出 HxW 布尔掩码。
+    保留原亮度门限，并要求色相距离洋红色 300 度不超过 15 度，
+    避免偏蓝的紫色被当成目标；不读取几何、场景名称或物体位姿。
     """
     r = rgb[:, :, 0].astype(int)
     g = rgb[:, :, 1].astype(int)
     b = rgb[:, :, 2].astype(int)
-    return (r > 150) & (g < 110) & (b > 150)
+    # For green-minimum RGB, this is the division-free HSV hue test.
+    # 绿通道最小时，该式等价于免除法的 HSV 洋红色色相检查。
+    magenta_hue = np.abs(r - b) <= 0.25 * (np.maximum(r, b) - g)
+    return (r > 150) & (g < 110) & (b > 150) & magenta_hue
 
 
 def rgbd_target_point_cloud(

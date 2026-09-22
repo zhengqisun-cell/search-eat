@@ -379,6 +379,32 @@ class TemporalTaskSupervisorTests(unittest.TestCase):
                 supervisor = task_supervisor.TemporalTaskSupervisor()
                 self.assertEqual(expected, supervisor.decide(evidence).kind)
 
+    def test_completed_observation_refinement_retries_survey_before_action(self) -> None:
+        """A completed geometry view restores observation, not action permission.
+
+        中文：几何补扫完成后只能重试扫描，不能直接授权物理动作。
+        """
+
+        supervisor = task_supervisor.TemporalTaskSupervisor()
+        directive = supervisor.decide(
+            self.evidence(
+                task_supervisor.DecisionPoint.POST_SCAN,
+                survey_gate_required=True,
+                survey_gate_ready=False,
+                observation_only_refinement_completed=True,
+            )
+        )
+
+        self.assertEqual(
+            task_supervisor.TaskDirectiveKind.RETRY_OBSERVATION,
+            directive.kind,
+        )
+        self.assertEqual("survey_retry_after_geometry_refinement", directive.reason)
+        self.assertEqual(
+            task_supervisor.TaskState.OBSERVE_WORKSPACE,
+            supervisor.state,
+        )
+
     def test_target_analysis_priority_matches_frozen_workflow_order(self) -> None:
         """Preserve refine, safety, search, workspace, and grasp priority.
 

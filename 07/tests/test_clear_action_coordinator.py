@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
 
 
 ROOT_07 = Path(__file__).resolve().parents[1]
@@ -25,6 +28,7 @@ from clear_action_coordinator import (  # noqa: E402
     ClearIntent,
     ClearPhase,
     DirectiveKind,
+    predict_blocker_reacquisition_hints,
 )
 
 
@@ -43,6 +47,7 @@ def changed_push(blocker: str = "clutter_02") -> dict[str, object]:
                 "group_members": [blocker],
                 "edge": "reveal_0",
                 "direction": [1.0, 0.0],
+                "shove_distance": 0.035,
                 "actual_push_distance": 0.025,
                 "lateral_drift": 0.0,
                 "vertical_drift": 0.0,
@@ -102,6 +107,45 @@ def test_scene_change_is_committed_once_and_verified_once() -> None:
     )
     assert duplicate_verification.reason == "duplicate_clear_verification"
     assert coordinator.completed_counts == {"clutter_02": 1}
+
+
+def test_reacquisition_hint_uses_planned_push_and_reduces_confidence() -> None:
+    """Predicted camera hints must not consume simulator object displacement.
+
+    中文：重捕位置只用规划推动量，不得偷读仿真实际位移。
+    """
+
+    occupancy = SimpleNamespace(
+        center=np.array([0.20, 0.10, 0.09]),
+        obb_axes_xy=np.eye(2),
+        obb_half_xy=np.array([0.03, 0.02]),
+        z_range=np.array([0.05, 0.13]),
+        confidence=0.80,
+    )
+    result = changed_push("clutter_02")
+    result["pushes"][0]["actual_push_distance"] = 0.004
+
+    hints = predict_blocker_reacquisition_hints(
+        {"occupancies": {"clutter_02": occupancy}},
+        result,
+    )
+
+    assert len(hints) == 1
+    hint = hints[0]
+    assert np.allclose(hint["translation_xy"], [0.035, 0.0])
+    assert np.allclose(hint["predicted_center"], [0.235, 0.10, 0.09])
+    assert hint["confidence"] < hint["source_confidence"]
+    assert hint["planning_use"] == "reacquisition_only"
+
+    coordinator = ClearActionCoordinator()
+    coordinator.record_execution(
+        ClearIntent.TARGET_SEARCH,
+        {"occupancies": {"clutter_02": occupancy}},
+        result,
+    )
+    assert coordinator.pending is not None
+    assert coordinator.pending.get("blocker_reacquisition_hints") == hints
+    assert coordinator.to_json()["pending"]["blocker_reacquisition_hints"] == hints
 
 
 def test_zero_motion_does_not_advance_epoch_or_complete_shadow() -> None:

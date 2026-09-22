@@ -272,13 +272,15 @@ def evaluate_workspace_survey(
     platform_boundary_inference_confidence: float = 0.0,
     platform_boundary_inference_min_confidence: float = 0.78,
     target_evidence_sufficient: bool = False,
+    blocker_geometry_ready: bool = True,
 ) -> WorkspaceSurveyGate:
     """Evaluate the sole gate between online scanning and physical clearing.
 
     Inputs / 输入:
         RGB-D-derived observable-free-space coverage, successful view count, unresolved and
         unattributed target-sized region counts, blocker-shadow attribution,
-        target-evidence readiness, and safe-candidate exhaustion.
+        target-evidence readiness, safe-candidate exhaustion, and whether the
+        OBBs of shadow-relevant blockers have converged.
         ``blocked_open_frontier`` remains audit evidence but is no longer
         required when no unattributed region remains.
     Output / 输出:
@@ -307,6 +309,7 @@ def evaluate_workspace_survey(
     full_coverage_met = bool(
         preferred_coverage_met
         and target_hypotheses_resolved
+        and bool(blocker_geometry_ready)
     )
     attributed_shadow = any(
         str(name).strip() and int(hypothesis_cells) > 0
@@ -326,6 +329,7 @@ def evaluate_workspace_survey(
         and int(unresolved_target_regions) > 0
         and attributed_shadow
         and bool(safe_candidates_exhausted)
+        and bool(blocker_geometry_ready)
     )
     if full_coverage_met:
         reason = "free_space_coverage_resolved"
@@ -333,6 +337,8 @@ def evaluate_workspace_survey(
         reason = "platform_boundary_target_understood"
     elif semantic_shadow_ready:
         reason = "blocker_shadow_understood"
+    elif attributed_shadow and not bool(blocker_geometry_ready):
+        reason = "blocker_geometry_unresolved"
     elif not platform_boundary_understood:
         reason = "platform_boundary_unresolved"
     else:

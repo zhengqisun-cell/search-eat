@@ -27,12 +27,14 @@ Information boundary / 信息边界:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import importlib
 import time
 from typing import Any, Callable, Mapping, MutableSequence, Sequence
 
 import numpy as np
 
+import active_view_planning
 import clutter_perception
 import config as cfg
 import nbv_policy
@@ -43,6 +45,9 @@ import workspace_nbv
 __all__ = [
     "WorkspaceNBVRequest",
     "WorkspaceNBVRuntime",
+    "build_route_planner",
+    "close_route_planner",
+    "route_planner_summary",
     "run_workspace_survey",
 ]
 
@@ -51,6 +56,49 @@ MoveSegment = Callable[[np.ndarray, str, bool], Any]
 CaptureCandidate = Callable[[workspace_nbv.WorkspaceViewCandidate, int, int], None]
 MarkViewFailed = Callable[[str, np.ndarray | None], None]
 StageLogger = Callable[[str, Mapping[str, object]], None]
+
+
+def build_route_planner(name: str):
+    """Create one optional route backend without exposing it to workflow.
+
+    Input / 输入:
+        Stable CLI backend name: ``safe_roadmap`` or ``curobo``.
+    Output / 输出:
+        ``None`` for the built-in planner, otherwise an episode-owned adapter.
+        cuRobo is imported lazily so the default path has no CUDA dependency.
+        默认路径返回 ``None``；只有显式选择 cuRobo 时才延迟
+        导入并创建单回合适配器。
+    """
+
+    backend = str(name)
+    if backend == "safe_roadmap":
+        return None
+    if backend != "curobo":
+        raise ValueError(f"unsupported NBV route planner: {backend}")
+    module = importlib.import_module("curobo_nbv_route")
+    return module.CuroboNBVRoutePlanner()
+
+
+def route_planner_summary(planner, *, default_name: str) -> dict[str, object]:
+    """Return JSON-safe backend telemetry through one generic interface.
+
+    输入可选路线器和默认名称；输出不暴露具体后端类型的
+    JSON 统计字典。
+    """
+
+    if planner is None:
+        return {"name": str(default_name)}
+    return dict(planner.to_json())
+
+
+def close_route_planner(planner) -> None:
+    """Release an optional backend; repeated no-backend calls are harmless.
+
+    输入可选路线器；输出无。本函数统一释放单回合资源。
+    """
+
+    if planner is not None:
+        planner.close()
 
 
 @dataclass(frozen=True)
@@ -95,6 +143,10 @@ class WorkspaceNBVRuntime:
         capture_candidate: execute and capture one selected endpoint.
         mark_view_failed: suppress one failed name and optional qpose.
         log_stage: emit the existing structured stage log.
+        fusion_cache: optional observation-session cache. When present, repeated
+            route checks reuse fusion until ``capture_candidate`` appends a view.
+        ``fusion_cache``：可选的观测会话缓存；候选采集新视角前，重复路线
+            检查复用同一融合结果。
 
     Output / 输出:
         Mutable runtime adapter.  The controller updates only through the
@@ -113,6 +165,30 @@ class WorkspaceNBVRuntime:
     mark_view_failed: MarkViewFailed
     log_stage: StageLogger
     coverage_memory: workspace_nbv.WorkspaceCoverageMemory | None = None
+    fusion_cache: clutter_perception.ViewFusionCache | None = None
+    route_planner: Any = None
+
+
+@dataclass
+class _SurveyBeliefSnapshot:
+    """Own one fused belief and its route caches until another view arrives.
+
+    Input / 输入:
+        The append-only view-list revision and the exact fused scan/coverage
+        objects derived from it. / 追加式视角列表版本及由它生成的精确扫描与
+        覆盖对象。
+
+    Output / 输出:
+        One observation-owned belief reference shared by no-capture backtracking
+        decisions. Only ``planning_session`` is lazily assigned. /
+        在未新增采图的回溯决策间共享的一份观测信念引用；只有
+        ``planning_session`` 会被延迟赋值。
+    """
+
+    revision: tuple[int, int]
+    scan: dict[str, object]
+    coverage: workspace_nbv.WorkspaceCoverageState
+    planning_session: workspace_nbv.SafeCameraRoutePlanningSession | None = None
 
 
 @dataclass
@@ -129,6 +205,492 @@ class _SurveyState:
     low_gain_count: int = 0
     dynamic_index: int = 0
     stop_reason: str = "view_budget_exhausted"
+    belief_snapshot: _SurveyBeliefSnapshot | None = None
+    belief_cache_hits: int = 0
+    completed_planning_sessions: int = 0
+    planning_cache_totals: dict[str, int] = field(default_factory=dict)
+
+
+_PLANNING_CACHE_COUNTERS = (
+    "edge_cache_entries",
+    "ik_cache_entries",
+    "visibility_cache_entries",
+    "edge_cache_hits",
+    "ik_cache_hits",
+    "visibility_cache_hits",
+    "fk_evaluations",
+    "pose_cache_hits",
+    "index_builds",
+    "queries",
+    "obb_skips",
+    "points_examined",
+)
+
+
+def _planning_cache_summary(
+    state: _SurveyState,
+    current: _SurveyBeliefSnapshot,
+) -> dict[str, int]:
+    """Aggregate cache evidence across observation-owned sessions.
+
+    Input / 输入:
+        Completed-session counters plus the current belief snapshot. /
+        已完成会话计数和当前信念快照。
+    Output / 输出:
+        JSON-safe additive diagnostics. It never affects planning. /
+        可写入 JSON 的累加诊断；绝不参与规划决策。
+    """
+
+    totals = dict(state.planning_cache_totals)
+    current_session = current.planning_session
+    if current_session is not None:
+        current_evidence = current_session.to_json()
+        for name in _PLANNING_CACHE_COUNTERS:
+            totals[name] = totals.get(name, 0) + int(current_evidence.get(name, 0))
+    totals["observation_sessions"] = int(
+        state.completed_planning_sessions + (current_session is not None)
+    )
+    return totals
+
+
+def _archive_planning_cache(
+    state: _SurveyState,
+    snapshot: _SurveyBeliefSnapshot,
+) -> None:
+    """Retain diagnostics, not mutable caches, when an observation expires.
+
+    中文：新采图使旧观测失效时，只累加审计数字，不保留旧缓存对象。
+    """
+
+    session = snapshot.planning_session
+    if session is None:
+        return
+    evidence = session.to_json()
+    for name in _PLANNING_CACHE_COUNTERS:
+        state.planning_cache_totals[name] = (
+            state.planning_cache_totals.get(name, 0)
+            + int(evidence.get(name, 0))
+        )
+    state.completed_planning_sessions += 1
+
+
+def _shadow_blocker_geometry_status(
+    scan: Mapping[str, object],
+    coverage: object,
+) -> dict[str, object]:
+    """Audit whether every blocker carrying target-shadow value has stable geometry.
+
+    Inputs / 输入:
+        The fused RGB-D scan and its workspace coverage state. Only blockers
+        already listed by ``likely_occluders`` are checked; simulator object
+        truth is never used.
+        输入融合 RGB-D 扫描及覆盖状态。仅检查已被阴影模型列入
+        ``likely_occluders`` 的障碍，不读取仿真物体真值。
+
+    Output / 输出:
+        A compact JSON-safe record. ``ready`` is true when no high-value
+        blocker shadow remains or every relevant OBB passes the existing
+        convergence, surface-fit, and expansion gates.
+        返回精简审计记录。没有高收益阴影障碍，或所有相关 OBB 均通过
+        既有收敛、表面拟合和扩张约束时，``ready`` 为真。
+    """
+
+    ranked_blockers = [
+        (str(raw_name).strip(), int(raw_cells))
+        for raw_name, raw_cells in getattr(coverage, "likely_occluders", ())
+        if str(raw_name).strip() and int(raw_cells) > 0
+    ]
+    maximum_cells = max((cells for _, cells in ranked_blockers), default=0)
+    minimum_cells = max(
+        int(cfg.NBV_SHADOW_GEOMETRY_MIN_HYPOTHESIS_CELLS),
+        int(np.ceil(maximum_cells * float(cfg.NBV_SHADOW_GEOMETRY_MIN_RELATIVE_GAIN))),
+    )
+    high_value_blockers = [
+        (name, cells) for name, cells in ranked_blockers if cells >= minimum_cells
+    ]
+    blocker_records: list[dict[str, object]] = []
+    for name, cells in high_value_blockers:
+        evidence = active_view_planning.blocker_geometry_evidence(
+            dict(scan),
+            name,
+        )
+        convergence_available = bool(
+            evidence.get("obb_convergence_available", False)
+        )
+        failed_gates = {
+            token
+            for token in str(evidence.get("reason", "unknown")).split(",")
+            if token
+        }
+        refinement_fallback_eligible = bool(
+            not bool(evidence.get("sufficient", False))
+            and failed_gates == {"obb_not_converged"}
+            and int(evidence.get("source_views", 0))
+            >= int(cfg.PREPUSH_BLOCKER_MIN_SOURCE_VIEWS)
+            and bool(evidence.get("geometry_evidence_available", False))
+            and bool(evidence.get("obb_surface_fit", False))
+            and bool(evidence.get("obb_expansion_constrained", False))
+            and not bool(evidence.get("geometry_anomalous", False))
+            and float(evidence.get("raw_robust_extent_ratio", float("inf")))
+            <= float(cfg.PREPUSH_BLOCKER_MAX_RAW_ROBUST_EXTENT_RATIO)
+        )
+        blocker_records.append(
+            {
+                "blocker": name,
+                "hypothesis_cells": cells,
+                "available": bool(evidence.get("available", False)),
+                "sufficient": bool(evidence.get("sufficient", False)),
+                "reason": str(evidence.get("reason", "unknown")),
+                "source_views": int(evidence.get("source_views", 0)),
+                "angular_span_deg": float(evidence.get("angular_span_deg", 0.0)),
+                "obb_convergence_available": convergence_available,
+                "obb_converged": (
+                    bool(evidence.get("obb_converged", False))
+                    if convergence_available
+                    else None
+                ),
+                "obb_surface_fit": bool(evidence.get("obb_surface_fit", False)),
+                "obb_expansion_constrained": bool(
+                    evidence.get("obb_expansion_constrained", False)
+                ),
+                "obb_unconstrained_directions": list(
+                    evidence.get("obb_unconstrained_directions", ())
+                ),
+                "obb_center_shift_ratio": evidence.get("obb_center_shift_ratio"),
+                "obb_size_change_ratio": evidence.get("obb_size_change_ratio"),
+                "obb_yaw_change_deg": evidence.get("obb_yaw_change_deg"),
+                "geometry_anomalous": bool(
+                    evidence.get("geometry_anomalous", False)
+                ),
+                "raw_robust_extent_ratio": evidence.get(
+                    "raw_robust_extent_ratio"
+                ),
+                "refinement_fallback_eligible": refinement_fallback_eligible,
+            }
+        )
+
+    unready = [
+        str(item["blocker"])
+        for item in blocker_records
+        if not bool(item["sufficient"])
+    ]
+    fallback_ineligible = [
+        str(item["blocker"])
+        for item in blocker_records
+        if not bool(item["sufficient"])
+        and not bool(item["refinement_fallback_eligible"])
+    ]
+    return {
+        "ready": not unready,
+        # This fallback never bypasses an available refinement view. The survey
+        # loop consumes it only after the shared safe-route planner proves that
+        # no refinement route is executable. / 该回退不会跳过可执行补扫；只有
+        # 共享安全路线规划器确认补扫不可达后，主循环才允许使用。
+        "refinement_fallback_ready": bool(blocker_records)
+        and not fallback_ineligible,
+        "refinement_fallback_blockers": [
+            str(item["blocker"])
+            for item in blocker_records
+            if not bool(item["sufficient"])
+            and bool(item["refinement_fallback_eligible"])
+        ],
+        "reason": (
+            "all_shadow_blocker_geometry_converged"
+            if blocker_records and not unready
+            else "no_shadow_blocker"
+            if not blocker_records
+            else "shadow_blocker_geometry_unresolved"
+        ),
+        "blockers": blocker_records,
+        "unready_blockers": unready,
+        "selection": {
+            "minimum_hypothesis_cells": minimum_cells,
+            "minimum_relative_gain": float(
+                cfg.NBV_SHADOW_GEOMETRY_MIN_RELATIVE_GAIN
+            ),
+            "maximum_hypothesis_cells": maximum_cells,
+        },
+    }
+
+
+def _shadow_geometry_progress(
+    before: Mapping[str, object],
+    after: Mapping[str, object],
+) -> bool:
+    """Distinguish new geometric evidence from repeated source-view names.
+
+    Inputs are before/after blocker audits. Output is true for a changed OBB,
+    newly supported directions or a completed gate. Without geometric evidence,
+    source counts retain their compatibility meaning. No gate is relaxed.
+    输入补扫前后审计；盒体变化、新方向获得支撑或门控通过才算几何进展。
+    缺少几何证据时保留来源视角数的兼容判定，不放宽任何充分性门限。
+    """
+
+    old = {
+        str(item.get("blocker", "")): item
+        for item in before.get("blockers", [])
+        if isinstance(item, Mapping)
+    }
+    for item in after.get("blockers", []):
+        if not isinstance(item, Mapping):
+            continue
+        previous = old.get(str(item.get("blocker", "")), {})
+        if bool(item.get("geometry_anomalous", False)):
+            continue
+        if bool(item.get("sufficient", False)) and not bool(
+            previous.get("sufficient", False)
+        ):
+            return True
+        if bool(item.get("obb_convergence_available", False)):
+            if item.get("obb_converged") is False:
+                return True
+            if any(
+                bool(item.get(gate, False)) and not bool(previous.get(gate, False))
+                for gate in ("obb_converged", "obb_surface_fit", "obb_expansion_constrained")
+            ):
+                return True
+            if set(item.get("obb_unconstrained_directions", ())) < set(
+                previous.get("obb_unconstrained_directions", ())
+            ):
+                return True
+        elif int(item.get("source_views", 0)) > int(previous.get("source_views", 0)):
+            return True
+    return False
+
+
+def _plan_shadow_geometry_view(
+    runtime: WorkspaceNBVRuntime,
+    state: _SurveyState,
+    scan: dict[str, object],
+    coverage: workspace_nbv.WorkspaceCoverageState,
+    shadow_geometry: Mapping[str, object],
+    *,
+    planning_session: workspace_nbv.SafeCameraRoutePlanningSession | None = None,
+) -> workspace_nbv.WorkspaceViewDecision:
+    """Plan one safe, informative view of the highest-value unresolved blocker.
+
+    Inputs / 输入:
+        Live robot state, fused RGB-D evidence, current coverage, and the
+        unresolved shadow-blocker audit. Blockers retain the existing
+        ``likely_occluders`` order, so lower-value shadows are considered only
+        after every generated view of a higher tier is unavailable.
+        输入实时机器人状态、融合 RGB-D、覆盖状态和未收敛障碍审计。障碍
+        保持既有 ``likely_occluders`` 排序；高收益层全部不可用后才检查下一层。
+
+    Output / 输出:
+        The standard workspace decision type, ranked by the routed endpoint's
+        3-D bearing novelty within the highest available shadow tier. A clipped
+        route cannot inherit the unreachable goal's novelty. Motion and collision
+        checking still use the shared implementation.
+        返回标准决策类型；在最高可达阴影层内按实际路线终点的三维观测新颖度
+        排序，截短路线不能继承未到达目标的收益，运动和碰撞检查仍复用既有实现。
+    """
+
+    started_at = time.perf_counter()
+    rejected: list[dict[str, object]] = []
+    candidates_tested = 0
+    route_audits = 0
+    failed_geometry_names = {
+        str(name).split("__safe_prefix_", 1)[0]
+        for name in runtime.failed_names
+    }
+    unready = {
+        str(name) for name in shadow_geometry.get("unready_blockers", ())
+    }
+    if planning_session is None:
+        session = workspace_nbv.SafeCameraRoutePlanningSession.create(
+            runtime.mujoco,
+            runtime.model,
+            scan,
+            coverage,
+        )
+    else:
+        planning_session.validate(runtime.model, scan, coverage)
+        session = planning_session
+    route_edge_hits_before = int(session.cache_stats.get("route_edge", 0))
+
+    def route_edge_hits() -> int:
+        """Return cache hits produced by this refinement decision only.
+
+        中文：返回本次几何补扫决策新增的路线边缓存命中数。
+        """
+
+        return max(
+            0,
+            int(session.cache_stats.get("route_edge", 0))
+            - route_edge_hits_before,
+        )
+
+    for blocker_name, hypothesis_cells in coverage.likely_occluders:
+        blocker_name = str(blocker_name)
+        if blocker_name not in unready:
+            continue
+        generated = active_view_planning.blocker_geometry_refinement_candidates(
+            runtime.mujoco,
+            runtime.model,
+            runtime.data,
+            scan,
+            blocker_name,
+            [*runtime.visited_qposes, *runtime.failed_qposes],
+        )
+        if not generated:
+            rejected.append(
+                {
+                    "blocker": blocker_name,
+                    "hypothesis_cells": int(hypothesis_cells),
+                    "reason": "no_reachable_geometry_refinement_candidate",
+                }
+            )
+            continue
+        safe_candidates: list[workspace_nbv.WorkspaceViewCandidate] = []
+        for geometry_candidate in generated:
+            candidates_tested += 1
+            if geometry_candidate.name in failed_geometry_names:
+                rejected.append(
+                    {
+                        "blocker": blocker_name,
+                        "hypothesis_cells": int(hypothesis_cells),
+                        "candidate": geometry_candidate.name,
+                        "reason": "geometry_candidate_low_gain",
+                    }
+                )
+                continue
+            route = workspace_nbv.plan_safe_camera_route(
+                runtime.mujoco,
+                runtime.model,
+                runtime.data,
+                np.asarray(geometry_candidate.qpos, dtype=np.float64),
+                scan,
+                coverage,
+                route_policy="safe_roadmap",
+                endpoint_validator=lambda endpoint, name=blocker_name: (
+                    active_view_planning.blocker_geometry_endpoint_reason(
+                        runtime.mujoco,
+                        runtime.model,
+                        runtime.data,
+                        scan,
+                        name,
+                        endpoint,
+                    )
+                ),
+                verified_route_prefixes=state.roadmap.verified_backtrack_prefixes,
+                planning_session=session,
+                route_planner=runtime.route_planner,
+            )
+            route_audits += 1
+            if not route.available:
+                rejected.append(
+                    {
+                        "blocker": blocker_name,
+                        "hypothesis_cells": int(hypothesis_cells),
+                        "candidate": geometry_candidate.name,
+                        "reason": "no_safe_geometry_refinement_route",
+                        "route": route.to_json(),
+                    }
+                )
+                continue
+            current = np.asarray(runtime.data.qpos[:6], dtype=np.float64)
+            effective_qpose = np.asarray(route.qposes[-1], dtype=np.float64)
+            camera_id = runtime.mujoco.mj_name2id(
+                runtime.model,
+                runtime.mujoco.mjtObj.mjOBJ_CAMERA,
+                "wrist_cam",
+            )
+            scratch = runtime.mujoco.MjData(runtime.model)
+            active_view_planning.set_robot_only_state(
+                runtime.mujoco,
+                runtime.model,
+                scratch,
+                effective_qpose,
+            )
+            effective_camera_position = np.asarray(
+                scratch.cam_xpos[camera_id],
+                dtype=np.float64,
+            ).copy()
+            look_at = np.asarray(geometry_candidate.look_at, dtype=np.float64)
+            ray = effective_camera_position - look_at
+            ray /= max(float(np.linalg.norm(ray)), 1e-9)
+            angular_novelty = float(geometry_candidate.angular_novelty)
+            observed_angles = []
+            for view in scan.get("views", ()):
+                if blocker_name not in view.get("clutter_names", ()):
+                    continue
+                old_camera = np.asarray(view.get("camera_position", ()), dtype=np.float64)
+                if old_camera.shape != (3,) or not np.all(np.isfinite(old_camera)):
+                    continue
+                old_ray = old_camera - look_at
+                distance = float(np.linalg.norm(old_ray))
+                if distance > 1e-9:
+                    observed_angles.append(
+                        float(np.arccos(np.clip(np.dot(ray, old_ray / distance), -1.0, 1.0)))
+                    )
+            if observed_angles:
+                angular_novelty = min(observed_angles)
+            selected_name = geometry_candidate.name
+            if str(route.mode).startswith("safe_prefix["):
+                progress = next(
+                    (
+                        float(item.get("route_progress", 0.0))
+                        for item in route.warnings
+                        if "route_progress" in item
+                    ),
+                    0.0,
+                )
+                selected_name = (
+                    f"{geometry_candidate.name}__safe_prefix_"
+                    f"{int(round(100.0 * progress)):02d}"
+                )
+            selected = workspace_nbv.WorkspaceViewCandidate(
+                name=selected_name,
+                qpos=effective_qpose,
+                frontier_id=f"blocker_geometry:{blocker_name}",
+                camera_position=effective_camera_position,
+                look_at=look_at,
+                score=angular_novelty,
+                expected_gain=1.0,
+                predicted_new_cells=frozenset(),
+                predicted_frontier_cells=0,
+                motion_cost=float(route.cost),
+                position_error=float(geometry_candidate.position_error),
+                angular_error=float(geometry_candidate.angular_error),
+                camera_diversity=float(
+                    min(1.0, angular_novelty / np.pi)
+                ),
+                joint_step_distance=float(
+                    np.linalg.norm(effective_qpose[:5] - current[:5])
+                ),
+                route_qposes=tuple(
+                    np.asarray(qpose, dtype=np.float64) for qpose in route.qposes
+                ),
+                route_mode=str(route.mode),
+                route_cost=float(route.cost),
+                route_warnings=tuple(route.warnings),
+            )
+            safe_candidates.append(selected)
+        if safe_candidates:
+            safe_candidates.sort(key=lambda item: (-item.score, item.route_cost, item.name))
+            return workspace_nbv.WorkspaceViewDecision(
+                selected=safe_candidates[0],
+                candidates=tuple(safe_candidates),
+                rejected=tuple(rejected),
+                planning_time_s=float(time.perf_counter() - started_at),
+                stop_reason="shadow_blocker_geometry_refinement_selected",
+                cartesian_candidates_tested=candidates_tested,
+                cartesian_route_audits=route_audits,
+                route_cache_hits=route_edge_hits(),
+                visibility_cache_hits=0,
+            )
+    return workspace_nbv.WorkspaceViewDecision(
+        selected=None,
+        candidates=(),
+        rejected=tuple(rejected),
+        planning_time_s=float(time.perf_counter() - started_at),
+        stop_reason="no_safe_shadow_geometry_refinement_view",
+        cartesian_candidates_tested=candidates_tested,
+        cartesian_route_audits=route_audits,
+        route_cache_hits=route_edge_hits(),
+        visibility_cache_hits=0,
+    )
 
 
 def _view_supports_platform_edge(
@@ -365,11 +927,93 @@ def _merged_scan(
     输入：运行时视角列表和场景 epoch。输出：本轮新生成的融合扫描字典。
     """
 
-    scan = clutter_perception.merge_views(runtime.view_outputs)
+    scan = (
+        runtime.fusion_cache.merged()
+        if runtime.fusion_cache is not None
+        else clutter_perception.merge_views(runtime.view_outputs)
+    )
     if runtime.coverage_memory is not None:
         scan = runtime.coverage_memory.apply_to_scan(scan)
+    # OBB convergence compares the newest observation with earlier per-view
+    # geometry. Keep this private evidence in-process; JSON export removes it.
+    # OBB 收敛需要比较最新观测与早期逐视角几何。该证据仅在
+    # 进程内保留，写入 JSON 前会被现有边界移除。
+    scan["_raw_view_outputs"] = tuple(runtime.view_outputs)
     scan["scene_epoch"] = int(request.scene_epoch)
     return scan
+
+
+def _survey_belief(
+    runtime: WorkspaceNBVRuntime,
+    request: WorkspaceNBVRequest,
+    state: _SurveyState,
+) -> _SurveyBeliefSnapshot:
+    """Return one observation-versioned scan, coverage, and planning session.
+
+    English:
+        The revision changes only when the append-only camera-view list changes.
+        Robot motion and roadmap backtracking without a capture therefore reuse
+        the exact belief objects and all pure IK/FK/visibility/edge audits. A new
+        capture creates a fresh snapshot before any subsequent decision.
+
+    中文：
+        版本只在追加式相机视角列表变化时更新。没有采图的机器人运动和路线图
+        回溯会复用完全相同的信念对象以及纯 IK、FK、可见性和路线边审计；
+        新采图后，下一次决策前必定创建新快照。
+
+    Input / 输入:
+        Live survey runtime, immutable request, and private controller state. /
+        实时普查运行时、不可变请求和控制器私有状态。
+    Output / 输出:
+        Current observation-owned belief snapshot / 当前观测拥有的信念快照。
+    """
+
+    revision = (
+        len(runtime.view_outputs),
+        id(runtime.view_outputs[-1]) if runtime.view_outputs else 0,
+    )
+    snapshot = state.belief_snapshot
+    if snapshot is not None and snapshot.revision == revision:
+        state.belief_cache_hits += 1
+        return snapshot
+    if snapshot is not None:
+        _archive_planning_cache(state, snapshot)
+
+    scan = _merged_scan(runtime, request)
+    coverage = workspace_nbv.build_workspace_coverage(
+        scan,
+        scene_epoch=request.scene_epoch,
+        min_target_points=request.min_target_points,
+    )
+    snapshot = _SurveyBeliefSnapshot(
+        revision=revision,
+        scan=scan,
+        coverage=coverage,
+    )
+    state.belief_snapshot = snapshot
+    return snapshot
+
+
+def _belief_planning_session(
+    runtime: WorkspaceNBVRuntime,
+    belief: _SurveyBeliefSnapshot,
+) -> workspace_nbv.SafeCameraRoutePlanningSession:
+    """Lazily allocate the route cache only when a view must be planned.
+
+    中文：仅在确实需要规划视角时创建路线缓存；已经满足退出条件的观测不会
+    分配额外 MuJoCo 状态。
+    """
+
+    if belief.planning_session is None:
+        belief.planning_session = (
+            workspace_nbv.SafeCameraRoutePlanningSession.create(
+                runtime.mujoco,
+                runtime.model,
+                belief.scan,
+                belief.coverage,
+            )
+        )
+    return belief.planning_session
 
 
 def _backtrack_one_node(
@@ -558,12 +1202,10 @@ def _finalize_survey(
     ``environment_survey`` 字典，不修改机器人或场景。
     """
 
-    final_scan = _merged_scan(runtime, request)
-    final_state = workspace_nbv.build_workspace_coverage(
-        final_scan,
-        scene_epoch=request.scene_epoch,
-        min_target_points=request.min_target_points,
-    )
+    final_belief = _survey_belief(runtime, request, state)
+    final_scan = final_belief.scan
+    final_state = final_belief.coverage
+    shadow_geometry = _shadow_blocker_geometry_status(final_scan, final_state)
     safe_candidates_exhausted = bool(
         not final_state.frontiers
         or state.stop_reason
@@ -572,7 +1214,15 @@ def _finalize_survey(
             "no_target_hypothesis_frontier",
             "no_safe_dynamic_candidate",
             "dynamic_coverage_unreachable",
+            "supported_geometry_after_refinement_exhausted",
         }
+    )
+    refinement_fallback_used = bool(
+        state.stop_reason == "supported_geometry_after_refinement_exhausted"
+        and shadow_geometry.get("refinement_fallback_ready", False)
+    )
+    blocker_geometry_ready_for_handoff = bool(
+        shadow_geometry["ready"] or refinement_fallback_used
     )
     survey_gate = nbv_policy.evaluate_workspace_survey(
         coverage_ratio=final_state.free_space_coverage_ratio,
@@ -607,6 +1257,7 @@ def _finalize_survey(
             and final_state.target_search_complete
             and final_state.target_search_reason == "target_evidence_sufficient"
         ),
+        blocker_geometry_ready=blocker_geometry_ready_for_handoff,
     )
     stop_reason = state.stop_reason
     if survey_gate.ready_for_physical_action:
@@ -645,6 +1296,9 @@ def _finalize_survey(
             {"name": name, "hypothesis_cells": count}
             for name, count in final_state.likely_occluders
         ],
+        "shadow_blocker_geometry": shadow_geometry,
+        "blocker_geometry_ready_for_handoff": blocker_geometry_ready_for_handoff,
+        "geometry_refinement_fallback_used": refinement_fallback_used,
         "blocked_open_frontier": bool(state.blocked_view_occluders),
         "safe_candidates_exhausted": safe_candidates_exhausted,
         "platform_boundary_complete": bool(
@@ -711,6 +1365,11 @@ def _finalize_survey(
         "scan_policy": request.scan_policy,
         "nbv_backend": request.backend_name,
         "route_policy": "safe_roadmap",
+        "route_planner": str(
+            getattr(runtime.route_planner, "name", "safe_roadmap")
+        ),
+        "belief_snapshot_reuses": int(state.belief_cache_hits),
+        "planning_cache": _planning_cache_summary(state, final_belief),
         "roadmap": state.roadmap.to_json(),
         "roadmap_recovery": list(recovery_records),
         "coverage_threshold": coverage_goal,
@@ -732,6 +1391,11 @@ def _finalize_survey(
             "full_coverage": survey_gate.full_coverage_met,
             "target_ready": survey_gate.semantic_target_ready,
             "shadow_ready": survey_gate.semantic_shadow_ready,
+            "blocker_geometry_ready": blocker_geometry_ready_for_handoff,
+            "geometry_refinement_fallback": refinement_fallback_used,
+            "unready_blockers": ",".join(
+                str(name) for name in shadow_geometry["unready_blockers"]
+            ) or "-",
             "platform_boundary": bool(
                 getattr(final_state, "platform_boundary_complete", True)
             ),
@@ -798,42 +1462,77 @@ def run_workspace_survey(
         len(state.successful_names) < max_views
         and state.dynamic_index < planning_attempt_limit
     ):
-        merged_before = _merged_scan(runtime, request)
-        coverage_before = workspace_nbv.build_workspace_coverage(
+        belief_before = _survey_belief(runtime, request, state)
+        merged_before = belief_before.scan
+        coverage_before = belief_before.coverage
+        shadow_geometry_before = _shadow_blocker_geometry_status(
             merged_before,
-            scene_epoch=request.scene_epoch,
-            min_target_points=request.min_target_points,
+            coverage_before,
         )
         target_regions_resolved = bool(
             int(coverage_before.unresolved_target_regions) == 0
             and int(coverage_before.unattributed_target_regions) == 0
         )
-        if (
+        platform_boundary_understood = bool(
+            getattr(coverage_before, "platform_boundary_complete", True)
+            or getattr(coverage_before, "platform_boundary_inferred", False)
+        )
+        handoff_base_ready = bool(
             coverage_before.free_space_coverage_ratio >= coverage_goal
             and target_regions_resolved
-            and bool(
-                getattr(coverage_before, "platform_boundary_complete", True)
-                or getattr(coverage_before, "platform_boundary_inferred", False)
-            )
-        ):
+            and platform_boundary_understood
+        )
+        if handoff_base_ready and bool(shadow_geometry_before["ready"]):
             state.stop_reason = "free_space_coverage_resolved"
             break
-        decision = workspace_nbv.plan_next_workspace_view(
-            runtime.mujoco,
-            runtime.model,
-            runtime.data,
-            merged_before,
-            coverage_before,
-            [*runtime.visited_qposes, *runtime.failed_qposes],
-            {str(view.get("name", "")) for view in runtime.view_outputs}
-            | runtime.failed_names,
-            route_policy="safe_roadmap",
-            verified_route_prefixes=state.roadmap.verified_backtrack_prefixes,
-            observed_qposes=runtime.visited_qposes,
+        geometry_refinement_required = bool(
+            handoff_base_ready and not bool(shadow_geometry_before["ready"])
         )
+        if geometry_refinement_required:
+            runtime.log_stage(
+                "workspace nbv geometry hold",
+                {
+                    "reason": shadow_geometry_before["reason"],
+                    "unready_blockers": ",".join(
+                        str(name)
+                        for name in shadow_geometry_before["unready_blockers"]
+                    ),
+                    "remaining_view_budget": max(
+                        0,
+                        max_views - len(state.successful_names),
+                    ),
+                },
+            )
+        planning_session = _belief_planning_session(runtime, belief_before)
+        if geometry_refinement_required:
+            decision = _plan_shadow_geometry_view(
+                runtime,
+                state,
+                merged_before,
+                coverage_before,
+                shadow_geometry_before,
+                planning_session=planning_session,
+            )
+        else:
+            decision = workspace_nbv.plan_next_workspace_view(
+                runtime.mujoco,
+                runtime.model,
+                runtime.data,
+                merged_before,
+                coverage_before,
+                [*runtime.visited_qposes, *runtime.failed_qposes],
+                {str(view.get("name", "")) for view in runtime.view_outputs}
+                | runtime.failed_names,
+                route_policy="safe_roadmap",
+                verified_route_prefixes=state.roadmap.verified_backtrack_prefixes,
+                observed_qposes=runtime.visited_qposes,
+                route_planner=runtime.route_planner,
+                planning_session=planning_session,
+            )
         decision_record = {
             "index": state.dynamic_index,
             "coverage_before": coverage_before.to_json(),
+            "shadow_blocker_geometry_before": shadow_geometry_before,
             **decision.to_json(),
         }
         state.decisions.append(decision_record)
@@ -849,6 +1548,45 @@ def run_workspace_survey(
         )
         candidate = decision.selected
         if candidate is None:
+            refinement_fallback_ready = bool(
+                geometry_refinement_required
+                and decision.stop_reason
+                == "no_safe_shadow_geometry_refinement_view"
+                and shadow_geometry_before.get(
+                    "refinement_fallback_ready",
+                    False,
+                )
+            )
+            if refinement_fallback_ready:
+                state.stop_reason = (
+                    "supported_geometry_after_refinement_exhausted"
+                )
+                decision_record["geometry_refinement_fallback"] = {
+                    "used": True,
+                    "reason": state.stop_reason,
+                    "blockers": list(
+                        shadow_geometry_before.get(
+                            "refinement_fallback_blockers",
+                            (),
+                        )
+                    ),
+                }
+                runtime.log_stage(
+                    "workspace nbv geometry fallback",
+                    {
+                        "reason": state.stop_reason,
+                        "blockers": ",".join(
+                            str(name)
+                            for name in shadow_geometry_before.get(
+                                "refinement_fallback_blockers",
+                                (),
+                            )
+                        )
+                        or "-",
+                        "action": "handoff_with_supported_conservative_obb",
+                    },
+                )
+                break
             if _record_unavailable_candidate(
                 runtime,
                 state,
@@ -877,11 +1615,12 @@ def run_workspace_survey(
             request.bootstrap_view_count + state.dynamic_index,
             request.bootstrap_view_count + max_views,
         )
-        merged_after = _merged_scan(runtime, request)
-        coverage_after = workspace_nbv.build_workspace_coverage(
+        belief_after = _survey_belief(runtime, request, state)
+        merged_after = belief_after.scan
+        coverage_after = belief_after.coverage
+        shadow_geometry_after = _shadow_blocker_geometry_status(
             merged_after,
-            scene_epoch=request.scene_epoch,
-            min_target_points=request.min_target_points,
+            coverage_after,
         )
         actual_gain = len(
             coverage_after.accounted_cells - coverage_before.accounted_cells
@@ -893,6 +1632,7 @@ def run_workspace_survey(
         decision_record["actual_new_accounted_cells"] = int(actual_gain)
         decision_record["actual_resolved_target_hypotheses"] = int(actual_search_gain)
         decision_record["coverage_after"] = coverage_after.to_json()
+        decision_record["shadow_blocker_geometry_after"] = shadow_geometry_after
         view_captured = len(runtime.view_outputs) > before_view_count
         if view_captured:
             state.successful_names.append(candidate.name)
@@ -942,6 +1682,14 @@ def run_workspace_survey(
             if bool(getattr(cfg, "TARGET_HYPOTHESIS_NBV_ENABLED", False))
             else actual_gain
         )
+        if _shadow_geometry_progress(
+            shadow_geometry_before,
+            shadow_geometry_after,
+        ):
+            measured_gain = max(
+                measured_gain,
+                int(cfg.GLOBAL_VIEW_MIN_REAL_CELL_GAIN),
+            )
         if measured_gain < int(cfg.GLOBAL_VIEW_MIN_REAL_CELL_GAIN):
             state.low_gain_count += 1
             runtime.mark_view_failed(candidate.name, None)
@@ -991,10 +1739,10 @@ def _workspace_view_budget(
     """Return the successful-view budget for the configured camera FOV.
 
     Wide-camera behavior remains frozen at ``GLOBAL_VIEW_MAX_VIEWS``. A
-    D435-like narrow camera receives the independent eight-view default. A
+    D435-like narrow camera receives the independent twelve-view default. A
     positive episode request may raise that default, but cannot lower it.
 
-    宽视场保持原预算；D435 类窄视场默认使用 8 次成功观察。
+    宽视场保持原预算；D435 类窄视场默认使用 12 次成功观察。
     回合级正数请求可以上调该默认值，但不能将它降低。
     """
 

@@ -11,6 +11,7 @@ Outputs:
 from __future__ import annotations
 
 import ast
+import contextlib
 import inspect
 import unittest
 from pathlib import Path
@@ -25,6 +26,62 @@ import workflow
 
 
 class StructureBoundaryTests(unittest.TestCase):
+    def test_root_workflow_is_a_small_compatibility_facade(self) -> None:
+        """Keep algorithms out of the public workflow entry module.
+
+        中文：根 ``workflow.py`` 只保留公开接口和显式依赖适配，
+        算法与回合主循环必须位于 ``core`` 专用模块。
+        """
+
+        workflow_path = ROOT_07 / "workflow.py"
+        source = workflow_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        local_functions = [
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        self.assertLessEqual(len(source.splitlines()), 450)
+        self.assertNotIn("run", local_functions)
+        self.assertNotIn("perceive_easy_scene", local_functions)
+        self.assertNotIn("execute_local_clear", local_functions)
+        self.assertIn("from task_runtime import run_episode as run", source)
+
+    def test_consolidated_helpers_have_one_active_definition(self) -> None:
+        """Prevent removed helper copies from returning. / 防止已清理的辅助函数副本回流。"""
+
+        definitions: dict[str, list[str]] = {
+            name: []
+            for name in (
+                "set_robot_only_state",
+                "contact_penetration",
+                "xy_aabb_gap",
+            )
+        }
+        for path in [ROOT_07 / "workflow.py", *(ROOT_07 / "core").glob("*.py")]:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.name in definitions:
+                        definitions[node.name].append(f"{path.name}:{node.lineno}")
+        self.assertEqual(
+            {name: 1 for name in definitions},
+            {name: len(locations) for name, locations in definitions.items()},
+            definitions,
+        )
+
+    def test_collision_mask_helper_remains_a_context_manager(self) -> None:
+        """Protect the clear-recovery collision-mask lifecycle.
+
+        中文：确保清障回撤中的碰撞掩码工具仍是可用的上下文管理器。
+        """
+
+        manager = workflow.collision_geoms_disabled(None, None, None, ())
+        self.assertIsInstance(manager, contextlib.AbstractContextManager)
+        self.assertTrue(
+            hasattr(workflow.collision_geoms_disabled, "__wrapped__")
+        )
+
     def test_core_module_import_graph_is_acyclic(self) -> None:
         """Keep core module ownership one-way. / 保持核心模块依赖单向。"""
 
@@ -108,7 +165,9 @@ class StructureBoundaryTests(unittest.TestCase):
         self.assertEqual([], missing, "Missing bilingual function contracts")
 
     def test_runtime_runner_has_no_learning_dependency(self) -> None:
-        source = (ROOT_07 / "workflow.py").read_text(encoding="utf-8")
+        source = (ROOT_07 / "core" / "task_runtime.py").read_text(
+            encoding="utf-8"
+        )
         forbidden = (
             "rl_active_view_",
             "gain_predictor",
@@ -121,7 +180,9 @@ class StructureBoundaryTests(unittest.TestCase):
     def test_task_supervisor_is_the_only_high_level_state_owner(self) -> None:
         """Reject legacy dual decision paths. / 拒绝旧高层决策与监督器并行运行。"""
 
-        workflow_source = (ROOT_07 / "workflow.py").read_text(encoding="utf-8")
+        workflow_source = (
+            ROOT_07 / "core" / "task_runtime.py"
+        ).read_text(encoding="utf-8")
         supervisor_source = (
             ROOT_07 / "core" / "task_supervisor.py"
         ).read_text(encoding="utf-8")

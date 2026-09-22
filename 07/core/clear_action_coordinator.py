@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Mapping, Sequence
 
+import numpy as np
+
 import config as cfg
 import workspace_nbv
 
@@ -116,6 +118,9 @@ class PendingClearAction:
             ),
             "target_revisit_view_count": len(
                 self.verification.get("target_revisit_views", []) or []
+            ),
+            "blocker_reacquisition_hints": list(
+                self.verification.get("blocker_reacquisition_hints", []) or []
             ),
         }
 
@@ -284,6 +289,131 @@ def clear_completion_blockers(
             *(clear_result.get("group_members", []) or []),
         ]
     )
+
+
+def predict_blocker_reacquisition_hints(
+    pre_scan: Mapping[str, object],
+    clear_result: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Propagate observed blocker OBBs through planned push translations.
+
+    The hints are deliberately weak beliefs: they use the pre-push RGB-D OBB
+    and commanded shove distance, never the simulator's measured object pose or
+    ``actual_push_distance``. Consumers may aim a camera at the prediction, but
+    must obtain fresh RGB-D before using the geometry for collision or pushing.
+
+    中文：用推动前 RGB-D OBB 和规划推动量预测障碍的大致位置。
+    该结果只是低置信度的重捕提示，不读取仿真物体位姿或
+    ``actual_push_distance``；新 RGB-D 确认前不得用于避障或再次推动。
+
+    Inputs / 输入:
+        ``pre_scan`` is the last unchanged RGB-D scan. ``clear_result`` carries
+        planned push records with blocker names, direction, and shove distance.
+        / 动作前扫描与规划推动记录。
+
+    Output / 输出:
+        JSON-safe OBB pose hints marked ``reacquisition_only``. / 只能用于
+        重新寻找障碍的可序列化 OBB 提示。
+    """
+
+    occupancies = dict(pre_scan.get("occupancies", {}) or {})
+    blockers = {
+        str(getattr(item, "name", "")): item
+        for item in pre_scan.get("clutter", []) or []
+        if str(getattr(item, "name", ""))
+    }
+    confidence_scale = float(
+        getattr(cfg, "POST_CLEAR_REACQUISITION_CONFIDENCE_SCALE", 0.45)
+    )
+    minimum_uncertainty = float(
+        getattr(cfg, "POST_CLEAR_REACQUISITION_MIN_UNCERTAINTY", 0.008)
+    )
+    hints: dict[str, dict[str, object]] = {}
+
+    for push in clear_result.get("pushes", []) or []:
+        if not isinstance(push, Mapping):
+            continue
+        direction = np.asarray(push.get("direction", ()), dtype=np.float64).reshape(-1)
+        planned_distance = push.get("shove_distance")
+        if (
+            direction.size < 2
+            or not np.all(np.isfinite(direction[:2]))
+            or planned_distance is None
+        ):
+            continue
+        norm = float(np.linalg.norm(direction[:2]))
+        distance = abs(float(planned_distance))
+        if norm <= 1e-9 or distance <= 1e-9:
+            continue
+        translation = direction[:2] / norm * distance
+        names = _unique_names(
+            [
+                *(push.get("group_members", []) or []),
+                push.get("direct_contact_blocker", ""),
+                push.get("blocker", ""),
+                clear_result.get("blocker", ""),
+            ]
+        )
+        for name in names:
+            prior_hint = hints.get(name)
+            if prior_hint is not None:
+                cumulative = np.asarray(
+                    prior_hint["translation_xy"], dtype=np.float64
+                ) + translation
+                source_center = np.asarray(
+                    prior_hint["source_center"], dtype=np.float64
+                )
+                prior_hint["translation_xy"] = cumulative.tolist()
+                prior_hint["predicted_center"] = (
+                    source_center + np.r_[cumulative, 0.0]
+                ).tolist()
+                prior_hint["confidence"] = float(prior_hint["confidence"]) * confidence_scale
+                prior_hint["uncertainty_radius"] = max(
+                    minimum_uncertainty,
+                    float(np.linalg.norm(cumulative)) + minimum_uncertainty,
+                )
+                continue
+
+            occupancy = occupancies.get(name)
+            blocker = blockers.get(name)
+            geometry = occupancy or getattr(blocker, "occupancy", None) or blocker
+            if geometry is None:
+                continue
+            center = np.asarray(getattr(geometry, "center", ()), dtype=np.float64).reshape(-1)
+            if center.size < 3 or not np.all(np.isfinite(center[:3])):
+                continue
+            if occupancy is not None:
+                axes_xy = np.asarray(occupancy.obb_axes_xy, dtype=np.float64)
+                half_xy = np.asarray(occupancy.obb_half_xy, dtype=np.float64)
+                z_range = np.asarray(occupancy.z_range, dtype=np.float64)
+                source_confidence = float(occupancy.confidence)
+            else:
+                half = np.asarray(getattr(geometry, "half", ()), dtype=np.float64).reshape(-1)
+                mins = np.asarray(getattr(geometry, "mins", ()), dtype=np.float64).reshape(-1)
+                maxs = np.asarray(getattr(geometry, "maxs", ()), dtype=np.float64).reshape(-1)
+                if half.size < 2 or mins.size < 3 or maxs.size < 3:
+                    continue
+                axes_xy = np.eye(2, dtype=np.float64)
+                half_xy = half[:2]
+                z_range = np.array([mins[2], maxs[2]], dtype=np.float64)
+                source_confidence = 0.25
+            predicted = center[:3].copy()
+            predicted[:2] += translation
+            hints[name] = {
+                "blocker": name,
+                "source_center": center[:3].tolist(),
+                "predicted_center": predicted.tolist(),
+                "translation_xy": translation.tolist(),
+                "obb_axes_xy": axes_xy.tolist(),
+                "obb_half_xy": half_xy.tolist(),
+                "z_range": z_range.tolist(),
+                "source_confidence": source_confidence,
+                "confidence": max(0.0, min(1.0, source_confidence * confidence_scale)),
+                "uncertainty_radius": max(minimum_uncertainty, distance + minimum_uncertainty),
+                "prediction_source": "observed_obb_plus_planned_push",
+                "planning_use": "reacquisition_only",
+            }
+    return list(hints.values())
 
 
 class ClearActionCoordinator:
@@ -464,6 +594,11 @@ class ClearActionCoordinator:
         action_id = self._next_action_id
         self._next_action_id += 1
         verification = dict(clear_result.get("verification", {}) or {})
+        verification["blocker_reacquisition_hints"] = (
+            predict_blocker_reacquisition_hints(pre_scan, clear_result)
+            if scene_changed
+            else []
+        )
         completed = clear_completion_blockers(
             clear_result,
             scene_changed=scene_changed,

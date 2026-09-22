@@ -30,7 +30,7 @@ import constrained_joint_planner
 import config as cfg
 import evaluate_grasp_shapes as eval_shapes
 import observed_path_safety
-from clutter_perception import ClutterAABB
+from clutter_perception import ClutterAABB, xy_aabb_gap
 from observed_occupancy import (
     ObservedOccupancy,
     build_occupancy,
@@ -889,30 +889,6 @@ def fixed_root_contact_height(
     return float(max(float(base_contact_z), PLAT_TOP + contact_offset))
 
 
-def _xy_aabb_gap(a_mins: np.ndarray, a_maxs: np.ndarray, b_mins: np.ndarray, b_maxs: np.ndarray) -> float:
-    """Implement the module's xy aabb gap operation.
-
-    实现本模块的`xy``aabb``gap`功能。
-
-    English contract / 英文契约:
-        Purpose: ``_xy_aabb_gap`` implements the xy aabb gap step.
-        Inputs: ``a_mins``, ``a_maxs``, ``b_mins``, ``b_maxs``.
-        Output: Returns ``float``.
-        Flow: directly calls ``max``, ``float``, ``np.hypot``; contains 0 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``_xy_aabb_gap`` 实现`xy``aabb``gap`步骤。
-        输入：``a_mins``、``a_maxs``、``b_mins``、``b_maxs``。
-        输出：返回 ``float``。
-        流程：直接调用 ``max``、``float``、``np.hypot``；包含 0 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
-    """
-    dx = max(float(a_mins[0] - b_maxs[0]), float(b_mins[0] - a_maxs[0]), 0.0)
-    dy = max(float(a_mins[1] - b_maxs[1]), float(b_mins[1] - a_maxs[1]), 0.0)
-    return float(np.hypot(dx, dy))
-
-
 def select_adjacent_large_push_group(
     blockers: list[ClutterAABB],
     clutter: list[ClutterAABB],
@@ -965,7 +941,12 @@ def select_adjacent_large_push_group(
             right_assessment = blocker_action_policy.assess_blocker_action(right.occupancy)
             if left_assessment.small or right_assessment.small:
                 continue
-            robust_gap = _xy_aabb_gap(left.mins, left.maxs, right.mins, right.maxs)
+            robust_gap = xy_aabb_gap(
+                left.mins,
+                left.maxs,
+                right.mins,
+                right.maxs,
+            )
             # Robust percentile bounds contract each visible surface. Compensate
             # by one occupancy voxel per object before deciding adjacency; raw
             # extrema are intentionally not used because a single depth outlier
@@ -1981,16 +1962,17 @@ def straight_reveal_direction_candidates(
     blocker: ClutterAABB,
     away_direction: np.ndarray,
 ) -> list[np.ndarray]:
-    """Select face-normal pushes that retreat from an unseen target shadow.
+    """Return every straight side-face push, ordered by likely reveal value.
 
     Inputs / 输入:
         Observed blocker geometry and the camera-to-shadow ``away`` axis.
         观测障碍几何与“相机指向阴影”的 ``away`` 轴。
     Output / 输出:
-        Only OBB face normals in the camera-facing half-plane, ordered by
-        strongest shadow retreat and then available platform travel.
-        仅返回位于朝相机半平面的 OBB 侧面法向，先按退出阴影效果、
-        再按平台可用行程排序。
+        All four observed OBB face normals. Camera-facing directions are tried
+        first, but no direction is removed here; the continuous swept-OBB
+        shadow test performs the actual target-risk rejection later.
+        返回观测 OBB 的全部四个侧面法向。朝相机方向优先，但此处
+        不删除任何方向；后续由连续 OBB 扫掠与阴影相交检查真正判断目标风险。
     Side effects / 副作用:
         None; all inputs are observation-derived.
         无；所有输入均来自观测。
@@ -1999,11 +1981,7 @@ def straight_reveal_direction_candidates(
     away = _unit(away_direction)
     if away is None:
         return []
-    candidates = [
-        direction
-        for direction in observed_side_face_normals(blocker)
-        if float(direction @ away) < -1e-6
-    ]
+    candidates = observed_side_face_normals(blocker)
     candidates.sort(
         key=lambda direction: (
             float(direction @ away),
@@ -4363,13 +4341,13 @@ def summarize_push_planning_failure(
             sum(
                 count
                 for reason, count in outcome_counts.items()
-                if reason == "ik_unreachable"
+                if reason.split(":", 1)[0] == "ik_unreachable"
             )
         )
         post_ik_counts = {
             reason: count
             for reason, count in outcome_counts.items()
-            if reason != "ik_unreachable"
+            if reason.split(":", 1)[0] != "ik_unreachable"
         }
         post_ik_rejected = int(sum(post_ik_counts.values()))
 
@@ -8276,7 +8254,12 @@ def plan_local_clear_push(
     full_candidates: list[_LocalClearCandidate] = []
     incremental_candidates: list[_LocalClearCandidate] = []
     initial_gap = min(
-        _xy_aabb_gap(item.mins, item.maxs, target_min, target_max)
+        xy_aabb_gap(
+            item.mins,
+            item.maxs,
+            target_min,
+            target_max,
+        )
         for item in push_group
     )
     workspace_enabled = bool(getattr(cfg, "TARGET_WORKSPACE_CLEAR_ENABLED", False))
@@ -8611,7 +8594,14 @@ def plan_local_clear_push(
                 moved_max = item.maxs.copy()
                 moved_min[:2] += translation
                 moved_max[:2] += translation
-                moved_gaps.append(_xy_aabb_gap(moved_min, moved_max, target_min, target_max))
+                moved_gaps.append(
+                    xy_aabb_gap(
+                        moved_min,
+                        moved_max,
+                        target_min,
+                        target_max,
+                    )
+                )
             moved_gap = min(moved_gaps)
             if workspace_enabled and workspace_center is not None and workspace_before is not None:
                 workspace_after = min(
@@ -9922,48 +9912,107 @@ def _segment_overlaps_search_region(
     )
 
 
-def push_retreats_from_search_shadows(
+def push_sweep_avoids_search_shadows(
+    blocker: ClutterAABB,
     direction: np.ndarray,
     shove_distance: float,
     hypotheses: list[dict[str, object]],
 ) -> bool:
-    """Return whether a blocker translation retreats from every shadow axis.
+    """Check the full translated blocker OBB against oriented target shadows.
 
-    The search cells are oriented along each camera-to-blocker ``away`` axis,
-    but their stored min/max bounds are world-axis AABBs. Testing an angled
-    push against those AABBs produces false intersections. A safe reveal push
-    must instead reduce its projection along every native shadow axis by at
-    least one observation voxel.
-
-    搜索阴影沿相机到障碍的 ``away`` 轴生成，存储的 min/max 只是世界坐标
-    AABB。斜向推动不应用该 AABB 粗判定；必须在每个阴影的原生径向轴上
-    后退至少一个观测体素。
-
-    English contract / 英文契约:
-        Purpose: ``push_retreats_from_search_shadows`` implements the push retreats from search shadows step.
-        Inputs: ``direction``, ``shove_distance``, ``hypotheses``.
-        Output: Returns ``bool``.
-        Flow: directly calls ``_unit``, ``max``, ``float``, ``getattr``, ``np.asarray``, ``hypothesis.get``; contains 4 decision/iteration nodes.
-        Side effects: no direct external-state write was detected.
-
-    中文契约：
-        用途：``push_retreats_from_search_shadows`` 实现推动`retreats``from``search``shadows`步骤。
-        输入：``direction``、``shove_distance``、``hypotheses``。
-        输出：返回 ``bool``。
-        流程：直接调用 ``_unit``、``max``、``float``、``getattr``、``np.asarray``、``hypothesis.get``；包含 4 个判断或循环节点。
-        副作用：未检测到直接外部状态写入。
+    Inputs / 输入:
+        ``blocker`` is the RGB-D-derived obstacle OBB; ``direction`` and
+        ``shove_distance`` define its planned planar translation; ``hypotheses``
+        are the oriented shadow cells generated from observed occluders.
+        ``blocker`` 是 RGB-D 估计的障碍 OBB；``direction`` 和
+        ``shove_distance`` 定义平面平移；``hypotheses`` 是观测生成的定向阴影单元。
+    Output / 输出:
+        ``True`` only when the continuously swept OBB avoids every possible
+        target-shadow cell. This permits safe lateral face pushes while still
+        rejecting motion that actually enters a hidden-target region.
+        仅当连续扫掠 OBB 避开所有目标可能阴影时返回 ``True``。
+        因此可放行安全的侧向正推，仍拒绝真正进入隐藏目标区的路线。
+    Side effects / 副作用:
+        None. The test uses observation-derived geometry only.
+        无；仅使用观测几何。
     """
 
     dv = _unit(direction)
-    if dv is None:
+    distance = max(float(shove_distance), 0.0)
+    if dv is None or distance <= 0.0:
         return False
-    minimum_retreat = max(float(getattr(cfg, "OCCUPANCY_VOXEL_SIZE", 0.004)), 0.004)
+    occupancy = blocker.occupancy
+    if occupancy is not None:
+        blocker_center = np.asarray(occupancy.obb_center_xy, dtype=np.float64).reshape(2)
+        blocker_axes = np.asarray(occupancy.obb_axes_xy, dtype=np.float64).reshape(2, 2)
+        blocker_half = np.asarray(occupancy.obb_half_xy, dtype=np.float64).reshape(2)
+    else:
+        blocker_min = np.asarray(blocker.mins, dtype=np.float64).reshape(3)
+        blocker_max = np.asarray(blocker.maxs, dtype=np.float64).reshape(3)
+        blocker_center = 0.5 * (blocker_min[:2] + blocker_max[:2])
+        blocker_axes = np.eye(2, dtype=np.float64)
+        blocker_half = 0.5 * np.maximum(blocker_max[:2] - blocker_min[:2], 0.0)
+    margin = max(float(getattr(cfg, "CLUTTER_PUSH_TARGET_GEOMETRY_MARGIN", 0.001)), 0.0)
+
     for hypothesis in hypotheses:
         away = _unit(np.asarray(hypothesis.get("away_direction"), dtype=np.float64))
-        if away is None:
+        tangent = _unit(np.asarray(hypothesis.get("tangent_direction"), dtype=np.float64))
+        shadow_center_3d = np.asarray(hypothesis.get("center"), dtype=np.float64)
+        near = float(hypothesis.get("shadow_near", np.nan))
+        far = float(hypothesis.get("shadow_far", np.nan))
+        tangent_half = float(hypothesis.get("tangent_half_extent", np.nan))
+        if (
+            away is None
+            or tangent is None
+            or shadow_center_3d.shape != (3,)
+            or not np.all(np.isfinite(shadow_center_3d))
+            or not np.isfinite(near)
+            or not np.isfinite(far)
+            or not np.isfinite(tangent_half)
+            or far <= near
+        ):
             return False
-        radial_retreat = -float(dv @ away) * float(shove_distance)
-        if radial_retreat < minimum_retreat:
+        shadow_center = shadow_center_3d[:2]
+        shadow_axes = np.column_stack((away, tangent))
+        shadow_half = np.array(
+            [0.5 * (far - near), 0.56 * (tangent_half + 0.030)],
+            dtype=np.float64,
+        )
+
+        # Continuous separating-axis intervals give the exact collision result
+        # for one translating OBB and one stationary OBB without path sampling.
+        # 连续分离轴时间区间可精确检查平移 OBB，无需对路径逐点采样。
+        overlap_start = 0.0
+        overlap_end = distance
+        relative_center = blocker_center - shadow_center
+        for raw_axis in (
+            blocker_axes[:, 0],
+            blocker_axes[:, 1],
+            shadow_axes[:, 0],
+            shadow_axes[:, 1],
+        ):
+            axis = _unit(raw_axis)
+            if axis is None:
+                return False
+            blocker_radius = float(np.sum(np.abs(blocker_axes.T @ axis) * blocker_half))
+            shadow_radius = float(np.sum(np.abs(shadow_axes.T @ axis) * shadow_half))
+            overlap_limit = blocker_radius + shadow_radius + margin
+            initial_projection = float(relative_center @ axis)
+            projected_speed = float(dv @ axis)
+            if abs(projected_speed) <= 1e-12:
+                if abs(initial_projection) > overlap_limit:
+                    overlap_start = 1.0
+                    overlap_end = 0.0
+                    break
+                continue
+            first = (-overlap_limit - initial_projection) / projected_speed
+            second = (overlap_limit - initial_projection) / projected_speed
+            axis_start, axis_end = sorted((float(first), float(second)))
+            overlap_start = max(overlap_start, axis_start)
+            overlap_end = min(overlap_end, axis_end)
+            if overlap_start > overlap_end:
+                break
+        if overlap_start <= overlap_end:
             return False
     return True
 
@@ -9982,6 +10031,7 @@ def plan_target_reveal_push(
     group_members: tuple[ClutterAABB, ...] | None = None,
     _contact_mode_override: str | None = None,
     risk_mode: bool = False,
+    geometry_refinement_completed: bool = False,
 ) -> PushPlan | None:
     """Plan a short push that reveals, rather than enters, an occlusion shadow.
 
@@ -10003,6 +10053,10 @@ def plan_target_reveal_push(
             containment while relaxing shadow and neighbouring-object
             clearance. / 显式第二层回退；保留 IK 与平台范围，放宽阴影和
             邻近物体净空。
+        geometry_refinement_completed: sufficient targeted RGB-D refinement
+            already completed in this scene epoch. Suppresses duplicate rescan
+            requests, never platform or collision rejection. / 本场景中已完成
+            且充分的定向补扫；仅抑制重复申请，不放宽平台或碰撞检查。
 
     Output:
         A guarded ``search_reveal_push`` plan, or ``None`` when all lateral or
@@ -10150,6 +10204,7 @@ def plan_target_reveal_push(
                 group_members=group_members,
                 _contact_mode_override=mode,
                 risk_mode=risk_mode,
+                geometry_refinement_completed=geometry_refinement_completed,
             )
 
         return select_joint_push_contact_plan(
@@ -10313,7 +10368,12 @@ def plan_target_reveal_push(
                 )
                 if (
                     not risk_mode
-                    and not push_retreats_from_search_shadows(dv, shove, relevant)
+                    and not push_sweep_avoids_search_shadows(
+                        blocker,
+                        dv,
+                        shove,
+                        relevant,
+                    )
                 ):
                     reject(edge, "possible_target_shadow")
                     continue
@@ -10518,10 +10578,13 @@ def plan_target_reveal_push(
             counts.get("observation_margin_requires_refinement", 0) > 0
             for counts in rejection_counts.values()
         )
+        request_geometry_refinement = bool(
+            low_observation_margin and not geometry_refinement_completed
+        )
         root_rejection_details = {
             "reason": (
                 "blocker_geometry_refinement_required"
-                if low_observation_margin
+                if request_geometry_refinement
                 else "no_safe_reveal_push_candidate"
             ),
             "candidate_directions": len(directions),
@@ -10536,22 +10599,14 @@ def plan_target_reveal_push(
             "blocked_edges": dict(blocked_edges),
             "rejection_counts": rejection_counts,
             "platform_gates": platform_gates,
-            "force_geometry_refinement": bool(low_observation_margin),
+            "force_geometry_refinement": request_geometry_refinement,
             "geometry_refinement_trigger": (
                 "push_route_observation_margin"
-                if low_observation_margin
+                if request_geometry_refinement
                 else None
             ),
+            "geometry_refinement_completed": bool(geometry_refinement_completed),
         }
-        if low_observation_margin:
-            if diagnostics is not None:
-                diagnostics.update(
-                    {
-                        "blocker": blocker.name,
-                        **root_rejection_details,
-                    }
-                )
-            return None
         if diagnostics is not None:
             diagnostics.update(
                 {

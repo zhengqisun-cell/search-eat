@@ -117,6 +117,7 @@ class TaskEvidence:
     scan_failure_reason: str = ""
     survey_gate_required: bool = False
     survey_gate_ready: bool = True
+    observation_only_refinement_completed: bool = False
     target_refinement_required: bool = False
     target_surface_unresolved: bool = False
     target_search_required: bool = False
@@ -344,6 +345,11 @@ class TemporalTaskSupervisor:
                 evidence.scan_failure_reason,
             )
         if evidence.survey_gate_required and not evidence.survey_gate_ready:
+            if evidence.observation_only_refinement_completed:
+                return TaskDirective(
+                    TaskDirectiveKind.RETRY_OBSERVATION,
+                    "survey_retry_after_geometry_refinement",
+                )
             return TaskDirective(
                 TaskDirectiveKind.FAIL,
                 "physical_action_before_survey_gate",

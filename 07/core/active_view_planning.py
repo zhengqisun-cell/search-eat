@@ -33,40 +33,7 @@ FACE_SPECS = (
 )
 
 
-def set_robot_only_state(mujoco, model, scratch, qpose: np.ndarray) -> None:
-    """Apply only robot joints to scratch data used by view planning.
-
-    输入 / Input:
-        Fresh/scratch ``MjData`` and a six-joint robot command.
-
-    输出 / Output:
-        Updated robot FK. Live free-joint object poses are never copied into
-        planner scratch state.
-        更新机器人 FK；不会把实时物体自由关节状态复制到规划器。
-
-    English contract / 英文契约:
-        Purpose: ``set_robot_only_state`` implements the set robot only state step.
-        Inputs: ``mujoco``, ``model``, ``scratch``, ``qpose``.
-        Output: Returns ``None``.
-        Flow: directly calls ``np.asarray(qpose, dtype=np.float64).reshape``, ``np.asarray``, ``min``, ``len``, ``mujoco.mj_forward``; contains 1 decision/iteration nodes.
-        Side effects: may update mutable inputs or runtime objects.
-
-    中文契约：
-        用途：``set_robot_only_state`` 实现`set``robot``only``state`步骤。
-        输入：``mujoco``、``model``、``scratch``、``qpose``。
-        输出：返回 ``None``。
-        流程：直接调用 ``np.asarray(qpose, dtype=np.float64).reshape``、``np.asarray``、``min``、``len``、``mujoco.mj_forward``；包含 1 个判断或循环节点。
-        副作用：可能更新可变输入或运行时对象。
-    """
-
-    q = np.asarray(qpose, dtype=np.float64).reshape(-1)
-    nq = min(6, model.nq, len(q))
-    nu = min(6, model.nu, len(q))
-    scratch.qpos[:nq] = q[:nq]
-    if nu:
-        scratch.ctrl[:nu] = q[:nu]
-    scratch.qvel[:] = 0.0
-    mujoco.mj_forward(model, scratch)
+set_robot_only_state = robot_observation.set_robot_only_state
 
 
 @dataclass(frozen=True)
@@ -1977,14 +1944,21 @@ def _obb_expansion_support(occupancy) -> dict[str, object]:
 def _cross_view_geometry_consistency(
     occupancy,
     view_records: Sequence[dict[str, object]],
+    *,
+    coherent_box_evidence: bool = False,
 ) -> dict[str, object]:
     """Compare fused OBB geometry with independently measured source views.
 
     A view count below two is reported as unavailable and is left to the
     existing source-view and angular-diversity gates. All ratios are normalized
     by observed object size; no object-category or simulator-size prior is used.
+    Disconnected patches are diagnostic only when the existing convergence,
+    surface-fit and expansion-support checks jointly establish one coherent
+    box. A gap between visible strips is not a second object by itself.
     少于两个有效视角时，由现有视角数和角度门控处理。所有比值
     都用观测到的物体尺寸归一化，不使用物体类别或仿真尺寸先验。
+    仅当既有收敛、表面拟合及扩张约束三项均通过时，将断开的表面片
+    记作诊断；观测条带之间的缺口本身不能证明它们属于不同物体。
     """
 
     base = {
@@ -2074,7 +2048,10 @@ def _cross_view_geometry_consistency(
         component_summary = _voxel_component_summary(occupancy)
     failed_gates: list[str] = []
     if int(component_summary["significant_component_count"] or 0) > 1:
-        failed_gates.append("disconnected_observed_geometry")
+        if coherent_box_evidence:
+            diagnostic_warnings.append("disconnected_surface_patches")
+        else:
+            failed_gates.append("disconnected_observed_geometry")
     if not axis_consistent:
         diagnostic_warnings.append("view_axis_disagreement")
 
@@ -2163,10 +2140,6 @@ def blocker_geometry_evidence(
     )
     extent_ratio = float(np.max(raw_extent / robust_extent))
     view_records = _blocker_view_geometry_records(scan, blocker_name)
-    view_consistency = _cross_view_geometry_consistency(
-        occupancy,
-        view_records,
-    )
     convergence = _cumulative_obb_convergence(occupancy, view_records)
     surface_fit = _obb_surface_fit(occupancy)
     expansion_support = _obb_expansion_support(occupancy)
@@ -2177,7 +2150,6 @@ def blocker_geometry_evidence(
     stable_extent = extent_ratio <= float(
         cfg.PREPUSH_BLOCKER_MAX_RAW_ROBUST_EXTENT_RATIO
     )
-    geometry_anomalous = bool(view_consistency["geometry_anomalous"])
     geometry_evidence_available = bool(
         convergence["obb_convergence_available"]
         and surface_fit["obb_surface_fit_available"]
@@ -2189,6 +2161,12 @@ def blocker_geometry_evidence(
         and surface_fit["obb_surface_fit"]
         and expansion_support["obb_expansion_constrained"]
     )
+    view_consistency = _cross_view_geometry_consistency(
+        occupancy,
+        view_records,
+        coherent_box_evidence=bool(stable_extent and geometry_sufficient),
+    )
+    geometry_anomalous = bool(view_consistency["geometry_anomalous"])
     legacy_geometry_sufficient = bool(
         enough_views and enough_angle and not occupancy.uncertain
     )
@@ -2273,9 +2251,9 @@ def blocker_geometry_refinement_candidates(
     Inputs / 输入:
         Robot kinematics, the latest RGB-D scan, the selected blocker name, and
         already visited joint poses. Candidate camera goals are built from the
-        observed OBB axes and bounds only.
+        observed OBB axes and bounds, plus a raised current-camera position.
         输入机器人运动学、最新 RGB-D 扫描、待推障碍名称和已访问关节
-        位姿；相机目标只由观测 OBB 的轴和边界构造。
+        位姿；相机目标由观测 OBB 构造，另包含当前相机位置上方的候选。
 
     Outputs / 输出:
         IK-feasible candidates sorted by angular novelty and IK error. They are
@@ -2315,7 +2293,8 @@ def blocker_geometry_refinement_candidates(
         np.asarray(robot_observation.HOME, dtype=np.float64),
         np.asarray(data.qpos[:6], dtype=np.float64),
     )
-    candidates: list[BlockerGeometryViewCandidate] = []
+    position_tolerance = 0.035
+    camera_goals: list[tuple[str, np.ndarray, float]] = []
     for direction_index, direction_xy in enumerate(directions):
         direction = np.asarray(direction_xy, dtype=np.float64)
         bearing = float(np.arctan2(direction[1], direction[0]))
@@ -2343,49 +2322,58 @@ def blocker_geometry_refinement_candidates(
             camera_position = np.array(
                 [camera_xy[0], camera_xy[1], camera_z], dtype=np.float64
             )
-            solutions = [
-                camera_pose_ik(
-                    mujoco,
-                    model,
-                    data,
-                    camera_id,
-                    camera_position,
-                    look_at,
-                    seed,
-                )
-                for seed in seeds
-            ]
-            qpose, position_error, angular_error = min(
-                solutions,
-                key=lambda item: float(item[1]) + 0.08 * float(item[2]),
+            camera_goals.append(
+                (f"axis_{direction_index}_{mode}", camera_position, float(novelty))
             )
-            if position_error > 0.035 or angular_error > 0.25:
-                continue
-            if any(
-                float(np.linalg.norm(qpose[:5] - np.asarray(old)[:5]))
-                < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
-                for old in visited_qposes
-            ):
-                continue
-            if any(
-                float(np.linalg.norm(qpose[:5] - item.qpos[:5])) < 0.05
-                for item in candidates
-            ):
-                continue
-            candidates.append(
-                BlockerGeometryViewCandidate(
-                    name=(
-                        f"nbv_blocker_refine_{blocker_name}_"
-                        f"axis_{direction_index}_{mode}"
-                    ),
-                    qpos=np.asarray(qpose, dtype=np.float64),
-                    camera_position=camera_position,
-                    look_at=look_at.copy(),
-                    position_error=float(position_error),
-                    angular_error=float(angular_error),
-                    angular_novelty=float(novelty),
-                )
+
+    # Keep the current safe bearing when moving over the blocker is unreachable.
+    # Include the existing IK error allowance so a lower achieved eye still
+    # reaches the over-view height. This is not a fixed robot posture.
+    # 跨到障碍正上方不可达时，保留当前安全方位并抬高相机；复用俯视高度，
+    # 并计入既有 IK 误差余量，避免实际相机仍过低。仍须通过同一 IK、
+    # 重复检查和整机路线审计，不放宽位置精度。
+    raised = np.asarray(data.cam_xpos[camera_id], dtype=np.float64).copy()
+    raised_z = max(float(occupancy.robust_maxs[2]) + 0.090, 0.220) + position_tolerance
+    if raised_z > float(raised[2]):
+        raised[2] = raised_z
+        camera_goals.append(("raised_current", raised, 0.0))
+
+    candidates: list[BlockerGeometryViewCandidate] = []
+    for suffix, camera_position, novelty in camera_goals:
+        solutions = [
+            camera_pose_ik(
+                mujoco, model, data, camera_id, camera_position, look_at, seed
             )
+            for seed in seeds
+        ]
+        qpose, position_error, angular_error = min(
+            solutions,
+            key=lambda item: float(item[1]) + 0.08 * float(item[2]),
+        )
+        if position_error > position_tolerance or angular_error > 0.25:
+            continue
+        if any(
+            float(np.linalg.norm(qpose[:5] - np.asarray(old)[:5]))
+            < float(cfg.GLOBAL_VIEW_REPEAT_JOINT_DISTANCE)
+            for old in visited_qposes
+        ):
+            continue
+        if any(
+            float(np.linalg.norm(qpose[:5] - item.qpos[:5])) < 0.05
+            for item in candidates
+        ):
+            continue
+        candidates.append(
+            BlockerGeometryViewCandidate(
+                name=f"nbv_blocker_refine_{blocker_name}_{suffix}",
+                qpos=np.asarray(qpose, dtype=np.float64),
+                camera_position=camera_position,
+                look_at=look_at.copy(),
+                position_error=float(position_error),
+                angular_error=float(angular_error),
+                angular_novelty=float(novelty),
+            )
+        )
     candidates.sort(
         key=lambda item: (
             -float(item.angular_novelty),
