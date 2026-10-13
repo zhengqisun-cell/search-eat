@@ -1,0 +1,55 @@
+[
+  {
+    "time": 42.47599999999171,
+    "selected_id": 1,
+    "target_id_before_push": null,
+    "forecast_ids": [
+      1,
+      2
+    ],
+    "checks": 69,
+    "start_notifications": 1,
+    "preflight_state_mutations": 0,
+    "start_time": 42.47599999999171,
+    "invalidated_at_start": 2213,
+    "status": "reached",
+    "reason": "",
+    "zero_motion_belief_unchanged": null
+  },
+  {
+    "time": 92.06100000007552,
+    "selected_id": 1,
+    "target_id_before_push": 3,
+    "forecast_ids": [
+      1,
+      2,
+      3
+    ],
+    "checks": 202,
+    "start_notifications": 1,
+    "preflight_state_mutations": 0,
+    "start_time": 92.06100000007552,
+    "invalidated_at_start": 1949,
+    "status": "reached",
+    "reason": "",
+    "zero_motion_belief_unchanged": null
+  },
+  {
+    "time": 157.61900000038855,
+    "selected_id": 1,
+    "target_id_before_push": 3,
+    "forecast_ids": [
+      1,
+      2,
+      3
+    ],
+    "checks": 54,
+    "start_notifications": 1,
+    "preflight_state_mutations": 0,
+    "start_time": 157.61900000038855,
+    "invalidated_at_start": 1460,
+    "status": "reached",
+    "reason": "",
+    "zero_motion_belief_unchanged": null
+  }
+]

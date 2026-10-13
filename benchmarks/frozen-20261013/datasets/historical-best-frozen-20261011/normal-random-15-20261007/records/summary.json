@@ -1,0 +1,702 @@
+{
+  "planned_runs": 15,
+  "finished_runs": 15,
+  "metrics_complete_runs": 15,
+  "successful_grasps": 12,
+  "confirmed_target_positions": 15,
+  "success_fraction_over_finished": 0.8,
+  "all_sources_unchanged": true,
+  "runs": [
+    {
+      "run_id": "original-blue",
+      "layout": "original",
+      "target_behind": "blue",
+      "exit_code": 0,
+      "task_process_wall_seconds": 445.75809831998777,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/original-blue",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.07964581910363533,
+        0.01812384502633546,
+        0.007706467182469479
+      ],
+      "target_error_3d_mm": 0.0820446213694847,
+      "target_max_axis_error_mm": 0.07964581910363533,
+      "target_uncertainty_xyz_mm": [
+        0.30059714805817656,
+        0.3007754812920233,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.2850717557121046,
+        -0.0800668971222169,
+        0.08900400260427213
+      ],
+      "target_belief_center_m": [
+        0.2851514015312082,
+        -0.08004877327719057,
+        0.0890117090714546
+      ],
+      "scene_seed": null,
+      "wall_seconds": 440.59051398094743,
+      "simulation_time": 154.5490000003739,
+      "push_count": 2,
+      "completed_push_count": 2,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9292384270444273,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "original-orange",
+      "layout": "original",
+      "target_behind": "orange",
+      "exit_code": 0,
+      "task_process_wall_seconds": 547.3300129290437,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/original-orange",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.01023281899029116,
+        -0.020239692518499164,
+        -0.025380602879432335
+      ],
+      "target_error_3d_mm": 0.034037196421781026,
+      "target_max_axis_error_mm": 0.025380602879432335,
+      "target_uncertainty_xyz_mm": [
+        0.3008594724161346,
+        0.30089049526668693,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.20498973826364897,
+        0.055020083238941205,
+        0.03402571312141814
+      ],
+      "target_belief_center_m": [
+        0.20499997108263926,
+        0.054999843546422705,
+        0.034000332518538706
+      ],
+      "scene_seed": null,
+      "wall_seconds": 541.426798876957,
+      "simulation_time": 176.2080000004773,
+      "push_count": 2,
+      "completed_push_count": 2,
+      "grasp_success": false,
+      "grasp_physical_acceptance": false,
+      "status": "grasp_failed",
+      "reason": "未建立同一实体的双侧夹持",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9516066643498731,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "original-green",
+      "layout": "original",
+      "target_behind": "green",
+      "exit_code": 0,
+      "task_process_wall_seconds": 440.275520629948,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/original-green",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.03631415396693205,
+        0.0026856620033155476,
+        -0.018573201861493693
+      ],
+      "target_error_3d_mm": 0.04087657502920092,
+      "target_max_axis_error_mm": 0.03631415396693205,
+      "target_uncertainty_xyz_mm": [
+        0.300715210883526,
+        0.30099159827533256,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.1639647436413111,
+        0.14699834541594525,
+        0.08901868421085186
+      ],
+      "target_belief_center_m": [
+        0.16400105779527804,
+        0.14700103107794857,
+        0.08900011100899037
+      ],
+      "scene_seed": null,
+      "wall_seconds": 436.3378681829199,
+      "simulation_time": 111.03500000016612,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.8999202716836631,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-1-blue",
+      "layout": "random-1",
+      "target_behind": "blue",
+      "exit_code": 0,
+      "task_process_wall_seconds": 492.27598650206346,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-1-blue",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.028502835952848304,
+        0.03781669491209616,
+        0.03363591732094551
+      ],
+      "target_error_3d_mm": 0.058085187487439724,
+      "target_max_axis_error_mm": 0.03781669491209616,
+      "target_uncertainty_xyz_mm": [
+        0.3005342641220072,
+        0.300159826824388,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.2725803625191427,
+        -0.08044272754455048,
+        0.08897329072647947
+      ],
+      "target_belief_center_m": [
+        0.27255185968318985,
+        -0.08040491084963838,
+        0.08900692664380042
+      ],
+      "scene_seed": 2026100701,
+      "wall_seconds": 487.6694758320227,
+      "simulation_time": 133.97400000027565,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9562505615408533,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-1-orange",
+      "layout": "random-1",
+      "target_behind": "orange",
+      "exit_code": 0,
+      "task_process_wall_seconds": 421.11725386895705,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-1-orange",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.0022456027902184594,
+        -0.0013209465370908613,
+        -0.0002446463935046328
+      ],
+      "target_error_3d_mm": 0.0026167696694864248,
+      "target_max_axis_error_mm": 0.0022456027902184594,
+      "target_uncertainty_xyz_mm": [
+        0.300773152348291,
+        0.3008860717830173,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.1965475052325399,
+        0.045927729164689866,
+        0.08900064188278337
+      ],
+      "target_belief_center_m": [
+        0.1965497508353301,
+        0.045926408218152776,
+        0.08900039723638986
+      ],
+      "scene_seed": 2026100701,
+      "wall_seconds": 416.4299377880525,
+      "simulation_time": 136.94400000028983,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9885800181366834,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-1-green",
+      "layout": "random-1",
+      "target_behind": "green",
+      "exit_code": 0,
+      "task_process_wall_seconds": 459.6558211640222,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-1-green",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.035355104177792196,
+        0.00040934979050888387,
+        0.06458711037655995
+      ],
+      "target_error_3d_mm": 0.07363182590067605,
+      "target_max_axis_error_mm": 0.06458711037655995,
+      "target_uncertainty_xyz_mm": [
+        0.30080035920865283,
+        0.3009993893205443,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.16133302266144117,
+        0.1382985695342714,
+        0.08893551684443456
+      ],
+      "target_belief_center_m": [
+        0.16136837776561896,
+        0.1382989788840619,
+        0.08900010395481112
+      ],
+      "scene_seed": 2026100701,
+      "wall_seconds": 455.6189071639674,
+      "simulation_time": 113.25300000017671,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.975427251164623,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-2-blue",
+      "layout": "random-2",
+      "target_behind": "blue",
+      "exit_code": 0,
+      "task_process_wall_seconds": 727.6941405179678,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-2-blue",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.03575036117425823,
+        -0.010706038748878322,
+        -0.001532925165956267
+      ],
+      "target_error_3d_mm": 0.037350467859811554,
+      "target_max_axis_error_mm": 0.03575036117425823,
+      "target_uncertainty_xyz_mm": [
+        0.3009726278608988,
+        0.30106724015176173,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.28314914832183635,
+        -0.07270868557493058,
+        0.08901019151488979
+      ],
+      "target_belief_center_m": [
+        0.2831133979606621,
+        -0.07271939161367946,
+        0.08900865858972383
+      ],
+      "scene_seed": 2026100702,
+      "wall_seconds": 720.3114506580168,
+      "simulation_time": 221.40900000069314,
+      "push_count": 2,
+      "completed_push_count": 2,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9698899371756127,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-2-orange",
+      "layout": "random-2",
+      "target_behind": "orange",
+      "exit_code": 0,
+      "task_process_wall_seconds": 473.39077573793475,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-2-orange",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.0010094935077586964,
+        -0.0009917019339819588,
+        0.00839162675687899
+      ],
+      "target_error_3d_mm": 0.008510108665277894,
+      "target_max_axis_error_mm": 0.00839162675687899,
+      "target_uncertainty_xyz_mm": [
+        0.30081349711251487,
+        0.3009202021768479,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.1997773070179119,
+        0.05721817008568816,
+        0.08899197134292663
+      ],
+      "target_belief_center_m": [
+        0.19977831651141967,
+        0.057217178383754175,
+        0.08900036296968351
+      ],
+      "scene_seed": 2026100702,
+      "wall_seconds": 468.72811098000966,
+      "simulation_time": 135.25400000028176,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9710334325557385,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-2-green",
+      "layout": "random-2",
+      "target_behind": "green",
+      "exit_code": 0,
+      "task_process_wall_seconds": 288.97526608395856,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-2-green",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.0045180611513429,
+        -0.04622854794178455,
+        -0.06379949696133647
+      ],
+      "target_error_3d_mm": 0.0789168380885393,
+      "target_max_axis_error_mm": 0.06379949696133647,
+      "target_uncertainty_xyz_mm": [
+        0.3007693549958724,
+        0.3009222726909622,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.16822523369536194,
+        0.13479823609966857,
+        0.08906412840580535
+      ],
+      "target_belief_center_m": [
+        0.16822975175651328,
+        0.13475200755172678,
+        0.08900032890884402
+      ],
+      "scene_seed": 2026100702,
+      "wall_seconds": 285.12470791698433,
+      "simulation_time": 106.85900000014618,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9885669215357958,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-3-blue",
+      "layout": "random-3",
+      "target_behind": "blue",
+      "exit_code": 0,
+      "task_process_wall_seconds": 853.5985480640084,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-3-blue",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.007711930817722035,
+        -0.03524554054093465,
+        0.042420457391292854
+      ],
+      "target_error_3d_mm": 0.055688573426210974,
+      "target_max_axis_error_mm": 0.042420457391292854,
+      "target_uncertainty_xyz_mm": [
+        0.30084424504327195,
+        0.30112294940398343,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.2727739309023877,
+        -0.0668871572652749,
+        0.08896302132375289
+      ],
+      "target_belief_center_m": [
+        0.27276621897157,
+        -0.06692240280581584,
+        0.08900544178114418
+      ],
+      "scene_seed": 2026100703,
+      "wall_seconds": 846.6460546780145,
+      "simulation_time": 205.03100000061494,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9797350207082959,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-3-orange",
+      "layout": "random-3",
+      "target_behind": "orange",
+      "exit_code": 0,
+      "task_process_wall_seconds": 369.09346129896585,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-3-orange",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        9.010633350570174e-06,
+        -1.6439940443702117e-05,
+        0.0010442720189615673
+      ],
+      "target_error_3d_mm": 0.0010444402868241146,
+      "target_max_axis_error_mm": 0.0010442720189615673,
+      "target_uncertainty_xyz_mm": [
+        0.3007408610045254,
+        0.300948838520887,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.20882544583242563,
+        0.03653169069463252,
+        0.033999375721282414
+      ],
+      "target_belief_center_m": [
+        0.20882545484305898,
+        0.03653167425469207,
+        0.034000419993301376
+      ],
+      "scene_seed": 2026100703,
+      "wall_seconds": 365.27047072700225,
+      "simulation_time": 103.55100000013039,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": false,
+      "grasp_physical_acceptance": false,
+      "status": "post_push_failed",
+      "reason": "观察到的台面平面不一致",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9811343875238174,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-3-green",
+      "layout": "random-3",
+      "target_behind": "green",
+      "exit_code": 0,
+      "task_process_wall_seconds": 454.2078070170246,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-3-green",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.05894617427770754,
+        0.0024303388966862016,
+        -0.004882516939919146
+      ],
+      "target_error_3d_mm": 0.05919794743738345,
+      "target_max_axis_error_mm": 0.05894617427770754,
+      "target_uncertainty_xyz_mm": [
+        0.3007715413397561,
+        0.30093673417053163,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.1660306919988335,
+        0.16155976107077014,
+        0.08900484423549726
+      ],
+      "target_belief_center_m": [
+        0.1659717458245558,
+        0.16156219140966682,
+        0.08899996171855734
+      ],
+      "scene_seed": 2026100703,
+      "wall_seconds": 449.81462879292667,
+      "simulation_time": 124.6630000002312,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9721951954438109,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-4-blue",
+      "layout": "random-4",
+      "target_behind": "blue",
+      "exit_code": 0,
+      "task_process_wall_seconds": 395.71487436804455,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-4-blue",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.00015062918445885032,
+        0.00030341323428717537,
+        0.0012248205185638739
+      ],
+      "target_error_3d_mm": 0.0012708005526621475,
+      "target_max_axis_error_mm": 0.0012248205185638739,
+      "target_uncertainty_xyz_mm": [
+        0.3007710126314706,
+        0.30095548182036697,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.2698398531960957,
+        -0.08837990911713359,
+        0.033999375721282414
+      ],
+      "target_belief_center_m": [
+        0.26983970256691125,
+        -0.0883796057038993,
+        0.03400060054180098
+      ],
+      "scene_seed": 2026100704,
+      "wall_seconds": 391.86704520101193,
+      "simulation_time": 107.0510000001471,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": false,
+      "grasp_physical_acceptance": false,
+      "status": "post_push_failed",
+      "reason": "观察到的台面平面不一致",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.937882996138897,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-4-orange",
+      "layout": "random-4",
+      "target_behind": "orange",
+      "exit_code": 0,
+      "task_process_wall_seconds": 440.0249159859959,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-4-orange",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        0.0007916979777033983,
+        -0.028151547947947997,
+        -0.1462819201716592
+      ],
+      "target_error_3d_mm": 0.14896824026167857,
+      "target_max_axis_error_mm": 0.1462819201716592,
+      "target_uncertainty_xyz_mm": [
+        0.3007997604691088,
+        0.30093686495655597,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.19545560044475394,
+        0.057512412494672045,
+        0.08914661059460446
+      ],
+      "target_belief_center_m": [
+        0.19545639214273164,
+        0.0574842609467241,
+        0.0890003286744328
+      ],
+      "scene_seed": 2026100704,
+      "wall_seconds": 435.6868786290288,
+      "simulation_time": 119.3460000002058,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9874685966935595,
+      "source_unchanged": true
+    },
+    {
+      "run_id": "random-4-green",
+      "layout": "random-4",
+      "target_behind": "green",
+      "exit_code": 0,
+      "task_process_wall_seconds": 496.1233916990459,
+      "metrics_complete": true,
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/random-4-green",
+      "target_belief_present": true,
+      "target_position_confirmed": true,
+      "target_error_xyz_mm": [
+        -0.010963329462071458,
+        0.0006222779974085491,
+        0.0023750088407464842
+      ],
+      "target_error_3d_mm": 0.011234878272309264,
+      "target_max_axis_error_mm": 0.010963329462071458,
+      "target_uncertainty_xyz_mm": [
+        0.3007711039597211,
+        0.30090560807333194,
+        0.3
+      ],
+      "target_truth_center_m": [
+        0.158140616553428,
+        0.13984308414438662,
+        0.08899767749745426
+      ],
+      "target_belief_center_m": [
+        0.15812965322396594,
+        0.13984370642238403,
+        0.089000052506295
+      ],
+      "scene_seed": 2026100704,
+      "wall_seconds": 491.36559593409766,
+      "simulation_time": 136.95400000028988,
+      "push_count": 1,
+      "completed_push_count": 1,
+      "grasp_success": true,
+      "grasp_physical_acceptance": true,
+      "status": "grasp_executed",
+      "reason": "目标已提起并稳定保持一秒",
+      "safety_stops": 0,
+      "occupancy_coverage": 0.9816515509747561,
+      "source_unchanged": true
+    }
+  ],
+  "verified_videos": 15,
+  "aggregate": {
+    "grasp_successes": 12,
+    "target_position_successes": 15,
+    "total_pushes": 18,
+    "task_wall_total_s": 7232.88844534196,
+    "task_process_wall_total_s": 7305.235874186968,
+    "task_wall_mean_s": 482.1925630227973,
+    "task_wall_median_s": 449.81462879292667,
+    "simulation_total_s": 2086.0810000045,
+    "simulation_mean_s": 139.0720666669667,
+    "max_target_axis_error_mm": 0.1462819201716592,
+    "max_target_3d_error_mm": 0.14896824026167857,
+    "safety_stops": 0
+  },
+  "report": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007/report.md"
+}

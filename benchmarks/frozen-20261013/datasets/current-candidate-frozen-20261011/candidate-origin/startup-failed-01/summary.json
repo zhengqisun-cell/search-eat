@@ -1,0 +1,24 @@
+{
+  "planned_runs": 2,
+  "finished_runs": 1,
+  "confirmed_target_positions": 0,
+  "successful_grasps": 0,
+  "safety_passed_runs": 0,
+  "timed_out_runs": 0,
+  "all_two_verified": false,
+  "per_run_wall_limit_seconds": 900,
+  "live_runtime_modified": false,
+  "runs": [
+    {
+      "case_id": "two-high-20/random-03-orange",
+      "group": "two-high-20",
+      "run_id": "random-03-orange",
+      "exit_code": 1,
+      "metrics_complete": false,
+      "task_process_wall_seconds": 0.31548594404011965,
+      "status": "test_process_error",
+      "grasp_success": false,
+      "reason": "缺少指标；保留原始日志，停止队列检查"
+    }
+  ]
+}

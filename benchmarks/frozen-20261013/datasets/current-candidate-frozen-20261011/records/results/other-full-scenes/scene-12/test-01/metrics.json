@@ -1,0 +1,49 @@
+{
+  "case_id": "other-full-scenes/scene-12",
+  "group": "other-full-scenes",
+  "run_id": "scene-12",
+  "layout": "scene-12",
+  "target_behind": null,
+  "scene_seed": null,
+  "wall_seconds": 1799.8360609690426,
+  "simulation_time": 223.90000000070503,
+  "task_process_wall_seconds": 1806.7329429619713,
+  "compute_wall_seconds": 1800.1122459779726,
+  "push_count": 3,
+  "completed_push_count": 3,
+  "grasp_success": false,
+  "reported_grasp_success": false,
+  "physical_grasp_acceptance": {
+    "passed": false,
+    "samples": 0
+  },
+  "status": "test_timeout",
+  "reason": "单场计算达到1800秒上限",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 0.0,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.8934263116186261,
+  "timed_out": true,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/other-full-scenes/scene-12/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.0029675841834442274,
+    0.0006938968607907758,
+    0.00038674184380665944
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30226832985241414,
+    0.300244478900702,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.0029675841834442274
+}

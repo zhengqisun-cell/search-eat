@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.028502835952848304,
+    0.03781669491209616,
+    0.03363591732094551
+  ],
+  "target_error_3d_mm": 0.058085187487439724,
+  "target_max_axis_error_mm": 0.03781669491209616,
+  "target_uncertainty_xyz_mm": [
+    0.3005342641220072,
+    0.300159826824388,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.2725803625191427,
+    -0.08044272754455048,
+    0.08897329072647947
+  ],
+  "target_belief_center_m": [
+    0.27255185968318985,
+    -0.08040491084963838,
+    0.08900692664380042
+  ],
+  "layout": "random-1",
+  "target_behind": "blue",
+  "scene_seed": 2026100701,
+  "wall_seconds": 487.6694758320227,
+  "simulation_time": 133.97400000027565,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": true,
+  "grasp_physical_acceptance": true,
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9562505615408533,
+  "source_unchanged": true
+}

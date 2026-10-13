@@ -1,0 +1,37 @@
+<mujoco model="so101_empty_platform">
+  <include file="/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/so101_new_calib.xml" />
+  <compiler angle="radian" autolimits="true" meshdir="/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets" />
+  <option timestep="0.001" gravity="0 0 -9.8100000000000005" impratio="20" cone="elliptic" />
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
+    <global azimuth="160" elevation="-20" />
+  </visual>
+  <asset>
+    <material name="table" rgba="0.60000002384185791 0.55000001192092896 0.43000000715255737 1" />
+  </asset>
+  <worldbody>
+    <light pos="0 0 3.5" dir="0 0 -1" directional="true" />
+    <geom name="platform" type="box" pos="0.23000000000000001 0 0" quat="1 0 0 0" size="0.14000000000000001 0.27000000000000002 0.025000000000000001" rgba="0.5 0.5 0.5 1" friction="0.29999999999999999 0.0050000000000000001 0.0001" solref="0.0050000000000000001 1" solimp="0.98999999999999999 0.999 0.0001 0.5 2" contype="1" conaffinity="1" condim="3" margin="0" gap="0" priority="0" solmix="1" group="0" material="table" />
+    <body name="obstacle_0" pos="0.13819737271145119 0.081580032900908289 0.060000000000000005" quat="1 0 0 0">
+      <inertial pos="0 0 0" quat="1 0 0 0" mass="0.10000000000000001" diaginertia="9.4166666666666674e-05 5.8466666666666681e-05 7.0966666666666666e-05" />
+      <joint pos="0 0 0" axis="1 0 0" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_0_x" type="slide" />
+      <joint pos="0 0 0" axis="0 1 0" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_0_y" type="slide" />
+      <joint pos="0 0 0" axis="0 0 1" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_0_z" type="slide" />
+      <joint pos="0 0 0" axis="0 0 1" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_0_yaw" type="hinge" />
+      <geom name="obstacle_0_col" type="box" pos="0 0 0" quat="1 0 0 0" size="0.023 0.040000000000000001 0.035000000000000003" rgba="0.079999998211860657 0.44999998807907104 0.85000002384185791 1" friction="0.80000000000000004 0.0050000000000000001 0.0001" solref="0.0050000000000000001 1" solimp="0.98999999999999999 0.999 0.0001 0.5 2" contype="1" conaffinity="1" condim="3" margin="0" gap="0" priority="0" solmix="1" group="0" />
+    </body>
+    <body name="obstacle_1" pos="0.15705926918891455 -0.19429406146470848 0.060000000000000005" quat="1 0 0 0">
+      <inertial pos="0 0 0" quat="1 0 0 0" mass="0.10000000000000001" diaginertia="9.4166666666666674e-05 5.8466666666666681e-05 7.0966666666666666e-05" />
+      <joint pos="0 0 0" axis="1 0 0" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_1_x" type="slide" />
+      <joint pos="0 0 0" axis="0 1 0" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_1_y" type="slide" />
+      <joint pos="0 0 0" axis="0 0 1" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_1_z" type="slide" />
+      <joint pos="0 0 0" axis="0 0 1" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="obstacle_1_yaw" type="hinge" />
+      <geom name="obstacle_1_col" type="box" pos="0 0 0" quat="1 0 0 0" size="0.023 0.040000000000000001 0.035000000000000003" rgba="0.85000002384185791 0.31999999284744263 0.059999998658895493 1" friction="0.80000000000000004 0.0050000000000000001 0.0001" solref="0.0050000000000000001 1" solimp="0.98999999999999999 0.999 0.0001 0.5 2" contype="1" conaffinity="1" condim="3" margin="0" gap="0" priority="0" solmix="1" group="0" />
+    </body>
+    <body name="target" pos="0.19205926918891456 -0.19429406146470848 0.034000000000000002" quat="1 0 0 0">
+      <inertial pos="0 0 0" quat="1 0 0 0" mass="0.0060000000000000001" diaginertia="3.2399999999999999e-07 3.2399999999999999e-07 3.2399999999999999e-07" />
+      <joint pos="0 0 0" axis="0 0 1" limited="false" range="0 0" damping="0" frictionloss="0" armature="0" name="target_free" type="free" />
+      <geom name="target_col" type="box" pos="0 0 0" quat="1 0 0 0" size="0.0089999999999999993 0.0089999999999999993 0.0089999999999999993" rgba="0.94999998807907104 0.05000000074505806 0.05000000074505806 1" friction="0.80000000000000004 0.0050000000000000001 0.0001" solref="0.0050000000000000001 1" solimp="0.98999999999999999 0.999 0.0001 0.5 2" contype="1" conaffinity="1" condim="3" margin="0" gap="0" priority="0" solmix="1" group="0" />
+    </body>
+  </worldbody>
+</mujoco>

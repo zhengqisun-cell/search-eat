@@ -1,0 +1,49 @@
+{
+  "case_id": "symmetric-three-3/blue",
+  "group": "symmetric-three-3",
+  "run_id": "blue",
+  "layout": "blue",
+  "target_behind": "blue",
+  "scene_seed": null,
+  "wall_seconds": 1799.834265697049,
+  "simulation_time": 57.9259999999557,
+  "task_process_wall_seconds": 1802.218293747981,
+  "compute_wall_seconds": 1800.1679514410207,
+  "push_count": 0,
+  "completed_push_count": 0,
+  "grasp_success": false,
+  "reported_grasp_success": false,
+  "physical_grasp_acceptance": {
+    "passed": false,
+    "samples": 0
+  },
+  "status": "test_timeout",
+  "reason": "单场计算达到1800秒上限",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 0.0,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9431669056102113,
+  "timed_out": true,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/symmetric-three-3/blue/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": false,
+  "target_error_xyz_mm": [
+    4.110325884227439,
+    0.023684472901214226,
+    1.0055072129224185
+  ],
+  "target_uncertainty_xyz_mm": [
+    4.410407194194606,
+    0.3230043133703002,
+    1.3051649070964337
+  ],
+  "target_max_axis_error_mm": 4.110325884227439
+}

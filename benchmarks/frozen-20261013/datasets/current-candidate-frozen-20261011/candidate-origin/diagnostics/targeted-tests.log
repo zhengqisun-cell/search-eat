@@ -1,0 +1,17 @@
+test_actual_nominal_overlap_still_rejects_model (__main__.TargetedRepairs.test_actual_nominal_overlap_still_rejects_model) ... ok
+test_deep_result_without_localization_gain_cannot_be_selected (__main__.TargetedRepairs.test_deep_result_without_localization_gain_cannot_be_selected) ... ok
+test_effective_push_distance_uses_nominal_initial_center (__main__.TargetedRepairs.test_effective_push_distance_uses_nominal_initial_center) ... ok
+test_localization_uses_predicted_envelope_not_commanded_shift (__main__.TargetedRepairs.test_localization_uses_predicted_envelope_not_commanded_shift) ... ok
+test_nominal_target_box_cannot_add_measurement_evidence (__main__.TargetedRepairs.test_nominal_target_box_cannot_add_measurement_evidence) ... ok
+test_predicted_model_cache_includes_measured_shape (__main__.TargetedRepairs.test_predicted_model_cache_includes_measured_shape) ... ok
+test_safety_execution_and_acceptance_functions_unchanged (__main__.TargetedRepairs.test_safety_execution_and_acceptance_functions_unchanged) ... ok
+test_saved_shape_and_partial_correction_cannot_shrink_shape (__main__.TargetedRepairs.test_saved_shape_and_partial_correction_cannot_shrink_shape) ... ok
+test_shadow_extent_is_uncertainty_and_not_solid_width (__main__.TargetedRepairs.test_shadow_extent_is_uncertainty_and_not_solid_width) ... ok
+test_shadow_overlap_does_not_require_a_target_size_change (__main__.TargetedRepairs.test_shadow_overlap_does_not_require_a_target_size_change) ... ok
+test_thin_side_and_unknown_height_keep_conservative_model (__main__.TargetedRepairs.test_thin_side_and_unknown_height_keep_conservative_model) ... ok
+test_unseen_footprint_margin_survives_object_rotation (__main__.TargetedRepairs.test_unseen_footprint_margin_survives_object_rotation) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 1.087s
+
+OK

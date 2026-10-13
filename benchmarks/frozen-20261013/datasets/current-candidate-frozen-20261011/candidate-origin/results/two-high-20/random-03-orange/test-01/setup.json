@@ -1,0 +1,41 @@
+{
+  "case": "three",
+  "obstacle_xy_m": [
+    [
+      0.18894306211942907,
+      -0.22518602900065787
+    ],
+    [
+      0.27586362888362015,
+      0.035480503918289746
+    ]
+  ],
+  "target_xy_m": [
+    0.3108636288836202,
+    0.035480503918289746
+  ],
+  "geometry_changes_only": true,
+  "maximum_task_cpu_cores": 12,
+  "target_visibility_audit_is_not_planner_input": true,
+  "case_id": "two-high-20/random-03-orange",
+  "scene_seed": 2026100713,
+  "layout": "random-03",
+  "target_behind": "orange",
+  "obstacle_count": 2,
+  "obstacle_dimensions_mm": [
+    [
+      46.0,
+      80.0,
+      140.0
+    ],
+    [
+      46.0,
+      80.0,
+      140.0
+    ]
+  ],
+  "scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/scenes/two-high-20/random-03-orange/scene.xml",
+  "environment_sha256": "f56a00c8fbb063cbb97cd4d89f4524c996348ea2752455c28578a973e6802c14",
+  "label": "two-high-20 | random-03-orange",
+  "only_scene_change": "none; reconstructed and verified frozen historical environment"
+}

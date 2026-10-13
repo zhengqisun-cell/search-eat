@@ -1,0 +1,1072 @@
+[
+  {
+    "case_id": "two-high-20/random-03-orange",
+    "group": "two-high-20",
+    "run_id": "random-03-orange",
+    "layout": "random-03",
+    "target_behind": "orange",
+    "scene_seed": 2026100713,
+    "obstacle_count": 2,
+    "environment": {
+      "geoms": [
+        {
+          "name": "platform",
+          "body": "world",
+          "type": 6,
+          "pos": [
+            0.23,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.14,
+            0.27,
+            0.025
+          ],
+          "rgba": [
+            0.5,
+            0.5,
+            0.5,
+            1.0
+          ],
+          "material": {
+            "name": "table",
+            "rgba": [
+              0.6000000238418579,
+              0.550000011920929,
+              0.4300000071525574,
+              1.0
+            ]
+          },
+          "friction": [
+            0.3,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0
+        },
+        {
+          "name": "obstacle_0_col",
+          "body": "obstacle_0",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.023,
+            0.04,
+            0.07
+          ],
+          "rgba": [
+            0.07999999821186066,
+            0.44999998807907104,
+            0.8500000238418579,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.18894306211942907,
+            -0.22518602900065787,
+            0.095
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.1,
+          "inertia": [
+            0.00021666666666666668,
+            0.0001809666666666667,
+            7.096666666666667e-05
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "obstacle_0_x",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_y",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_z",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_yaw",
+              "type": 3,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        },
+        {
+          "name": "obstacle_1_col",
+          "body": "obstacle_1",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.023,
+            0.04,
+            0.07
+          ],
+          "rgba": [
+            0.8500000238418579,
+            0.3199999928474426,
+            0.05999999865889549,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.27586362888362015,
+            0.035480503918289746,
+            0.095
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.1,
+          "inertia": [
+            0.00021666666666666668,
+            0.0001809666666666667,
+            7.096666666666667e-05
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "obstacle_1_x",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_y",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_z",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_yaw",
+              "type": 3,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        },
+        {
+          "name": "target_col",
+          "body": "target",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.009,
+            0.009,
+            0.009
+          ],
+          "rgba": [
+            0.949999988079071,
+            0.05000000074505806,
+            0.05000000074505806,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.3108636288836202,
+            0.035480503918289746,
+            0.034
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.006,
+          "inertia": [
+            3.24e-07,
+            3.24e-07,
+            3.24e-07
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "target_free",
+              "type": 0,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        }
+      ],
+      "timestep": 0.001,
+      "gravity": [
+        0.0,
+        0.0,
+        -9.81
+      ],
+      "impratio": 20.0,
+      "cone": 1
+    },
+    "environment_sha256": "f56a00c8fbb063cbb97cd4d89f4524c996348ea2752455c28578a973e6802c14",
+    "primary_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/two-high-random-18-grasp-fixed-20261007/random-03-orange",
+    "historical_archives": [
+      "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/two-high-random-18-grasp-fixed-20261007/random-03-orange",
+      "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/two-high-20/random-03-orange/test-01"
+    ],
+    "scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/scenes/two-high-20/random-03-orange/scene.xml",
+    "pre_fix_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/two-high-20/random-03-orange/test-01",
+    "original_scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-03-orange/scene.xml",
+    "previous_fix_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/regression7-minimal-fix-20261010/results/two-high-20/random-03-orange/test-01"
+  },
+  {
+    "case_id": "two-high-20/random-07-blue",
+    "group": "two-high-20",
+    "run_id": "random-07-blue",
+    "layout": "random-07",
+    "target_behind": "blue",
+    "scene_seed": 2026100717,
+    "obstacle_count": 2,
+    "environment": {
+      "geoms": [
+        {
+          "name": "platform",
+          "body": "world",
+          "type": 6,
+          "pos": [
+            0.23,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.14,
+            0.27,
+            0.025
+          ],
+          "rgba": [
+            0.5,
+            0.5,
+            0.5,
+            1.0
+          ],
+          "material": {
+            "name": "table",
+            "rgba": [
+              0.6000000238418579,
+              0.550000011920929,
+              0.4300000071525574,
+              1.0
+            ]
+          },
+          "friction": [
+            0.3,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0
+        },
+        {
+          "name": "obstacle_0_col",
+          "body": "obstacle_0",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.023,
+            0.04,
+            0.07
+          ],
+          "rgba": [
+            0.07999999821186066,
+            0.44999998807907104,
+            0.8500000238418579,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.1381973727114512,
+            0.08158003290090829,
+            0.095
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.1,
+          "inertia": [
+            0.00021666666666666668,
+            0.0001809666666666667,
+            7.096666666666667e-05
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "obstacle_0_x",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_y",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_z",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_0_yaw",
+              "type": 3,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        },
+        {
+          "name": "obstacle_1_col",
+          "body": "obstacle_1",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.023,
+            0.04,
+            0.07
+          ],
+          "rgba": [
+            0.8500000238418579,
+            0.3199999928474426,
+            0.05999999865889549,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.15705926918891455,
+            -0.19429406146470848,
+            0.095
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.1,
+          "inertia": [
+            0.00021666666666666668,
+            0.0001809666666666667,
+            7.096666666666667e-05
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "obstacle_1_x",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_y",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_z",
+              "type": 2,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            },
+            {
+              "name": "obstacle_1_yaw",
+              "type": 3,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        },
+        {
+          "name": "target_col",
+          "body": "target",
+          "type": 6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            0.009,
+            0.009,
+            0.009
+          ],
+          "rgba": [
+            0.949999988079071,
+            0.05000000074505806,
+            0.05000000074505806,
+            1.0
+          ],
+          "material": null,
+          "friction": [
+            0.8,
+            0.005,
+            0.0001
+          ],
+          "solref": [
+            0.005,
+            1.0
+          ],
+          "solimp": [
+            0.99,
+            0.999,
+            0.0001,
+            0.5,
+            2.0
+          ],
+          "contype": 1,
+          "conaffinity": 1,
+          "condim": 3,
+          "margin": 0.0,
+          "gap": 0.0,
+          "priority": 0,
+          "solmix": 1.0,
+          "group": 0,
+          "body_pos": [
+            0.1731973727114512,
+            0.08158003290090829,
+            0.034
+          ],
+          "body_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mass": 0.006,
+          "inertia": [
+            3.24e-07,
+            3.24e-07,
+            3.24e-07
+          ],
+          "inertial_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertial_quat": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "joints": [
+            {
+              "name": "target_free",
+              "type": 0,
+              "pos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "limited": false,
+              "range": [
+                0.0,
+                0.0
+              ],
+              "damping": 0.0,
+              "frictionloss": 0.0,
+              "armature": 0.0
+            }
+          ]
+        }
+      ],
+      "timestep": 0.001,
+      "gravity": [
+        0.0,
+        0.0,
+        -9.81
+      ],
+      "impratio": 20.0,
+      "cone": 1
+    },
+    "environment_sha256": "d1d31d3a0a5aa6de1dd623c80e5f23523b79ad7461b502c784dee746a34a41b8",
+    "primary_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/two-high-random-18-grasp-fixed-20261007/random-07-blue",
+    "historical_archives": [
+      "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/two-high-random-18-grasp-fixed-20261007/random-07-blue",
+      "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/two-high-20/random-07-blue/test-01"
+    ],
+    "scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/scenes/two-high-20/random-07-blue/scene.xml",
+    "pre_fix_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/two-high-20/random-07-blue/test-01",
+    "original_scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-07-blue/scene.xml",
+    "previous_fix_reference": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/regression7-minimal-fix-20261010/results/two-high-20/random-07-blue/test-01"
+  }
+]

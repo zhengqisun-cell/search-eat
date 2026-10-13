@@ -1,0 +1,7 @@
+{
+  "status": "attention",
+  "case_id": "two-high-20/random-03-orange",
+  "completed_runs": 1,
+  "reason": "缺少指标；保留原始日志，停止队列检查",
+  "exit_code": 1
+}

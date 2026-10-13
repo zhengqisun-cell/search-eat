@@ -1,0 +1,13 @@
+[
+  {
+    "case_id": "two-high-20/random-03-orange",
+    "group": "two-high-20",
+    "run_id": "random-03-orange",
+    "exit_code": 1,
+    "metrics_complete": false,
+    "task_process_wall_seconds": 0.31548594404011965,
+    "status": "test_process_error",
+    "grasp_success": false,
+    "reason": "缺少指标；保留原始日志，停止队列检查"
+  }
+]

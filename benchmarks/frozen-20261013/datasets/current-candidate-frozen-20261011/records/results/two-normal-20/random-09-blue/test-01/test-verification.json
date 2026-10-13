@@ -1,0 +1,22 @@
+{
+  "all_checks_passed": true,
+  "checks": {
+    "environment_identical": true,
+    "frozen_inputs_unchanged": true,
+    "full_episode_from_zero": true,
+    "full_episode_to_task_end": true,
+    "camera_and_occupancy_map_saved": true,
+    "target_map_saved": true,
+    "target_map_invariants": true,
+    "task_finished_marker": true,
+    "grasp_metrics_match_physics": true
+  },
+  "raw_archive": {
+    "first_time": 0.0,
+    "last_time": 179.98100000049533,
+    "samples": 2701,
+    "camera_saved": true,
+    "occupancy_map_saved": true
+  },
+  "push_start_count": 2
+}

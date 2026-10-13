@@ -1,0 +1,21 @@
+{
+  "pid": 3160501,
+  "pgid": 3160501,
+  "command": [
+    "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+    "-u",
+    "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py"
+  ],
+  "cwd": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat",
+  "started_utc": "2026-10-10T23:10:10Z",
+  "total_runs": 2,
+  "sequential": true,
+  "environment_overrides": {
+    "MUJOCO_GL": "egl",
+    "PYTHONPATH": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime:/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu:/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/gpu-function-migration-20261006/deps",
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1"
+  }
+}

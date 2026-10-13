@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py", line 378, in <module>
+    one(args.one)
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py", line 181, in one
+    run_gpu.main()
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/run_gpu.py", line 75, in main
+    raise RuntimeError('GPU栅格需要通过PYTHONPATH显式提供隔离安装的Warp依赖')
+RuntimeError: GPU栅格需要通过PYTHONPATH显式提供隔离安装的Warp依赖

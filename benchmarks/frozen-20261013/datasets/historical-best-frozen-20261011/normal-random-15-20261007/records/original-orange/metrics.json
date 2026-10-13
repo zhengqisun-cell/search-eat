@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.01023281899029116,
+    -0.020239692518499164,
+    -0.025380602879432335
+  ],
+  "target_error_3d_mm": 0.034037196421781026,
+  "target_max_axis_error_mm": 0.025380602879432335,
+  "target_uncertainty_xyz_mm": [
+    0.3008594724161346,
+    0.30089049526668693,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.20498973826364897,
+    0.055020083238941205,
+    0.03402571312141814
+  ],
+  "target_belief_center_m": [
+    0.20499997108263926,
+    0.054999843546422705,
+    0.034000332518538706
+  ],
+  "layout": "original",
+  "target_behind": "orange",
+  "scene_seed": null,
+  "wall_seconds": 541.426798876957,
+  "simulation_time": 176.2080000004773,
+  "push_count": 2,
+  "completed_push_count": 2,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "grasp_failed",
+  "reason": "未建立同一实体的双侧夹持",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9516066643498731,
+  "source_unchanged": true
+}

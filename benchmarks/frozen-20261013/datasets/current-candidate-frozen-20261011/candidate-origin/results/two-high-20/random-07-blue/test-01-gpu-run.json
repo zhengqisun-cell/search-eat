@@ -1,0 +1,11 @@
+{
+  "backend": "cuMotion 1.1.0 CUDA 13",
+  "single_gpu_service": true,
+  "maximum_cpu_cores": 12,
+  "gpu_grid": true,
+  "case": "three",
+  "action": "full",
+  "wall_seconds": 830.0164708499797,
+  "service_log": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/results/two-high-20/random-07-blue/test-01-gpu-service.jsonl",
+  "validation_log": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/results/two-high-20/random-07-blue/test-01-gpu-validation.jsonl"
+}

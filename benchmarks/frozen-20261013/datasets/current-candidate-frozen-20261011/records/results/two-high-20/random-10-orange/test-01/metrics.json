@@ -1,0 +1,49 @@
+{
+  "case_id": "two-high-20/random-10-orange",
+  "group": "two-high-20",
+  "run_id": "random-10-orange",
+  "layout": "random-10",
+  "target_behind": "orange",
+  "scene_seed": 2026100720,
+  "wall_seconds": 588.6491492619971,
+  "simulation_time": 223.70000000070408,
+  "task_process_wall_seconds": 595.2268307920313,
+  "compute_wall_seconds": 588.7190597450826,
+  "push_count": 3,
+  "completed_push_count": 3,
+  "grasp_success": false,
+  "reported_grasp_success": false,
+  "physical_grasp_acceptance": {
+    "passed": false,
+    "samples": 0
+  },
+  "status": "grasp_planning_failed",
+  "reason": "目标已定位，但无其他障碍的完整抓取预检未通过",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 0.0,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9105811925815314,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/two-high-20/random-10-orange/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.0008712571571423133,
+    0.004814965640947966,
+    0.001557881225050517
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.3002937731968331,
+    0.3030706784657271,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.004814965640947966
+}

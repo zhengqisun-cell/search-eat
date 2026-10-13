@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": false,
+  "target_error_xyz_mm": [
+    3.1031877948349553,
+    4.203266699902425,
+    1.004532647946317
+  ],
+  "target_error_3d_mm": 5.320367588927601,
+  "target_max_axis_error_mm": 4.203266699902425,
+  "target_uncertainty_xyz_mm": [
+    3.4085766959704826,
+    4.502634845294336,
+    1.3042536769354538
+  ],
+  "target_truth_center_m": [
+    0.22394306211942908,
+    -0.2251860290004697,
+    0.033999375721282414
+  ],
+  "target_belief_center_m": [
+    0.22704624991426403,
+    -0.22098276230056726,
+    0.03500390836922873
+  ],
+  "layout": "random-03",
+  "target_behind": "blue",
+  "scene_seed": 2026100713,
+  "wall_seconds": 4293.546596582979,
+  "simulation_time": 226.9950000007198,
+  "push_count": 2,
+  "completed_push_count": 2,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "incomplete",
+  "reason": "没有安全且能补充目标定位证据的推动方案；本轮已尝试4次规划",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9793206746025038,
+  "source_unchanged": true
+}

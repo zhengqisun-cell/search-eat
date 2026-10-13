@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.00015062918445885032,
+    0.00030341323428717537,
+    0.0012248205185638739
+  ],
+  "target_error_3d_mm": 0.0012708005526621475,
+  "target_max_axis_error_mm": 0.0012248205185638739,
+  "target_uncertainty_xyz_mm": [
+    0.3007710126314706,
+    0.30095548182036697,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.2698398531960957,
+    -0.08837990911713359,
+    0.033999375721282414
+  ],
+  "target_belief_center_m": [
+    0.26983970256691125,
+    -0.0883796057038993,
+    0.03400060054180098
+  ],
+  "layout": "random-4",
+  "target_behind": "blue",
+  "scene_seed": 2026100704,
+  "wall_seconds": 391.86704520101193,
+  "simulation_time": 107.0510000001471,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "post_push_failed",
+  "reason": "观察到的台面平面不一致",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.937882996138897,
+  "source_unchanged": true
+}

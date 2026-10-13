@@ -1,0 +1,639 @@
+{
+  "all_checks_passed": true,
+  "errors": [],
+  "verified_utc": "2026-10-11T20:09:29Z",
+  "files": 1311,
+  "bytes": 3966323709,
+  "audited_complete_runs": 29,
+  "checks": [
+    {
+      "case_id": "normal-three-15/original-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1594,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/original-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1153,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/original-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1810,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-1-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1382,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-1-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1174,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-1-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1424,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-2-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2279,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-2-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1110,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-2-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1395,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-3-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2107,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-3-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1292,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-3-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1083,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-4-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1104,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-4-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1430,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "normal-three-15/random-4-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1249,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-01-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2131,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-01-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        861,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-02-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2527,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-02-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1357,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-03-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2327,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-03-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        3136,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-04-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        4059,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-04-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1491,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-07-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2328,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-07-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1146,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-08-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2213,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-08-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1099,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-09-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2392,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    },
+    {
+      "case_id": "two-high-20/random-09-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "original_frozen_initial_state": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2437,
+        480,
+        640,
+        3
+      ],
+      "recording_zip_crc": true,
+      "target_map_invariants": true
+    }
+  ],
+  "baselines": {
+    "normal-random-15-20261007": {
+      "group": "normal-three-15",
+      "source_root": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/normal-random-15-20261007",
+      "original_batch_planned": 15,
+      "current_matrix_planned": 15,
+      "full_recorded_cases": 15,
+      "missing_comparison_cases": [],
+      "source_input_count": 61,
+      "historical_whole_episode_wall_limit_seconds": null,
+      "arm_motion": "ideal",
+      "maximum_cpu_cores": 12,
+      "original_results_files": 532,
+      "original_results_bytes": 1784169835,
+      "verified_complete_counts": {
+        "localization": 15,
+        "grasp": 12,
+        "safety": 15,
+        "joint": 12
+      }
+    },
+    "two-high-random-18-grasp-fixed-20261007": {
+      "group": "two-high-20",
+      "source_root": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/results/two-high-random-18-grasp-fixed-20261007",
+      "original_batch_planned": 18,
+      "current_matrix_planned": 20,
+      "full_recorded_cases": 14,
+      "missing_comparison_cases": [
+        {
+          "case_id": "two-high-20/random-05-blue",
+          "run_id": "random-05-blue",
+          "original_archive_exists": true,
+          "existing_files": [
+            "gpu-grid-audit.json",
+            "physical-audit.json",
+            "result.json",
+            "scene.mjb",
+            "setup.json",
+            "stages.json",
+            "target-localization-audit.json",
+            "target-map-audit.json",
+            "target-visibility-frames.json",
+            "terminal-truth.json",
+            "timeline.json"
+          ],
+          "reason": "历史批次运行后缺完整指标及轨迹"
+        },
+        {
+          "case_id": "two-high-20/random-05-orange",
+          "run_id": "random-05-orange",
+          "original_archive_exists": true,
+          "existing_files": [
+            "gpu-grid-audit.json",
+            "physical-audit.json",
+            "result.json",
+            "scene.mjb",
+            "setup.json",
+            "stages.json",
+            "target-localization-audit.json",
+            "target-map-audit.json",
+            "target-visibility-frames.json",
+            "terminal-truth.json",
+            "timeline.json"
+          ],
+          "reason": "历史批次运行后缺完整指标及轨迹"
+        },
+        {
+          "case_id": "two-high-20/random-06-blue",
+          "run_id": "random-06-blue",
+          "original_archive_exists": true,
+          "existing_files": [
+            "gpu-grid-audit.json",
+            "physical-audit.json",
+            "result.json",
+            "scene.mjb",
+            "setup.json",
+            "stages.json",
+            "target-localization-audit.json",
+            "target-map-audit.json",
+            "target-visibility-frames.json",
+            "terminal-truth.json",
+            "timeline.json"
+          ],
+          "reason": "历史批次运行后缺完整指标及轨迹"
+        },
+        {
+          "case_id": "two-high-20/random-06-orange",
+          "run_id": "random-06-orange",
+          "original_archive_exists": true,
+          "existing_files": [
+            "gpu-grid-audit.json",
+            "physical-audit.json",
+            "result.json",
+            "scene.mjb",
+            "setup.json",
+            "stages.json",
+            "target-localization-audit.json",
+            "target-map-audit.json",
+            "target-visibility-frames.json",
+            "terminal-truth.json",
+            "timeline.json"
+          ],
+          "reason": "历史批次运行后缺完整指标及轨迹"
+        },
+        {
+          "case_id": "two-high-20/random-10-blue",
+          "run_id": "random-10-blue",
+          "original_archive_exists": false,
+          "existing_files": [],
+          "reason": "本历史版本未记录此场次"
+        },
+        {
+          "case_id": "two-high-20/random-10-orange",
+          "run_id": "random-10-orange",
+          "original_archive_exists": false,
+          "existing_files": [],
+          "reason": "本历史版本未记录此场次"
+        }
+      ],
+      "source_input_count": 66,
+      "historical_whole_episode_wall_limit_seconds": null,
+      "arm_motion": "ideal",
+      "maximum_cpu_cores": 12,
+      "original_results_files": 641,
+      "original_results_bytes": 2024341539,
+      "verified_complete_counts": {
+        "localization": 12,
+        "grasp": 8,
+        "safety": 14,
+        "joint": 8
+      }
+    }
+  },
+  "original_files_rechecked": true,
+  "no_simulations_started": true,
+  "no_algorithm_files_changed": true
+}

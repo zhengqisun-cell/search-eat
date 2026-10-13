@@ -1,0 +1,54 @@
+{
+  "automation_id": "automation-3",
+  "name": "双高两场针对性修复复测监看",
+  "notified_milestones": {
+    "all_two_verified": true
+  },
+  "reported_start": true,
+  "production_sync_automatic": false,
+  "last_checked_utc": "2026-10-10T23:45:09Z",
+  "last_active_case": null,
+  "last_finished_runs": 2,
+  "frozen_input_count": 120,
+  "targeted_tests": 12,
+  "inherited_tests": 97,
+  "algorithms_unchanged_during_final_queue": true,
+  "previous_122_inputs_unchanged": true,
+  "excluded_attempts": [
+    "startup-failed-01",
+    "validation-interrupted-01",
+    "validation-interrupted-02"
+  ],
+  "last_active_pid": null,
+  "last_active_elapsed_seconds": null,
+  "last_health_check": {
+    "queue_finished": true,
+    "current_120_inputs_unchanged": true,
+    "previous_122_inputs_unchanged": true,
+    "all_archives_and_initial_states_verified": true
+  },
+  "last_results": {
+    "finished_runs": 2,
+    "confirmed_target_positions": 1,
+    "successful_grasps": 1,
+    "safety_passed_runs": 2,
+    "timed_out_runs": 1
+  },
+  "completed": true,
+  "completion_report_prepared": true,
+  "final_verification_passed": true,
+  "final_verification_path": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/diagnostics/final-verification.json",
+  "terminal_log_observations": [
+    {
+      "status": "runtime_exception",
+      "reason": "BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending."
+    },
+    {
+      "status": "runtime_exception",
+      "reason": "BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending."
+    }
+  ],
+  "automation_deletion_pending": false,
+  "automation_deleted": true,
+  "automation_deleted_utc": "2026-10-10T23:45:30Z"
+}

@@ -1,0 +1,49 @@
+{
+  "case_id": "symmetric-three-3/green",
+  "group": "symmetric-three-3",
+  "run_id": "green",
+  "layout": "green",
+  "target_behind": "green",
+  "scene_seed": null,
+  "wall_seconds": 353.60637931199744,
+  "simulation_time": 115.98000000018973,
+  "task_process_wall_seconds": 357.65701878094114,
+  "compute_wall_seconds": 353.7832468400011,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": false,
+  "reported_grasp_success": false,
+  "physical_grasp_acceptance": {
+    "passed": false,
+    "samples": 0
+  },
+  "status": "grasp_failed",
+  "reason": "机械臂接触：moving_finger_col/target_col",
+  "safety_stops": 1,
+  "safety_acceptance": {
+    "passed": false,
+    "metrics_available": true,
+    "safety_stops": 1,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9309867852802318,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/symmetric-three-3/green/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.30548673529268155,
+    -0.23107300119359908,
+    0.046226451085103204
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30088325740786076,
+    0.3008868899242734,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.30548673529268155
+}

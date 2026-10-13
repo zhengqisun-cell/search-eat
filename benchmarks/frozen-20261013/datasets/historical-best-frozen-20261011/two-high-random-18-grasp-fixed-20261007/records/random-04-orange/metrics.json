@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.0004570764551292683,
+    -0.000998509906674494,
+    0.0012968451888542565
+  ],
+  "target_error_3d_mm": 0.0016993376249042087,
+  "target_max_axis_error_mm": 0.0012968451888542565,
+  "target_uncertainty_xyz_mm": [
+    0.3004300390145182,
+    0.3005805432362147,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.2970282844555713,
+    0.18564260680031594,
+    0.03399937572128241
+  ],
+  "target_belief_center_m": [
+    0.29702782737911615,
+    0.18564160829040927,
+    0.03400067256647126
+  ],
+  "layout": "random-04",
+  "target_behind": "orange",
+  "scene_seed": 2026100714,
+  "wall_seconds": 2115.884641680983,
+  "simulation_time": 144.70000000032687,
+  "push_count": 2,
+  "completed_push_count": 2,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "incomplete",
+  "reason": "本轮规划计算预算耗尽，尚未返回完整验算的方案；本轮已尝试6次规划",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9557483350854333,
+  "source_unchanged": true
+}

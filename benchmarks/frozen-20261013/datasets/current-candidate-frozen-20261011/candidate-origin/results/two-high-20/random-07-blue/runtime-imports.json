@@ -1,0 +1,9 @@
+{
+  "simulation": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/simulation.py",
+  "planning": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/planning.py",
+  "observation": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/observation.py",
+  "belief_motion": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/belief_motion.py",
+  "test_platform_scan": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/test_platform_scan.py",
+  "run_gpu": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/run_gpu.py",
+  "gpu_backend": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/gpu_backend.py"
+}

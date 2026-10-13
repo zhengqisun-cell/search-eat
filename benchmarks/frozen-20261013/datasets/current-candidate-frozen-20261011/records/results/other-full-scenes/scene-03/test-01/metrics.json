@@ -1,0 +1,52 @@
+{
+  "case_id": "other-full-scenes/scene-03",
+  "group": "historical-color-compatibility",
+  "run_id": "scene-03",
+  "layout": "scene-03",
+  "target_behind": null,
+  "scene_seed": null,
+  "wall_seconds": 63.75481308600865,
+  "simulation_time": 39.11499999999954,
+  "task_process_wall_seconds": 65.16959064500406,
+  "compute_wall_seconds": 64.02806933200918,
+  "push_count": 0,
+  "completed_push_count": 0,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 93,
+    "hold_seconds": 1.000999999997667,
+    "minimum_target_bottom_height_mm": 54.48240079952868,
+    "maximum_position_change_mm": 0.06051156757431036
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 0.0,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9875123353777844,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/other-full-scenes/scene-03/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.0018224684211198827,
+    0.003036031346010685,
+    0.015446398717838816
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30050437188858253,
+    0.30097179323570866,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.015446398717838816
+}

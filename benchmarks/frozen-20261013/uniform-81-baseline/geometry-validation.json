@@ -1,0 +1,569 @@
+[
+  {
+    "case_id": "other-full-scenes/scene-01",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "6e0375e8c5f93709467911f5169f1be06c77d32e212e1ec0e0a4249dc61ecd96",
+    "scene_sha256": "f61013ce1009ee85e4166225bf7561a487816976b85bef2e50c9c99684fbe04b"
+  },
+  {
+    "case_id": "other-full-scenes/scene-02",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "a00d532163b97bb657228f61363e4eafb611920ab1f248381015b323e705f8f6",
+    "scene_sha256": "4410ab28a5e05b0a0f39de4c6dacfbcb71a18e7c48b4f32b8fab36723afcf078"
+  },
+  {
+    "case_id": "other-full-scenes/scene-03",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ad1cf04e6b030dce04b079b0e107bbb3470730539624b0d010f28a1d22660048",
+    "scene_sha256": "9ee31372c11410399926cdfb3e19f95a7675a48c33c54101f78b3dd28cb1ba89"
+  },
+  {
+    "case_id": "other-full-scenes/scene-05",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "567217f6474ef82a313b4e7cf46901c3c05e4534f095fa42ebb8bfe4b6e600b1",
+    "scene_sha256": "97a161ed750307b00ee837c13311913c21d79f81f8bea0634be80ad8c947e3b1"
+  },
+  {
+    "case_id": "other-full-scenes/scene-04",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "017bff72ea4a4d114f7b1d6efac43a752546999f8b36b2fe59679dcfd25b97f5",
+    "scene_sha256": "9e0acd3466b37728579407714c9de4aaff96e2a628ba7eec583e92776ecc8666"
+  },
+  {
+    "case_id": "normal-three-15/original-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "52b571ca734e47b35dd06e06acefbe18efdce35ac0eaa5482fe5ecc5c075c4c0",
+    "scene_sha256": "e4ba8ade4c223794937c5b48d94ed97f95f650db0d6d4f2d3877cdb1ec9cf8a2"
+  },
+  {
+    "case_id": "normal-three-15/original-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "c07bb6f99ca3deb38cd0923a9edcda8413912ccf6689497737773516e322f03d",
+    "scene_sha256": "fcb1a2ccb84e74f2f53e1ecdc9e5c67ce2ea2a2db5e9e31b4d643af1ed3d658a"
+  },
+  {
+    "case_id": "normal-three-15/original-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e39d6aa17433c00043a002e1e75ac8c789fcdab2c623b93aa4a3785482710d0d",
+    "scene_sha256": "bc623fee428e1625fea0a914fe59b34f84728e96e586d11b0885cef0987ed65a"
+  },
+  {
+    "case_id": "normal-three-15/random-1-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e58355f6e9a5fa7887ff813f0ed89a268824aa344462ccd9d80b2ab81a4f3920",
+    "scene_sha256": "537fb657e53eb69dad25266ff607bc6326e8278721906428258f80422e82d55a"
+  },
+  {
+    "case_id": "normal-three-15/random-1-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "01d1a11849e447a20fbbcf1f39c9cf856cc22ffbffe7b99627e578a4aad575c6",
+    "scene_sha256": "b23468ba55d900c99692fa2428c55e1da87a0c26a9996c60f295d34060b87d02"
+  },
+  {
+    "case_id": "normal-three-15/random-1-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "222ac8751dd0ff7de5b605f2b93d39cdf7d8324266aa9b1bcb9b38af7fb4d62c",
+    "scene_sha256": "214c0b39868dc38721de580e57b527eb7fa90ff5316b51ad0575008d1dba5655"
+  },
+  {
+    "case_id": "normal-three-15/random-2-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "15c6dea284038989639bd54fa5676420aa229ed7bc4e8a3714a90f1c5ea72d33",
+    "scene_sha256": "d2ed0dd4f760625e057767e6428be3ebf1391c67db0c7ca14f8d9e7cebc7a597"
+  },
+  {
+    "case_id": "normal-three-15/random-2-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "29de6f47ed69b27f47c6d8471ccac0ff9c25205e8486d7dbdf621f75978823a1",
+    "scene_sha256": "e52d38436b379c143a84732b1182728caa2290412575aa58d8ccb7b4dd30e77f"
+  },
+  {
+    "case_id": "normal-three-15/random-2-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "6ea7c3e4ef344cff3bb2be747a4cdb6e8e7e64481a83830b1842cf552f503b0e",
+    "scene_sha256": "212f4b901a47c1aabc38d2d710f28eee5ed6999cf2061f08b017dfb1cdbb12da"
+  },
+  {
+    "case_id": "normal-three-15/random-3-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "c3ac06bd15adcb0da2a44f1c66baa9633420fac62625ac6a627da236d995b8f7",
+    "scene_sha256": "dc08694d8cce018fdebb20f4f6684228ef70100243b197c908913a2e3b548d19"
+  },
+  {
+    "case_id": "normal-three-15/random-3-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "b9e2238b16f1e38d9544e1879ec35f2b6fed4798d2be36b10375e5aa0ec04cbd",
+    "scene_sha256": "0a21947ac513d44431f52c119adb99feeb2ad6d1fa5e3edb1352362e92988bef"
+  },
+  {
+    "case_id": "normal-three-15/random-3-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "c2a079b25bf87217627ce9a33d81ed032d480331296b17650f60b0560a51c37a",
+    "scene_sha256": "17becff77a867628def18d6ccff2230fe85f3cd6e97ab26cc6d6baabfd31d983"
+  },
+  {
+    "case_id": "normal-three-15/random-4-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "628e4d21103e02778c2f285694a54516d259bfa2df89bb45a7c25ef46df98056",
+    "scene_sha256": "2b80759fb4f1f4cc39bc1b28bc9075e55b236c95da74f9ba3d7839dfb4d53294"
+  },
+  {
+    "case_id": "normal-three-15/random-4-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ef523ec1afdcf63a01e83e49ed3b8b352a7ee0f5994210cfcbe86d2d9e69290c",
+    "scene_sha256": "8c59e4d7c759fba75c14c3669349f65c3634cb74d380d5ac342e7b34dde7610c"
+  },
+  {
+    "case_id": "normal-three-15/random-4-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "2020801909ed2edee12449ed17d38c580d7593aa647352cea473a90db920cd1e",
+    "scene_sha256": "79c3ad8dbd5d9eb2207e1fe1a8cf4ccc684dc73dd47ec71fb05f700eacf8e300"
+  },
+  {
+    "case_id": "two-normal-20/random-01-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ce879b8b5f8577f6e493cd57defcde5c0fa345585ea99bd7794e599622d661ef",
+    "scene_sha256": "7f8ad451806063ef9d7c5e970b87e4c0d272b69b2377a5cea33c1306821c7d93"
+  },
+  {
+    "case_id": "two-normal-20/random-01-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ca4286b1f6eca999f5879aecb857a7f5f0397ebd311d99331d99f64d1f4e538a",
+    "scene_sha256": "682fb3601321cf4c943e06f1d2d815492268e31b12d0b65d17889f52dbe8fe88"
+  },
+  {
+    "case_id": "two-normal-20/random-02-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "5c2c0de0ddc7bb5da854eda9f379f69a2c181d9560c049eb34067c0ae1a6733f",
+    "scene_sha256": "6365b86117d2c29695905dd62fe1251cbd93d7f2ebb07231cff7f80a5ee1703d"
+  },
+  {
+    "case_id": "two-normal-20/random-02-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "0b4d0234ec12b7eb301497ac28358c98dc19ef3a6b6fb41896b83fa1df995e0a",
+    "scene_sha256": "d6b2ac93c966fa305076739d13d1b95a7ad410f28ebb7ced9235bb7403cee940"
+  },
+  {
+    "case_id": "two-normal-20/random-03-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "4f2d4fab84d6cc2c1aa091cf5ba8d4a7d47ef688bd18fce3e5d50c540aa2afb7",
+    "scene_sha256": "2a07a6de1650cfeb54cb852db36c803fbb38455674eef83d22a3760423d0b3ca"
+  },
+  {
+    "case_id": "two-normal-20/random-03-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "1c938458a0b9300d4904cd65d5f6b111adbfe247a3f656f36ac44daad5edb45d",
+    "scene_sha256": "9a78bbce65d8c72e98b98aa62c5836d1e9a214f4ddfc7a279d4f0fc68b2439c4"
+  },
+  {
+    "case_id": "two-normal-20/random-04-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "69fafeabd3fe24081af083420a7c37d771cb82ece751f003ef2ce4e6803a6061",
+    "scene_sha256": "de3a191ddbb479b77d9e3c7531c1dd3cbb1357686919063a388cb7b05891d6a2"
+  },
+  {
+    "case_id": "two-normal-20/random-04-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "7a58be2cab1b80455dc37342094abeadeb711f576b33ca9cad7563a52056b21a",
+    "scene_sha256": "b22caeeba90d91d69b98c9196e5eebfc1f4f0bd25ef6b82a8a36febaf0879df6"
+  },
+  {
+    "case_id": "two-normal-20/random-05-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "1159d853844588e6181894f97e7fe80c17a5d1948d2c3e56cd80a1803dbe858c",
+    "scene_sha256": "d647da257ae3cf249826b576f8a1fc00c812deaad1fa140f726553aac5a73672"
+  },
+  {
+    "case_id": "two-normal-20/random-05-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "8b7c2cdae62d2d5e071b0bc125fe1f9cb1b27744f7d697749564177f56789326",
+    "scene_sha256": "ace8f25ef27c431616676bccdddfd92b1b5002d32a5e3eb6521f07c897bed724"
+  },
+  {
+    "case_id": "two-normal-20/random-06-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "1bf578c9c63b403101544ccc9a124c65377ff11533f2391d1e7ae76f9f3a32d2",
+    "scene_sha256": "6ba11e677ef9a459841bfbba0fab583124d8d34bc0aced7a3c2e5515e56a741c"
+  },
+  {
+    "case_id": "two-normal-20/random-06-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "b0ed5bad0a24dd34c73e5cb50efb4684c7b12136a6e57d3ba024e3549954d752",
+    "scene_sha256": "d7bf4c601b1b0945742ec0c9601825f33c14b6955a7213751b7d202b35ac100a"
+  },
+  {
+    "case_id": "two-normal-20/random-07-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "afe76040de90df57cd4cdd3e8fb4c667fe84dc32f4bc123225f731cacd0c0bec",
+    "scene_sha256": "2019cce26bb4614188ab72ecd1fed7b01585a1494769b92587cb0e0729fac973"
+  },
+  {
+    "case_id": "two-normal-20/random-07-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e3c847388819c08e0c27bfb878bb1e596db5696ca3b7abba3d307e0154e460a8",
+    "scene_sha256": "102f30e2ed424ec473f93ce9ec3d407ed496440354fe11bbb9b79e5356137bd1"
+  },
+  {
+    "case_id": "two-normal-20/random-08-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "efe986a597afaa9c61fa1b5246664dd86847a977443ecdd57563fdb6d4b4a49f",
+    "scene_sha256": "769d826db3d8fc2b03205b4bb3f1d3215ce47d770684ec384181dd78747c18c2"
+  },
+  {
+    "case_id": "two-normal-20/random-08-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "207539ba460fe96b99ef7d8949323cc4e4c1823852d93df3279c738898ddcb38",
+    "scene_sha256": "e1310f86042cb40e22680a0de0f0a07634b62f532a2be5e8ad559f8cc6921b57"
+  },
+  {
+    "case_id": "two-normal-20/random-09-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "113b025a6850ffe68d8c32973bee21a1b46e67c2f9f550d8eb53c969bdd0b2c7",
+    "scene_sha256": "a3dfad4c720adabcf4d1cb5e990a6478b76aee15f7e0de9c965e6b878e4cf255"
+  },
+  {
+    "case_id": "two-normal-20/random-09-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "3c2b2eaea94228f511540e1d81f441f7e9c520638fcfb6fe56cf3d9f85fcd0ce",
+    "scene_sha256": "6c49026ffff3640a979270cbeac50ddb04aca4c7f3158c0c1812938dbf4f5203"
+  },
+  {
+    "case_id": "two-normal-20/random-10-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "8a1d1f827751696964efd49306afed5f06e3824531c8a0e29c796b77778f7400",
+    "scene_sha256": "476a526e95a0ac8870026cdf26fd005f86d52ad887721944ebb87e8ec8ed2b4c"
+  },
+  {
+    "case_id": "two-normal-20/random-10-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ab8d2654ac9aeb8d23f277d20d8b752305acf333a0546e2ffdbbde82c7ee4621",
+    "scene_sha256": "c40b06b441a5c4d0eecfd5ef955204e61230953039e7120a3ebd98b46f5dc16e"
+  },
+  {
+    "case_id": "two-high-20/random-01-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "d7d9afb16e94167a0a3394761ecc2cbd99f59de1cebe3d531e4acadcf693e018",
+    "scene_sha256": "879ac2a226248b87a7d39f46097f1e1ed15a9ea2639fa952d3e64693b7755cd5"
+  },
+  {
+    "case_id": "two-high-20/random-01-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e21aa80d26a922be6fcec1811e98bfa7620541e363fc3f08b8ac82f89abc4965",
+    "scene_sha256": "1512498aab480beb37e0d6cf1f49dbbdafca2573f461e77b7c31edda0c77404c"
+  },
+  {
+    "case_id": "two-high-20/random-02-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "7ae543ba6c537dd9083c971adf04c50f1e01e2022bab299658074d2915a4d6e6",
+    "scene_sha256": "af5e43fc0c682f9f02d44c24fd670f75d56cb87752f02ffb44d16684f90bb04a"
+  },
+  {
+    "case_id": "two-high-20/random-02-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "29f4e04c764672a189af4f00d57c40f6bf2281ba970997fcd60fb5112dbbdbdb",
+    "scene_sha256": "b809d6bf92ac3bbd0f0264b2d0f6db41e539a7525732748be8ea824955937113"
+  },
+  {
+    "case_id": "two-high-20/random-03-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "b7b8430c798965281480d019f0083a6dbf9f641f566d540c5093d99c4fe4ddba",
+    "scene_sha256": "9c5cd445ac11ef3ca1238f8c613d04b20d5176728cd100fe2b2e974e7cd01a2d"
+  },
+  {
+    "case_id": "two-high-20/random-03-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "f56a00c8fbb063cbb97cd4d89f4524c996348ea2752455c28578a973e6802c14",
+    "scene_sha256": "98509b2d63bf16fa17a4ec920fe5ec589a9be5b5ca238dbb02bc5858bc376032"
+  },
+  {
+    "case_id": "two-high-20/random-04-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "22685ec86e507524731834f6d0defd17047fae145cb53657e7df832398677b01",
+    "scene_sha256": "4ef272d5897a44e7c6c4a53c91547d4ac9ff7c0f5d3fa47955a0eafc62e4690c"
+  },
+  {
+    "case_id": "two-high-20/random-04-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "7d3b5e2acb45521a7008e5361ecf941c77c417dfc5c729d217428a87d536b001",
+    "scene_sha256": "882d5e398e76dadc45fa92d9d3acc25643aebcc7cf14a012507a8f846fe87855"
+  },
+  {
+    "case_id": "two-high-20/random-05-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e8e1c9d65a9df93816fd1f4a041f75ae1e77a96eed38fc89b0b025cb98f62c4a",
+    "scene_sha256": "d486de0fcb2df682e2e5157a053c397a19342f07944e0ccdaf73db2ee20fd3c1"
+  },
+  {
+    "case_id": "two-high-20/random-05-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "70000f93f46631b70c870b560155fa0c5f92c9df44e9b8fa1fbe8d5f36d56eb7",
+    "scene_sha256": "773352c333b71f7f05dc2803dd1aad4f6da4852034603ceed34d2877b71d5f50"
+  },
+  {
+    "case_id": "two-high-20/random-06-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "f26f9146130cc992153b81b89560274c5b4d0cabfcde6cfee50ba1961ad4c795",
+    "scene_sha256": "68ad89668bf79014b4cd2f57e5db61b7a544319c34fe45302f80037d444717a0"
+  },
+  {
+    "case_id": "two-high-20/random-06-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "00595c8b2eebf1a9ce67bf9899d2b622b9512eba9c49766d23aea443471cf7e4",
+    "scene_sha256": "929715a7afe0faeb9794ded26cbb977b6950be03d7ee6c494417293f464a071e"
+  },
+  {
+    "case_id": "two-high-20/random-07-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "d1d31d3a0a5aa6de1dd623c80e5f23523b79ad7461b502c784dee746a34a41b8",
+    "scene_sha256": "bff07aa2f220a8cfe0fe1bf61ca042a067fe1896a5e6c6a84ed0bb4b3d09708b"
+  },
+  {
+    "case_id": "two-high-20/random-07-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "3bbbd3f05186e4f3ceef6697717e5ae8c324b6c42557dd927c33a0a34e304abd",
+    "scene_sha256": "fce1549d675b67e33ccb1de288c3fe4706a8e2b4301da3efda12459e9f660083"
+  },
+  {
+    "case_id": "two-high-20/random-08-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "589515747f94b8480f5f64f37a4d8c43c1049261dc2ee0906601a8e4a5d94200",
+    "scene_sha256": "603c4d94f40cd8de4b9dca81735909211b2a22f3f1b6caba1e27ecadab3e7b8f"
+  },
+  {
+    "case_id": "two-high-20/random-08-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "22fe7fa47754e8f650bce7cba2cae96cdb399b187642aba5e81ac2c9b04cb918",
+    "scene_sha256": "9476252b6197da7accd4f0a25105800e9c88acaa4cba4baed426e9332f7083df"
+  },
+  {
+    "case_id": "two-high-20/random-09-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "a0792d4dd37aa66bb3962b3c43e873f126454856602e5534b312d18635e44822",
+    "scene_sha256": "08f1c06e576c14d0e0378367d1a4dc51dd08d6dffab34e68d248b4d4f21921c6"
+  },
+  {
+    "case_id": "two-high-20/random-09-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "1e9741052347b90299e327d0b731764e9187884a8bf23b65243efcd1bcba45a9",
+    "scene_sha256": "05efc734aaf4d10b0220779b589845cabbb83de980d9f5fae681a95fe165a5bb"
+  },
+  {
+    "case_id": "two-high-20/random-10-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "008a1424b1c928efd486739647613b927fe5668794917bd0b915b901a2a3f749",
+    "scene_sha256": "5200d9cd413947c50ba88ca62eba8374ce4d07d346c1fbe9a5ea34336db38783"
+  },
+  {
+    "case_id": "two-high-20/random-10-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "c9cc3a359d0f4c2cfd1c304ac80fe3c54a726cda219dccd6496f78bf1dc35cd9",
+    "scene_sha256": "141350827d0cb104830f1cfe66d1c73e884c7de3f523de73f1f59f5c322e53ae"
+  },
+  {
+    "case_id": "symmetric-three-3/blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "02d9664068fb1045615fbcc04ac4b7591e26329ae7ba9a361ef29def551fc0b7",
+    "scene_sha256": "95e78ee7a985f1e5e7f29eefc14dc9c9eaa1eec8877d7e72fac61073b995a3db"
+  },
+  {
+    "case_id": "symmetric-three-3/green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "facdce47fe5dfbacb69a9528c41ca6fe678b4005977ec0ca5d19ddd429f21a3a",
+    "scene_sha256": "fc6ba9f165368934d7d0dbc9dd4be73bdc523a51523623f5926b21a5315f13ea"
+  },
+  {
+    "case_id": "symmetric-three-3/orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "a7befe9d057fad77f433196540ccfd50e145ec1604b39856708f2039bf0eebcf",
+    "scene_sha256": "41c11e6b717ef4c5f984c4dc091a48575a4ec551969464cec860a40d83048a9b"
+  },
+  {
+    "case_id": "three-high-3/blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "8d4e2e6017e2b1465afd9319f31e67ef7c8684e882dead602386b71dfec0802f",
+    "scene_sha256": "20daec17cc1dc793084330ac0a547efb21f07f1ef87a09c4c783f2197e4f2c10"
+  },
+  {
+    "case_id": "three-high-3/green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "a3451e0cab3259e264506266d004855b518f9df73eeaaee54f6fbd1b8d3878c2",
+    "scene_sha256": "229a09d96131818c8dd3d3bc1d3d96ff40b38c2d34a6242a309e2ebf95f833b0"
+  },
+  {
+    "case_id": "three-high-3/orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "90304c38c1baf0da8a0b499e4dcbb8be5e2752ac5f3605babdc259a076d6e645",
+    "scene_sha256": "dc16cbd84222a010840b34f16b87dadcb99f6406d24a4f9dbb73a47d57f2735c"
+  },
+  {
+    "case_id": "uniform-double-three-3/original-blue",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "476847e5b4b0aff9c9056e67ba088db2520cd9bf3d4e1d11ea00f78ad16b35d7",
+    "scene_sha256": "9b346d108b455734a9a297f45a369bd7c30d99c7e3db5127acd0c8021601e2db"
+  },
+  {
+    "case_id": "uniform-double-three-3/original-green",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "0756ae2944e4d29b522e487125bf6a7f8f635169eeca27e149cba00d3def56d0",
+    "scene_sha256": "f0907529307e4643d512c6af99b5a076f8caa4caea86383be2718f4e5e8180ea"
+  },
+  {
+    "case_id": "uniform-double-three-3/original-orange",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "d9181f4b0d1f4555413097ecb955805458a80253e50b4fc9ae1c89e9cbeeaa36",
+    "scene_sha256": "34b2018ef8eb0fff8b9dbf3a614bbd171a0024946e5364062d38a4d7f9ecb6da"
+  },
+  {
+    "case_id": "other-full-scenes/scene-06",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "e608aef2304b8cd316b68417562f57d77deba745ccd08c8489c4e156d0d9a232",
+    "scene_sha256": "b5b11c0dc31857dd6509f2f8f4c968ccd611d9d61d84021f0e6bf4acd5696358"
+  },
+  {
+    "case_id": "other-full-scenes/scene-07",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "fb1fa80e16e61cddcda9febb5ce177778bd9739dac3c465d237bcae9118b71c7",
+    "scene_sha256": "ac67fc8856e71445fe898fd8f3030a647b91b6c1e98bfca995c306a12d9c2e70"
+  },
+  {
+    "case_id": "other-full-scenes/scene-08",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "948b030b51703fd657e652d8264b05726880cfc24459eb6b1489d2d2392b7faa",
+    "scene_sha256": "807058cf67493710a66b6c664dee1f4701984d1cc17d4038bbc842a613c359a3"
+  },
+  {
+    "case_id": "other-full-scenes/scene-09",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "369d69beff4215439c5ebd7be9509d84ceedfe78ef0fe137e735f30848fe12cf",
+    "scene_sha256": "bf0d988b66739a174eaaaf742da23023515e0d79b677f007909576ae89eae96a"
+  },
+  {
+    "case_id": "other-full-scenes/scene-10",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "6d8bd1415fe2a860fb5bf5b4de9c5b57cbfd7261bf2a1c6a25145a85ad99d010",
+    "scene_sha256": "1026f13adde2cf8ec8524008aa091cc6d1f3b18e2ff983862a96539896a68bd4"
+  },
+  {
+    "case_id": "other-full-scenes/scene-11",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "57c5ea699ade8e1188a24b489e4b1454bf5ea3b4058666f489ecc3c94895d68b",
+    "scene_sha256": "11a0794660124be5eafe0b81e0dede2f02a6ca7b0e274b5309d5cc12eb4f6e88"
+  },
+  {
+    "case_id": "other-full-scenes/scene-12",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "2bd9bed88d70a3a35bd867aba8f49175a72928ae34cc184393fbe4fcf7a512f6",
+    "scene_sha256": "7ba07003f71d0faac6102105a6ab856cbe9e805f12b733be09892883f94cdd3d"
+  },
+  {
+    "case_id": "other-full-scenes/scene-13",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "fb9c67c302d29e713ec550b508fbd48fb2d8b17707ade436754456e802809ae8",
+    "scene_sha256": "e46c56e6baba9b1efb99410387c3cede1b160176f43e55c2a46137c17858c05f"
+  },
+  {
+    "case_id": "other-full-scenes/scene-14",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "51fa8aeba550e717d419ccd8ecbd746bb80a672693b539c1b6f26592e4510857",
+    "scene_sha256": "b9cd31f278d1f8977ff8a3c7e1eeecc0184ee225681bbb45ae3aa0c708af1300"
+  },
+  {
+    "case_id": "other-full-scenes/scene-15",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "b924204f7a0fa41f6f62640062c821dd399ae8f46fba7600f92a32bca05a74b0",
+    "scene_sha256": "7e10fdd7cc4b9791af13b7874fdaa8276247189aeb6af42cda284bd1782bd1cd"
+  },
+  {
+    "case_id": "other-full-scenes/scene-16",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "ba02cca2bb560ec031b7f18f7bb2fd60cfbae7c85158681c5f84534f85c03050",
+    "scene_sha256": "ce1640d219aa0e31e01b5a85317c199a91f45c8491e147ac2c0949cf6e10682c"
+  },
+  {
+    "case_id": "other-full-scenes/scene-17",
+    "environment_parameters_identical": true,
+    "xml_reload_identical": true,
+    "environment_sha256": "bc6c7ca270a1b33e21341cdc90d379b0ed0fb15561041fcb3c07058862110b06",
+    "scene_sha256": "b138d9615d249e9f662acc00a1441526238c371fedac994d8f9f933d6c9cb932"
+  }
+]

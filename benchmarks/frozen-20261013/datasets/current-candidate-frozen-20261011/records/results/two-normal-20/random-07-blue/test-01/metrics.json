@@ -1,0 +1,52 @@
+{
+  "case_id": "two-normal-20/random-07-blue",
+  "group": "two-normal-20",
+  "run_id": "random-07-blue",
+  "layout": "random-07",
+  "target_behind": "blue",
+  "scene_seed": 2026100717,
+  "wall_seconds": 477.11859157599974,
+  "simulation_time": 174.5950000004696,
+  "task_process_wall_seconds": 482.27893369307276,
+  "compute_wall_seconds": 477.1882191710174,
+  "push_count": 2,
+  "completed_push_count": 2,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 102,
+    "hold_seconds": 1.0000000000047748,
+    "minimum_target_bottom_height_mm": 54.90202244034161,
+    "maximum_position_change_mm": 0.01934917640185716
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9667415546307606,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/two-normal-20/random-07-blue/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.004559080235277957,
+    -0.02645570847108203,
+    0.006898632601934351
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.3007815696778327,
+    0.3008858578428045,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.02645570847108203
+}

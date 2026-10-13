@@ -1,0 +1,2 @@
+# Preserve frozen file bytes, including their original line endings.
+* -text

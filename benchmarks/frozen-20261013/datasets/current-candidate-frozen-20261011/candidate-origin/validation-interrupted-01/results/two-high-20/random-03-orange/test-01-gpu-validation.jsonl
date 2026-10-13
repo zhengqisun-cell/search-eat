@@ -1,0 +1,45 @@
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.226598770939745, "cache_hit": false, "pid": 3153929}
+{"kind": "gpu_start_seeds", "seeds": 100, "points": 12, "seconds": 0.3577566419262439, "cache_hit": false, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 12, "points": 12, "seconds": 0.48465358605608344, "cache_hit": false, "pid": 3153930}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.6107546000275761, "cache_hit": false, "pid": 3153931}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.7350749019533396, "cache_hit": false, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.7649534689262509, "cache_hit": false, "pid": 3153933}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.9331580199068412, "cache_hit": false, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 1.059834755025804, "cache_hit": false, "pid": 3153936}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.0008923179702833295, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.0011083739809691906, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.0013507739640772343, "cache_hit": true, "pid": 3153929}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.002063764026388526, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.0014568669721484184, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0013529969146475196, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.5723176100291312, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_approach_candidate", "found": true, "validated": true, "extra_margin": 0.0, "seconds": 1.0810845190426335, "compute_seconds": 0.6977454070001841, "cache_hit": false, "path_points": 3, "pid": 3153925}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.5497548130806535, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_approach_candidate", "found": true, "validated": true, "extra_margin": 0.0, "seconds": 0.8355785729363561, "compute_seconds": 0.6275520960334688, "cache_hit": false, "path_points": 3, "pid": 3153930}
+{"kind": "gpu_approach_candidate", "found": true, "validated": true, "extra_margin": 0.0, "seconds": 1.4338394389487803, "compute_seconds": 0.6715663688955829, "cache_hit": false, "path_points": 3, "pid": 3153931}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 1.594297374947928, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 1.4906426490051672, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.9187303649960086, "cache_hit": true, "pid": 3153936}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.6431693449849263, "cache_hit": true, "pid": 3153933}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0018757990328595042, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_approach_candidate", "found": true, "validated": true, "extra_margin": 0.0, "seconds": 2.110695622046478, "compute_seconds": 0.7435894829686731, "cache_hit": false, "path_points": 3, "pid": 3153929}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0010005669901147485, "cache_hit": true, "pid": 3153933}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.0013513159938156605, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 24, "points": 12, "seconds": 0.0012692849850282073, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.001560273114591837, "cache_hit": true, "pid": 3153936}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0013133420143276453, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.0015442590229213238, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.0015551690012216568, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0013457329478114843, "cache_hit": true, "pid": 3153933}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.0015368990134447813, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0018120580352842808, "cache_hit": true, "pid": 3153933}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.0012959280284121633, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.000980439013801515, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0012582790805026889, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 140, "points": 12, "seconds": 0.0017259580781683326, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.001359354006126523, "cache_hit": true, "pid": 3153936}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.0012645749375224113, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0012847159523516893, "cache_hit": true, "pid": 3153932}
+{"kind": "gpu_start_seeds", "seeds": 20, "points": 12, "seconds": 0.0011384210083633661, "cache_hit": true, "pid": 3153935}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0009685439290478826, "cache_hit": true, "pid": 3153928}
+{"kind": "gpu_start_seeds", "seeds": 0, "points": 12, "seconds": 0.0011976410169154406, "cache_hit": true, "pid": 3153932}

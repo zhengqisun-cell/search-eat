@@ -1,0 +1,34 @@
+{
+  "repository": "zhengqisun-cell/search-eat",
+  "release_tag": "baseline-frozen-20261013",
+  "release_url": "https://github.com/zhengqisun-cell/search-eat/releases/tag/baseline-frozen-20261013",
+  "archive_name": "frozen-benchmarks-20261013.tar.zst",
+  "archive_bytes": 3492950317,
+  "archive_sha256": "0c2da7d9a20dc0f623eaf241987522f31a99f9f3ad5a6710e919f551d5fbbdfa",
+  "compression": "zstd level 8 long window 27; lossless tar",
+  "parts": [
+    {
+      "path": "frozen-benchmarks-20261013.tar.zst.part-001",
+      "bytes": 1073741824,
+      "sha256": "6f094fc85a0479c1094cbdf9f585a957f392b35949b314b77c59e974c8ff5dda"
+    },
+    {
+      "path": "frozen-benchmarks-20261013.tar.zst.part-002",
+      "bytes": 1073741824,
+      "sha256": "4cd48cc1984ad4c4b825a03797c319bdefbe84dd7eaa960808fce012b6a1b907"
+    },
+    {
+      "path": "frozen-benchmarks-20261013.tar.zst.part-003",
+      "bytes": 1073741824,
+      "sha256": "3cd27590699230beb053294939d046839acaf0edd4599d0ecae7207ec77bec11"
+    },
+    {
+      "path": "frozen-benchmarks-20261013.tar.zst.part-004",
+      "bytes": 271724845,
+      "sha256": "97a3a644fafeecc83873c89a1d65883f7c98555dc8bba1e7b9575cca85cdb6a5"
+    }
+  ],
+  "archived_files_verified": 4201,
+  "source_contents_identical": true,
+  "verified_utc": "2026-10-13T11:49:43Z"
+}

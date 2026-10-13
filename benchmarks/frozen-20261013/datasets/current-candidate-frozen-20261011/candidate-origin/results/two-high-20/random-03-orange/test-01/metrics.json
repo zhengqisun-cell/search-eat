@@ -1,0 +1,49 @@
+{
+  "case_id": "two-high-20/random-03-orange",
+  "group": "two-high-20",
+  "run_id": "random-03-orange",
+  "layout": "random-03",
+  "target_behind": "orange",
+  "scene_seed": 2026100713,
+  "wall_seconds": 899.7964456729824,
+  "simulation_time": 97.98700000010382,
+  "task_process_wall_seconds": 903.1696289759129,
+  "compute_wall_seconds": 900.1199705849867,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": false,
+  "reported_grasp_success": false,
+  "physical_grasp_acceptance": {
+    "passed": false,
+    "samples": 0
+  },
+  "status": "test_timeout",
+  "reason": "单场计算达到900秒上限",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 0.0,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9419300259241574,
+  "timed_out": true,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/results/two-high-20/random-03-orange/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": false,
+  "target_error_xyz_mm": [
+    4.742941129799116,
+    6.144784446430123,
+    1.0012772372925554
+  ],
+  "target_uncertainty_xyz_mm": [
+    5.043322258549556,
+    6.444146717273121,
+    1.3009751499658238
+  ],
+  "target_max_axis_error_mm": 6.144784446430123
+}

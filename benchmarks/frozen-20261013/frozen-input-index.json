@@ -1,0 +1,2041 @@
+{
+  "inputs": [
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/run_gpu.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/run_gpu.py",
+      "sha256": "7cd19313cb4d7ace1d384bf86c3ca00ba1f6271f53ed56704b345c0cdea2d729",
+      "bytes": 6279
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/so101.urdf",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/so101.urdf",
+      "sha256": "3de51cf414681f3633093ee8f5a589878ead64e48dc9db3e8daae0475edd43b9",
+      "bytes": 4266
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/so101.xrdf",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/so101.xrdf",
+      "sha256": "b694cb60ab452b46764bc0244c4be8744256ea6c5ec9053fe4b6e21009f0b700",
+      "bytes": 102316
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/planning.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/planning.py",
+      "sha256": "faa1f80d5560b62a084019e66e7da1aa315dd09bc25e51dba88e7a553c0b7d90",
+      "bytes": 177774
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/scene.xml",
+      "sha256": "7c983851b7c3cc6e7ef6a6ae7ea0d09f81b16aabc3b5cc38e7dd915ba419ddca",
+      "bytes": 729
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/simulation.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/simulation.py",
+      "sha256": "12e0aa43a41a55a05f69632d7754c8c70d2f92525bd2e458706b96f27ecf7ef1",
+      "bytes": 173603
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/so101_new_calib.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/so101_new_calib.xml",
+      "sha256": "dd8334c7eabba79e10c9e0e62ec0e3b105fe9ea98e7efbd2efc2f6dc44b3f681",
+      "bytes": 30195
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/gpu_grid.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/gpu_grid.py",
+      "sha256": "736c5e56104c84f808172c0f958268ad23a82c7f16cd90600be6495b8672b726",
+      "bytes": 9271
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/observation.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/observation.py",
+      "sha256": "8f27931cc76cda108b02e80f6873944bf327111438a11f53fbc22aba36b2978d",
+      "bytes": 40209
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/belief_motion.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/belief_motion.py",
+      "sha256": "a2d22094cc4a095b0c6a91a93840eb582dc2d0bc57660f4e474f2790140ac87f",
+      "bytes": 26615
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/gpu_backend.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/gpu_backend.py",
+      "sha256": "d91577cb568cad31f85246f44e368264475a66a562e682476d703e9d3d477efd",
+      "bytes": 7453
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/test_platform_scan.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/test_platform_scan.py",
+      "sha256": "09461013534e8bb35ccf9bdda578b3a742b0b8e76516b92df87aadaeebf5cb02",
+      "bytes": 284320
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/upper_arm_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/upper_arm_so101_v1.stl",
+      "sha256": "475056e03a17e71919b82fd88ab9a0b898ab50164f2a7943652a6b2941bb2d4f",
+      "bytes": 1303484
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/waveshare_mounting_plate_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/waveshare_mounting_plate_so101_v2.stl",
+      "sha256": "e197e24005a07d01bbc06a8c42311664eaeda415bf859f68fa247884d0f1a6e9",
+      "bytes": 62784
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/sts3215_03a_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/sts3215_03a_v1.stl",
+      "sha256": "a37c871fb502483ab96c256baf457d36f2e97afc9205313d9c5ab275ef941cd0",
+      "bytes": 954084
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_roll_pitch_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_roll_pitch_so101_v2.stl",
+      "sha256": "6c7ec5525b4d8b9e397a30ab4bb0037156a5d5f38a4adf2c7d943d6c56eda5ae",
+      "bytes": 2699784
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/sts3215_03a_no_horn_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/sts3215_03a_no_horn_v1.stl",
+      "sha256": "75ef3781b752e4065891aea855e34dc161a38a549549cd0970cedd07eae6f887",
+      "bytes": 865884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_roll_follower_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_roll_follower_so101_v1.stl",
+      "sha256": "4b17b410a12d64ec39554abc3e8054d8a97384b2dc4a8d95a5ecb2a93670f5f4",
+      "bytes": 1439884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/motor_holder_so101_wrist_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/motor_holder_so101_wrist_v1.stl",
+      "sha256": "887f92e6013cb64ea3a1ab8675e92da1e0beacfd5e001f972523540545e08011",
+      "bytes": 1052184
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/moving_jaw_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/moving_jaw_so101_v1.stl",
+      "sha256": "785a9dded2f474bc1d869e0d3dae398a3dcd9c0c345640040472210d2861fa9d",
+      "bytes": 1413584
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/base_motor_holder_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/base_motor_holder_so101_v1.stl",
+      "sha256": "8cd2f241037ea377af1191fffe0dd9d9006beea6dcc48543660ed41647072424",
+      "bytes": 1877084
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/rotation_pitch_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/rotation_pitch_so101_v1.stl",
+      "sha256": "9be900cc2a2bf718102841ef82ef8d2873842427648092c8ed2ca1e2ef4ffa34",
+      "bytes": 883684
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/base_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/base_so101_v2.stl",
+      "sha256": "bb12b7026575e1f70ccc7240051f9d943553bf34e5128537de6cd86fae33924d",
+      "bytes": 471584
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/under_arm_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/under_arm_so101_v1.stl",
+      "sha256": "d01d1f2de365651dcad9d6669e94ff87ff7652b5bb2d10752a66a456a86dbc71",
+      "bytes": 1975884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/motor_holder_so101_base_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/motor_holder_so101_base_v1.stl",
+      "sha256": "31242ae6fb59d8b15c66617b88ad8e9bded62d57c35d11c0c43a70d2f4caa95b",
+      "bytes": 1129384
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_16.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_16.obj",
+      "sha256": "f7f69a301379b13cb1488d7f746ffce3e2d18da606a06e9014ebc5f9b89c8f39",
+      "bytes": 48982
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_08.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_08.obj",
+      "sha256": "67a003fa32679e5c2e56ab9413ac3642dea263425294f74ab2f14785bb92d48a",
+      "bytes": 48033
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_04.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_04.obj",
+      "sha256": "1636349d6d131db2d88eb6ad3fac44e29657f366274fe5016a6deb539cf7de0d",
+      "bytes": 38174
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_03.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_03.obj",
+      "sha256": "5100e5432340874243263d322a55a0b374baff40ae4d29a900ef920eae2bee8b",
+      "bytes": 10297
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_17.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_17.obj",
+      "sha256": "dfe71b0af14b1432dd044f11dc5d2085a1d3aadd61a3969e79839807a6a0535c",
+      "bytes": 30036
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_11.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_11.obj",
+      "sha256": "eca54142246b3d475ca7375e68e06c3e866f48a9108646eaed9ce387d6a8c73e",
+      "bytes": 18987
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_26.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_26.obj",
+      "sha256": "e8096cbec5392ff6b26410dff08e96539dadab935a8e279949b6c51ab2584aab",
+      "bytes": 22356
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_21.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_21.obj",
+      "sha256": "bec52b77792ddf02746b73414bf721a26675e2d7fc6b2a22fc0a3fd20903bcfa",
+      "bytes": 18785
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_12.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_12.obj",
+      "sha256": "ce09f73cd9638853a75608d976966f4966a945412f259dbcaefbbf93b034f998",
+      "bytes": 11082
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_27.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_27.obj",
+      "sha256": "f719b7a3fdc30cff9db73fd7777e4d11522e02a0873ef6e821ddadd167a3b15a",
+      "bytes": 8343
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_10.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_10.obj",
+      "sha256": "457845e5d9c73efe03e648820abc80693ad49ab288740b304739e39e39499423",
+      "bytes": 22419
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_06.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_06.obj",
+      "sha256": "00b23e4378e151f9b6761ccfdea39f0e4aa28116dd19da01fda099247066b8d7",
+      "bytes": 15173
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_09.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_09.obj",
+      "sha256": "e89942da838339fe5743eef5590de45b4815f940f875bb37745290cd57533dcf",
+      "bytes": 47524
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_01.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_01.obj",
+      "sha256": "430976f9120a9c073640b5e605ce3815822715d3f89985307586014076eab22f",
+      "bytes": 24581
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_22.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_22.obj",
+      "sha256": "2dc29873c8566dfe1b7576c8d7da548acf97300ab2da20b48002d4f4e5de07c7",
+      "bytes": 33246
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_13.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_13.obj",
+      "sha256": "cbadd429617d0c1435ee77aa83763fe2236c181be72ed6219d331d32789e19e8",
+      "bytes": 3706
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_30.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_30.obj",
+      "sha256": "a92a42b79b3025d889f91eeba03d4a001c8fcdb3a178a40565f7be2cd9470837",
+      "bytes": 29247
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_29.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_29.obj",
+      "sha256": "54cdc479c108769f86fd0e4dece0457ab663ecd86420ba3f994fe9c80bdfe870",
+      "bytes": 10691
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_28.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_28.obj",
+      "sha256": "1fdbda258cc973824c1dba399cf8cb51d0822f46b814d7eb07b6e4a9915edacc",
+      "bytes": 999
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_20.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_20.obj",
+      "sha256": "342bb2472f060354a8a985dad5713efe60b965af8bcc95b4b79cc6b4152371a9",
+      "bytes": 7204
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_19.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_19.obj",
+      "sha256": "6ed10ddc3fd2c8975e315bed2920a5e48400ebd5cac38c33e761f2f5d2d7bd28",
+      "bytes": 10390
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_24.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_24.obj",
+      "sha256": "87e5ab22f63a844c9da28da7c9a7836b8f2a8e356f3f0d9e655795f7e00f4203",
+      "bytes": 591
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_31.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_31.obj",
+      "sha256": "ced37a87cb17a186175801f7c64ae09c33ac4eeabe4747c0abad5fc3b62a67bc",
+      "bytes": 13747
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_14.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_14.obj",
+      "sha256": "71d6c062978f462f33ec61a1c17fef1868554e548cf476c9fbd129066a7a9ccc",
+      "bytes": 7872
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_25.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_25.obj",
+      "sha256": "499630bb6a416725c7cf073132c9ec91d3bdce8494611fc8cd43c477c69e2633",
+      "bytes": 429
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_07.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_07.obj",
+      "sha256": "7754e575e41ec1fb5a666d533e6f769fe0c8a05e23549646e16e6fdd2e968295",
+      "bytes": 14289
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_00.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_00.obj",
+      "sha256": "7a513381f5c27a7684f219e05aa5667e9172d50b1fc96822a190d18dc4430d43",
+      "bytes": 15218
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_23.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_23.obj",
+      "sha256": "660a659b7aa6ebc6caf6f5e6d92accf2e111243dce409746e4d7726d5109d394",
+      "bytes": 46503
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_18.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_18.obj",
+      "sha256": "484ea76b85b6b68f00b01d36b560529f880301f720e4042fa3e3d442618eb599",
+      "bytes": 830
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_05.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_05.obj",
+      "sha256": "13a8b45b244ede198db226cf82cbf6f3319555f3f4b1f945ab3c955af696784b",
+      "bytes": 24288
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_15.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_15.obj",
+      "sha256": "383e508198fe666af64cd756a39bae2c502feff42d0dc5222212592c80583eed",
+      "bytes": 6833
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_02.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_02.obj",
+      "sha256": "92f5cd4bacca30d93952112ea0dbcdf246c24418561570452189fa412542cedc",
+      "bytes": 1497
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/run_trial.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/grasp-stage-20261003/run_trial.py",
+      "sha256": "5dac5ae6653b4238fe696530068e6a0c573b3b3b1d4df953580de95ff3597144",
+      "bytes": 27881
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/broad-planning-20261004/full_trial.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/grasp-stage-20261003/broad-planning-20261004/full_trial.py",
+      "sha256": "1875bcb9ab4387b2782a6f28afa5791eb6791ef3b191b8446249de231c5b0163",
+      "bytes": 2526
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/arm-motion-switch-20261005/run_mode_trial.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/grasp-stage-20261003/arm-motion-switch-20261005/run_mode_trial.py",
+      "sha256": "6eb2fc18547299c50524b161a2aad2adc4082f53e63eb378e4097f7f49b82bff",
+      "bytes": 5526
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/planning-fixes-20261004/approach-control-20261005/run_control_trial.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/grasp-stage-20261003/planning-fixes-20261004/approach-control-20261005/run_control_trial.py",
+      "sha256": "477d1a98f5b1306b4836097e5bad3eb20b9f265643a83d1299235165d97870ee",
+      "bytes": 14944
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/recordings/grid-exits-20261001/record_video.py",
+      "capsule_path": "frozen-inputs/workspace/recordings/grid-exits-20261001/record_video.py",
+      "sha256": "d3a08eb8ab6dc1be9f4e3329e95059d691fd5317aab0a02f9203eca038eb312a",
+      "bytes": 24663
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-01/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-01/scene.xml",
+      "sha256": "f61013ce1009ee85e4166225bf7561a487816976b85bef2e50c9c99684fbe04b",
+      "bytes": 2123
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-02/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-02/scene.xml",
+      "sha256": "4410ab28a5e05b0a0f39de4c6dacfbcb71a18e7c48b4f32b8fab36723afcf078",
+      "bytes": 2125
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-03/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-03/scene.xml",
+      "sha256": "9ee31372c11410399926cdfb3e19f95a7675a48c33c54101f78b3dd28cb1ba89",
+      "bytes": 2123
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-05/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-05/scene.xml",
+      "sha256": "97a161ed750307b00ee837c13311913c21d79f81f8bea0634be80ad8c947e3b1",
+      "bytes": 2142
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-04/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-04/scene.xml",
+      "sha256": "9e0acd3466b37728579407714c9de4aaff96e2a628ba7eec583e92776ecc8666",
+      "bytes": 2144
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-blue/scene.xml",
+      "sha256": "e4ba8ade4c223794937c5b48d94ed97f95f650db0d6d4f2d3877cdb1ec9cf8a2",
+      "bytes": 5940
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-green/scene.xml",
+      "sha256": "fcb1a2ccb84e74f2f53e1ecdc9e5c67ce2ea2a2db5e9e31b4d643af1ed3d658a",
+      "bytes": 5938
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/original-orange/scene.xml",
+      "sha256": "bc623fee428e1625fea0a914fe59b34f84728e96e586d11b0885cef0987ed65a",
+      "bytes": 5924
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-blue/scene.xml",
+      "sha256": "537fb657e53eb69dad25266ff607bc6326e8278721906428258f80422e82d55a",
+      "bytes": 5982
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-green/scene.xml",
+      "sha256": "b23468ba55d900c99692fa2428c55e1da87a0c26a9996c60f295d34060b87d02",
+      "bytes": 5982
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-1-orange/scene.xml",
+      "sha256": "214c0b39868dc38721de580e57b527eb7fa90ff5316b51ad0575008d1dba5655",
+      "bytes": 5983
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-blue/scene.xml",
+      "sha256": "d2ed0dd4f760625e057767e6428be3ebf1391c67db0c7ca14f8d9e7cebc7a597",
+      "bytes": 5983
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-green/scene.xml",
+      "sha256": "e52d38436b379c143a84732b1182728caa2290412575aa58d8ccb7b4dd30e77f",
+      "bytes": 5981
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-2-orange/scene.xml",
+      "sha256": "212f4b901a47c1aabc38d2d710f28eee5ed6999cf2061f08b017dfb1cdbb12da",
+      "bytes": 5981
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-blue/scene.xml",
+      "sha256": "dc08694d8cce018fdebb20f4f6684228ef70100243b197c908913a2e3b548d19",
+      "bytes": 5983
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-green/scene.xml",
+      "sha256": "0a21947ac513d44431f52c119adb99feeb2ad6d1fa5e3edb1352362e92988bef",
+      "bytes": 5983
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-3-orange/scene.xml",
+      "sha256": "17becff77a867628def18d6ccff2230fe85f3cd6e97ab26cc6d6baabfd31d983",
+      "bytes": 5984
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-blue/scene.xml",
+      "sha256": "2b80759fb4f1f4cc39bc1b28bc9075e55b236c95da74f9ba3d7839dfb4d53294",
+      "bytes": 5981
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-green/scene.xml",
+      "sha256": "8c59e4d7c759fba75c14c3669349f65c3634cb74d380d5ac342e7b34dde7610c",
+      "bytes": 5981
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/normal-three-15/random-4-orange/scene.xml",
+      "sha256": "79c3ad8dbd5d9eb2207e1fe1a8cf4ccc684dc73dd47ec71fb05f700eacf8e300",
+      "bytes": 5982
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-01-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-01-blue/scene.xml",
+      "sha256": "7f8ad451806063ef9d7c5e970b87e4c0d272b69b2377a5cea33c1306821c7d93",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-01-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-01-orange/scene.xml",
+      "sha256": "682fb3601321cf4c943e06f1d2d815492268e31b12d0b65d17889f52dbe8fe88",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-02-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-02-blue/scene.xml",
+      "sha256": "6365b86117d2c29695905dd62fe1251cbd93d7f2ebb07231cff7f80a5ee1703d",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-02-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-02-orange/scene.xml",
+      "sha256": "d6b2ac93c966fa305076739d13d1b95a7ad410f28ebb7ced9235bb7403cee940",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-03-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-03-blue/scene.xml",
+      "sha256": "2a07a6de1650cfeb54cb852db36c803fbb38455674eef83d22a3760423d0b3ca",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-03-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-03-orange/scene.xml",
+      "sha256": "9a78bbce65d8c72e98b98aa62c5836d1e9a214f4ddfc7a279d4f0fc68b2439c4",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-04-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-04-blue/scene.xml",
+      "sha256": "de3a191ddbb479b77d9e3c7531c1dd3cbb1357686919063a388cb7b05891d6a2",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-04-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-04-orange/scene.xml",
+      "sha256": "b22caeeba90d91d69b98c9196e5eebfc1f4f0bd25ef6b82a8a36febaf0879df6",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-05-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-05-blue/scene.xml",
+      "sha256": "d647da257ae3cf249826b576f8a1fc00c812deaad1fa140f726553aac5a73672",
+      "bytes": 4725
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-05-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-05-orange/scene.xml",
+      "sha256": "ace8f25ef27c431616676bccdddfd92b1b5002d32a5e3eb6521f07c897bed724",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-06-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-06-blue/scene.xml",
+      "sha256": "6ba11e677ef9a459841bfbba0fab583124d8d34bc0aced7a3c2e5515e56a741c",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-06-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-06-orange/scene.xml",
+      "sha256": "d7bf4c601b1b0945742ec0c9601825f33c14b6955a7213751b7d202b35ac100a",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-07-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-07-blue/scene.xml",
+      "sha256": "2019cce26bb4614188ab72ecd1fed7b01585a1494769b92587cb0e0729fac973",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-07-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-07-orange/scene.xml",
+      "sha256": "102f30e2ed424ec473f93ce9ec3d407ed496440354fe11bbb9b79e5356137bd1",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-08-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-08-blue/scene.xml",
+      "sha256": "769d826db3d8fc2b03205b4bb3f1d3215ce47d770684ec384181dd78747c18c2",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-08-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-08-orange/scene.xml",
+      "sha256": "e1310f86042cb40e22680a0de0f0a07634b62f532a2be5e8ad559f8cc6921b57",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-09-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-09-blue/scene.xml",
+      "sha256": "a3dfad4c720adabcf4d1cb5e990a6478b76aee15f7e0de9c965e6b878e4cf255",
+      "bytes": 4721
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-09-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-09-orange/scene.xml",
+      "sha256": "6c49026ffff3640a979270cbeac50ddb04aca4c7f3158c0c1812938dbf4f5203",
+      "bytes": 4721
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-10-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-10-blue/scene.xml",
+      "sha256": "476a526e95a0ac8870026cdf26fd005f86d52ad887721944ebb87e8ec8ed2b4c",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-10-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-normal-20/random-10-orange/scene.xml",
+      "sha256": "c40b06b441a5c4d0eecfd5ef955204e61230953039e7120a3ebd98b46f5dc16e",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-01-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-01-blue/scene.xml",
+      "sha256": "879ac2a226248b87a7d39f46097f1e1ed15a9ea2639fa952d3e64693b7755cd5",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-01-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-01-orange/scene.xml",
+      "sha256": "1512498aab480beb37e0d6cf1f49dbbdafca2573f461e77b7c31edda0c77404c",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-02-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-02-blue/scene.xml",
+      "sha256": "af5e43fc0c682f9f02d44c24fd670f75d56cb87752f02ffb44d16684f90bb04a",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-02-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-02-orange/scene.xml",
+      "sha256": "b809d6bf92ac3bbd0f0264b2d0f6db41e539a7525732748be8ea824955937113",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-03-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-03-blue/scene.xml",
+      "sha256": "9c5cd445ac11ef3ca1238f8c613d04b20d5176728cd100fe2b2e974e7cd01a2d",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-03-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-03-orange/scene.xml",
+      "sha256": "98509b2d63bf16fa17a4ec920fe5ec589a9be5b5ca238dbb02bc5858bc376032",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-04-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-04-blue/scene.xml",
+      "sha256": "4ef272d5897a44e7c6c4a53c91547d4ac9ff7c0f5d3fa47955a0eafc62e4690c",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-04-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-04-orange/scene.xml",
+      "sha256": "882d5e398e76dadc45fa92d9d3acc25643aebcc7cf14a012507a8f846fe87855",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-05-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-05-blue/scene.xml",
+      "sha256": "d486de0fcb2df682e2e5157a053c397a19342f07944e0ccdaf73db2ee20fd3c1",
+      "bytes": 4725
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-05-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-05-orange/scene.xml",
+      "sha256": "773352c333b71f7f05dc2803dd1aad4f6da4852034603ceed34d2877b71d5f50",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-06-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-06-blue/scene.xml",
+      "sha256": "68ad89668bf79014b4cd2f57e5db61b7a544319c34fe45302f80037d444717a0",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-06-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-06-orange/scene.xml",
+      "sha256": "929715a7afe0faeb9794ded26cbb977b6950be03d7ee6c494417293f464a071e",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-07-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-07-blue/scene.xml",
+      "sha256": "bff07aa2f220a8cfe0fe1bf61ca042a067fe1896a5e6c6a84ed0bb4b3d09708b",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-07-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-07-orange/scene.xml",
+      "sha256": "fce1549d675b67e33ccb1de288c3fe4706a8e2b4301da3efda12459e9f660083",
+      "bytes": 4724
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-08-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-08-blue/scene.xml",
+      "sha256": "603c4d94f40cd8de4b9dca81735909211b2a22f3f1b6caba1e27ecadab3e7b8f",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-08-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-08-orange/scene.xml",
+      "sha256": "9476252b6197da7accd4f0a25105800e9c88acaa4cba4baed426e9332f7083df",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-09-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-09-blue/scene.xml",
+      "sha256": "08f1c06e576c14d0e0378367d1a4dc51dd08d6dffab34e68d248b4d4f21921c6",
+      "bytes": 4721
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-09-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-09-orange/scene.xml",
+      "sha256": "05efc734aaf4d10b0220779b589845cabbb83de980d9f5fae681a95fe165a5bb",
+      "bytes": 4721
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-10-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-10-blue/scene.xml",
+      "sha256": "5200d9cd413947c50ba88ca62eba8374ce4d07d346c1fbe9a5ea34336db38783",
+      "bytes": 4722
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-10-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/two-high-20/random-10-orange/scene.xml",
+      "sha256": "141350827d0cb104830f1cfe66d1c73e884c7de3f523de73f1f59f5c322e53ae",
+      "bytes": 4723
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/blue/scene.xml",
+      "sha256": "95e78ee7a985f1e5e7f29eefc14dc9c9eaa1eec8877d7e72fac61073b995a3db",
+      "bytes": 5979
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/green/scene.xml",
+      "sha256": "fc6ba9f165368934d7d0dbc9dd4be73bdc523a51523623f5926b21a5315f13ea",
+      "bytes": 5978
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/symmetric-three-3/orange/scene.xml",
+      "sha256": "41c11e6b717ef4c5f984c4dc091a48575a4ec551969464cec860a40d83048a9b",
+      "bytes": 5960
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/three-high-3/blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/three-high-3/blue/scene.xml",
+      "sha256": "20daec17cc1dc793084330ac0a547efb21f07f1ef87a09c4c783f2197e4f2c10",
+      "bytes": 5951
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/three-high-3/green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/three-high-3/green/scene.xml",
+      "sha256": "229a09d96131818c8dd3d3bc1d3d96ff40b38c2d34a6242a309e2ebf95f833b0",
+      "bytes": 5949
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/three-high-3/orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/three-high-3/orange/scene.xml",
+      "sha256": "dc16cbd84222a010840b34f16b87dadcb99f6406d24a4f9dbb73a47d57f2735c",
+      "bytes": 5935
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-blue/scene.xml",
+      "sha256": "9b346d108b455734a9a297f45a369bd7c30d99c7e3db5127acd0c8021601e2db",
+      "bytes": 5955
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-green/scene.xml",
+      "sha256": "f0907529307e4643d512c6af99b5a076f8caa4caea86383be2718f4e5e8180ea",
+      "bytes": 5953
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/uniform-double-three-3/original-orange/scene.xml",
+      "sha256": "34b2018ef8eb0fff8b9dbf3a614bbd171a0024946e5364062d38a4d7f9ecb6da",
+      "bytes": 5939
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-06/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-06/scene.xml",
+      "sha256": "b5b11c0dc31857dd6509f2f8f4c968ccd611d9d61d84021f0e6bf4acd5696358",
+      "bytes": 3420
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-07/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-07/scene.xml",
+      "sha256": "ac67fc8856e71445fe898fd8f3030a647b91b6c1e98bfca995c306a12d9c2e70",
+      "bytes": 3403
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-08/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-08/scene.xml",
+      "sha256": "807058cf67493710a66b6c664dee1f4701984d1cc17d4038bbc842a613c359a3",
+      "bytes": 3404
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-09/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-09/scene.xml",
+      "sha256": "bf0d988b66739a174eaaaf742da23023515e0d79b677f007909576ae89eae96a",
+      "bytes": 4677
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-10/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-10/scene.xml",
+      "sha256": "1026f13adde2cf8ec8524008aa091cc6d1f3b18e2ff983862a96539896a68bd4",
+      "bytes": 4678
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-11/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-11/scene.xml",
+      "sha256": "11a0794660124be5eafe0b81e0dede2f02a6ca7b0e274b5309d5cc12eb4f6e88",
+      "bytes": 5938
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-12/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-12/scene.xml",
+      "sha256": "7ba07003f71d0faac6102105a6ab856cbe9e805f12b733be09892883f94cdd3d",
+      "bytes": 5883
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-13/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-13/scene.xml",
+      "sha256": "e46c56e6baba9b1efb99410387c3cede1b160176f43e55c2a46137c17858c05f",
+      "bytes": 5867
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-14/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-14/scene.xml",
+      "sha256": "b9cd31f278d1f8977ff8a3c7e1eeecc0184ee225681bbb45ae3aa0c708af1300",
+      "bytes": 5956
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-15/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-15/scene.xml",
+      "sha256": "7e10fdd7cc4b9791af13b7874fdaa8276247189aeb6af42cda284bd1782bd1cd",
+      "bytes": 5967
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-16/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-16/scene.xml",
+      "sha256": "ce1640d219aa0e31e01b5a85317c199a91f45c8491e147ac2c0949cf6e10682c",
+      "bytes": 5965
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-17/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/scenes/other-full-scenes/scene-17/scene.xml",
+      "sha256": "b138d9615d249e9f662acc00a1441526238c371fedac994d8f9f933d6c9cb932",
+      "bytes": 5954
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/prepare.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/prepare.py",
+      "sha256": "fdd981384bd0852742c4c370b1345080d537c9eea24dfe46f8def3ac672268ba",
+      "bytes": 16468
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/run_suite.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/run_suite.py",
+      "sha256": "177a42fe5bb7adf09729946db23b25f6c4520954b37330f4eda4954086bf28cc",
+      "bytes": 21888
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/cases.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/cases.json",
+      "sha256": "9e2d08d3e4b73c15a9e9e357bc29a7f8f2980ce620f2ea00f0153d7d9306a4c8",
+      "bytes": 1042873
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/historical-metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/historical-metrics.json",
+      "sha256": "57c4b427270fdfccbc84df92399eabfd973eb1478ea50bd3ac056db4e53d9726",
+      "bytes": 330164
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/request.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/request.json",
+      "sha256": "a096d95674d427ef4715ece3eb3614a2e8caa8b035ebdcc37778d937fc8e3305",
+      "bytes": 35130
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/approach-audit.json",
+      "sha256": "55f46015f24a93348e12a69f7a49312fdbef971bd8da2bab8c8dcdba47db91d3",
+      "bytes": 84576
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/manifest.json",
+      "sha256": "69ed5d1ca0c5691d53d8b7365c4cc0dc1791e33d78aafaa4020e70d7ed67b692",
+      "bytes": 2523
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/metrics.json",
+      "sha256": "155755d75f2486fa1fbc707db6fa33880316c8c79c20eb81ae7d08385251efc1",
+      "bytes": 1219
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/physical-audit.json",
+      "sha256": "35ee55186437d5f38d4256f1ce89f5538a9d7ac33a59e295cf4106a6b4fa125a",
+      "bytes": 7941297
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-01.json",
+      "sha256": "0a02b4fcc9d309d945b4c33be0506769671d475e729998809347cbed1b59da58",
+      "bytes": 91919
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-02.json",
+      "sha256": "c928274a9fc64af32534692c5a22354533f06dcf2301c66b24ac89963bed5a9d",
+      "bytes": 27134
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-03.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/push-evaluations-03.json",
+      "sha256": "550ee95b47360c8473fd58a75befe5312a54dff4cbb8065859559f60d5ca0e46",
+      "bytes": 60246
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/recording.npz",
+      "sha256": "2d499518bf27b4d21f15cc7760fa86722b1b6db563ee1726444099664096d425",
+      "bytes": 38460481
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/result.json",
+      "sha256": "a3f9df8811294d42b1ce190a4078c7e2ca246042aec048acc88276958771e655",
+      "bytes": 383511
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/scene.mjb",
+      "sha256": "7260c1855eb8679049bfda83da87a1654ac0fa74c626a6854a819c832d8d1552",
+      "bytes": 64842897
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/setup.json",
+      "sha256": "8be33f1e7ff9bc65f1cbd95bb061bfdae843b2e0e89a10d15b7e03dabd13a920",
+      "bytes": 1006
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/stages.json",
+      "sha256": "eab18115d404450be7cc11d2496a7d6063761d54f3e50dc0422d1107df7b5cd7",
+      "bytes": 548733
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/target-map-audit.json",
+      "sha256": "56a1644a3366b29c6b68dc2bc13c5dceac2fc159bfc732db65be174f1ab792f4",
+      "bytes": 183400
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/test-verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/test-verification.json",
+      "sha256": "da8b0156fe582226c11b596fd231255885df8e769f7c82b6fa9519421c208911",
+      "bytes": 567
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01/timeline.json",
+      "sha256": "37738079232df60a10709bd5f8caaa679597b172d59a0f646457ff48ab2fa785",
+      "bytes": 20334370
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01-gpu-service.jsonl",
+      "sha256": "2998244ce13499842c40511422bb4578db2e8cfa62afe9d7cc50593666f8ba0c",
+      "bytes": 5823
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01-gpu-validation.jsonl",
+      "sha256": "f324fab7a9e3e0797b03ad1cabf398abcf47a9801c9eedbc8e8cad6aff1c5c03",
+      "bytes": 4695
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/blue/test-01.log",
+      "sha256": "ba7f035880e0e76552257e2159a45c6140e4073ed8f6366b389f60ff015beb6f",
+      "bytes": 140590
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/approach-audit.json",
+      "sha256": "af9edb1a68cd3028db7e4c431b8dfc3eacd992930df072545e3ad25977943c42",
+      "bytes": 101163
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/manifest.json",
+      "sha256": "0fc3ccb5f3f09ab5693a438602e51056b809abea6f39dd55d8f774b60ddc9e89",
+      "bytes": 2527
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/metrics.json",
+      "sha256": "d2fa6e8ea5fcc525c0c6b6c922b292cfbbf9554d088d7246bda6989357a355cb",
+      "bytes": 1389
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/physical-audit.json",
+      "sha256": "f5e1aa205ebf0782acc47fe006290a28e17717b484e40471fc78370b5fb84ffa",
+      "bytes": 4959280
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/push-evaluations-01.json",
+      "sha256": "a976434b7ddd1d042a518d80c1c5f53dba15ff9df315f4df448ec9bee523add7",
+      "bytes": 53822
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/push-evaluations-02.json",
+      "sha256": "f3ee6e86a14f3d202d3eb111596128ca1408a6d3e5626ea30c947fd388ecc2ef",
+      "bytes": 55758
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/recording.npz",
+      "sha256": "c5031375ab67edb089c54bb4a2a0cc9fdeacc4b2e6b4f5fd1ede1708b106eddb",
+      "bytes": 20211694
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/result.json",
+      "sha256": "965b93af8728f8041e00a9a73b3dbc2274b39d510ece091b36f298f0c0c18723",
+      "bytes": 384834
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/scene.mjb",
+      "sha256": "efb091db654a1a4848066bd8bcaaa1f1742a53a1acc5f0bb6cab95d6a6ef5a1f",
+      "bytes": 64842897
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/setup.json",
+      "sha256": "5ab34b184dfcd86363d9f86cc7f2ff91c11828668231d593b2da714eaf9786de",
+      "bytes": 1010
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/stages.json",
+      "sha256": "473385855041611b946dc59cc57a2cd79892b2d36ff195d4e05f27fe07730fe7",
+      "bytes": 554298
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/target-map-audit.json",
+      "sha256": "2d7377f102a9a0b5088fada06de83e7945ae9bb4aa7622c471bfc830639d8982",
+      "bytes": 194688
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/test-verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/test-verification.json",
+      "sha256": "0368f08678df06511f8363534e942c99324eb9fcbc925df8dd3682ccbfdeb3a5",
+      "bytes": 568
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01/timeline.json",
+      "sha256": "16c03e58ffdd286d104b805f754fbdbde1b6b5aad7a53049d78433213d2c3b43",
+      "bytes": 12086226
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01-gpu-service.jsonl",
+      "sha256": "dde58b9a502be98714736e70ffa6b71c41a92706a8bb07cae8cfd291f52c0387",
+      "bytes": 2626
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01-gpu-validation.jsonl",
+      "sha256": "dfebac4f440f21debdd21943b7a10a372342c4a0d88caf2019cbbd12e21b00f7",
+      "bytes": 2024
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/green/test-01.log",
+      "sha256": "b914299fd7d9e5bd7d60169fb13a19a30c3bcf38ff8a2024fcbd30221f875c09",
+      "bytes": 137754
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/approach-audit.json",
+      "sha256": "e591c00d02fe97f666792c4b09d3a26e04b1fb301a96379b0919b66e42b365ff",
+      "bytes": 66006
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/manifest.json",
+      "sha256": "d6fa72f3354e2feced610b8a9083c9454b37e761ae910687ea86b116a70d37de",
+      "bytes": 2531
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/metrics.json",
+      "sha256": "f36d23e42dcce7850735159f195eb5bf0a5ab5e8cfa66959a11af6a84b87c7a4",
+      "bytes": 1393
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/physical-audit.json",
+      "sha256": "af0b10d2ff22c6c9038337cc385bdd8fe76e59ea5a89145b15e6938ff66c20a1",
+      "bytes": 5247450
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/push-evaluations-01.json",
+      "sha256": "566539a9b2ad9d9a03e4d8c58811de89d2bc584de9e18ef6160ae254fe0cc8b7",
+      "bytes": 60060
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/push-evaluations-02.json",
+      "sha256": "43693e5f2d2666554b8e0bc00e905fb4a911663994341de3a260cdf9b73dc43e",
+      "bytes": 35284
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/recording.npz",
+      "sha256": "b5645d3cb8abcf1553b70e8e5b78e56b65d18e87af32c286c6e4bff9b8c03ed6",
+      "bytes": 19852751
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/result.json",
+      "sha256": "793d5c24b4622f7f05cd7c2d1149a9577bbb7a22e99963f232c2ebede6eeb315",
+      "bytes": 383478
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/scene.mjb",
+      "sha256": "7b00fff7b6396121103696bea247bf5f178c06833a18e75039505df3bad15d3d",
+      "bytes": 64842897
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/setup.json",
+      "sha256": "2dcfda80156923a657ea39b1ba0b195fd06347f93ed401c52b4d23586ffbbdd2",
+      "bytes": 1014
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/stages.json",
+      "sha256": "993c810b3ee96b7d601f13a52d994caf366bf0f5926f6260e65697910537cfd6",
+      "bytes": 552660
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/target-map-audit.json",
+      "sha256": "5f4b1c5cde8e018457e38414325074d2756c70298eb310c6fd9a84158418dad3",
+      "bytes": 125460
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/test-verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/test-verification.json",
+      "sha256": "516ca355058e2710c00c0d31aedc40fa0e2843499ab58f1eca55ba88b2748c8f",
+      "bytes": 568
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01/timeline.json",
+      "sha256": "c4159848bfb736c5ccbe3f0c7dcb608bb683078236dc40f1f2e4e38ac1b5c61b",
+      "bytes": 13878429
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01-gpu-service.jsonl",
+      "sha256": "87e25a4b5b2c5bd1c0a2c05f3ff24fe84f6e66ea39989ffe3badc986d27eb384",
+      "bytes": 3351
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01-gpu-validation.jsonl",
+      "sha256": "078813fdd2b3b022cfc6c03f007b30cc2df36baf1a575ed28c0581a12391f19d",
+      "bytes": 2575
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-version-all-scenes-20261010/results/symmetric-three-3/orange/test-01.log",
+      "sha256": "3b4b1054b4b87cd056785a7e9040f02ec218a4e04dbcde8ca68f4637473ecaba",
+      "bytes": 138225
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/request.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/request.json",
+      "sha256": "b644f068158389c7e1d60facc81231fd2bb79653151c03529debc5ba25ea0c3d",
+      "bytes": 16483
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/approach-audit.json",
+      "sha256": "2c5cb2c54c1a96cfef4d5f00ea8fc6ecdb560091ff93303de614d65dc8c60c62",
+      "bytes": 50241
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/manifest.json",
+      "sha256": "47592008a42a7ad1e138913832c36aba15e75d2361bce26887e0b18a1fcc20e7",
+      "bytes": 2387
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/metrics.json",
+      "sha256": "6b2ce62a434f76d97159f4f7119301baf1d79d8ea267723ee2853063c882e004",
+      "bytes": 1593
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/physical-audit.json",
+      "sha256": "393a60dcb72e90fa34696bcef0bd566e5d1c486042dc686baa3c9a4f36b443a8",
+      "bytes": 5581498
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/push-evaluations-01.json",
+      "sha256": "a4721f0ef0995401e2d523a7a0be64f02e4b26c92ebb58934c3a84911a7e1ce1",
+      "bytes": 109903
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/push-evaluations-02.json",
+      "sha256": "7c0e2b31085dcb421e7269cd01320a87459dd90abf05fd2232c6fc67c9c773fe",
+      "bytes": 15867
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/recording.npz",
+      "sha256": "73f442f72f4663258ff9fd41357377f61925e5de3394345c62ddf5997a2f039a",
+      "bytes": 21307109
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/result.json",
+      "sha256": "a0b90001fbcf42959037fc5be254aea8eaf35fa66d77a5565989934903fff08a",
+      "bytes": 375817
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/scene.mjb",
+      "sha256": "c220eab61a548ad1eeac6ebb00153f920f6d4befe3b8509c6bcaf9fcbc460bef",
+      "bytes": 64843378
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/setup.json",
+      "sha256": "e3acdba4fbabc688101055188d24d93f7b123f49b40f4654c63197c07999c2ae",
+      "bytes": 890
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/stages.json",
+      "sha256": "7da7c117281a83751cd42ff677a4b368e0bc6490c419ab67829e22cc7ced1ee5",
+      "bytes": 539179
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-map-audit.json",
+      "sha256": "1a49d1cb735282312480249c70e42ec0916dc84f391bbab573f4c1cc6dc538d6",
+      "bytes": 113448
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-visibility-frames.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-visibility-frames.json",
+      "sha256": "0fb46ab9db12abad9c8a1f53ad58f108d583957dee6e5a45b6484c3c7003caf4",
+      "bytes": 122744
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-visibility-summary.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/target-visibility-summary.json",
+      "sha256": "68cddc219633f53463bdb720024702ad5101cbdbc005632aa39a1a1974461e9d",
+      "bytes": 300
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01/timeline.json",
+      "sha256": "e3a557257554d34ff5db090b1717d4abd20641bbdc1cb26ff3f09e953d53376b",
+      "bytes": 13666910
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01-gpu-service.jsonl",
+      "sha256": "8ac378ec929108eeb54c6cc5d6bffe37c7482d3ae8797260e486631cba36277c",
+      "bytes": 4051
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01-gpu-validation.jsonl",
+      "sha256": "d0b961973dd44721b379c64de5604e88d37b3793da03d22c69617844ac707e58",
+      "bytes": 3015
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-blue/test-01.log",
+      "sha256": "763459938bb7c4217b82263eaab09f3d7c202e432c95fe092f5ed55261f61298",
+      "bytes": 136380
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/request.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/request.json",
+      "sha256": "5c725bfbc6b01ffd18c0c915664ec8b803081bb7b377e95faa97f1ea5b094e04",
+      "bytes": 16487
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/approach-audit.json",
+      "sha256": "353fef54b4e5c4cff1c95d130dd6ef6a305de19dd99e83864e3ceaa4768dc1e7",
+      "bytes": 137347
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/manifest.json",
+      "sha256": "0e7c470057c831605fce6d9a96a36de89039a53326f76d7c531e32690b204df2",
+      "bytes": 2389
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/metrics.json",
+      "sha256": "03b0fdece26ce036b1816de059697c667fdb5db580c614419e088779b38c39c6",
+      "bytes": 1591
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/physical-audit.json",
+      "sha256": "f7d3bed3f2a55d9690bc5192f0d11ba1810b0bb2c5bb67dea93807fc28ecc0b1",
+      "bytes": 6814270
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-01.json",
+      "sha256": "0e0c73f81752f7c4cd2af5d5937e6401643c467927c5af8e498033d79f90d26a",
+      "bytes": 52951
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-02.json",
+      "sha256": "e26484ff0d4b83ace961ebe27249c33c3c3291478c52c037b3bbf9e36a741c9a",
+      "bytes": 83077
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-03.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/push-evaluations-03.json",
+      "sha256": "77c1eafc433c01b5db76501d7f130259de99db9f04496db2f9f66c8c796ad99e",
+      "bytes": 38249
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/recording.npz",
+      "sha256": "6fb3441415a2589cfb5e563dbabf716912369876f3fb0c1725991fe877b7e856",
+      "bytes": 29083939
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/result.json",
+      "sha256": "80e42ebc3b04886b5859b51955788d71d16ffdf75cfb7d11230c96e1837e2f4c",
+      "bytes": 393220
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/scene.mjb",
+      "sha256": "c2efdcb563a41dc9c5634654a0773db0d87c630594d7fd03f21b61f9587a8e56",
+      "bytes": 64843378
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/setup.json",
+      "sha256": "309ba34f01d11e3a6be46bd860f4697313e9c0f50f8b2906d9e2710a87aa41ed",
+      "bytes": 892
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/stages.json",
+      "sha256": "104e9a509d75dce53df1cdc5c9c39cf96280d32335f7141fb0e898a33a52236d",
+      "bytes": 564733
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-map-audit.json",
+      "sha256": "9b41e27c746d8d69a079d40477e675182252181666cad9edaf1e12b1b142f522",
+      "bytes": 234090
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-visibility-frames.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-visibility-frames.json",
+      "sha256": "2a9ad59168174a8e79d7dd2fc08761c16db26a07dbbfcf1d4bf48c8eb5861d98",
+      "bytes": 155655
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-visibility-summary.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/target-visibility-summary.json",
+      "sha256": "4be74ea43e2734cf4d13d9155c4c3aa519b1591a12f2c2af5e2605c2542cc96b",
+      "bytes": 300
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01/timeline.json",
+      "sha256": "acd2a15124b2fd37d37dc0515bc88e1b9b966d76cb691d7fdaac21aba8f93d4c",
+      "bytes": 17059949
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01-gpu-service.jsonl",
+      "sha256": "3abf62c78a863b4319ab6bfbaf7a4771e454621d695cc3ce2accb3358f4a806a",
+      "bytes": 4929
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01-gpu-validation.jsonl",
+      "sha256": "9d3611c2a7a77be2f3404a2e7d95304c2606d8c4e8806ed17c768ae5b0ad75eb",
+      "bytes": 3443
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/grasp-full-900s-20261009/target-behind-green/test-01.log",
+      "sha256": "0c68733a0f17f63c609e345401a5aa674e3572a88d21a5259230411686b34772",
+      "bytes": 143318
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/request.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/request.json",
+      "sha256": "ef3c4d1a9adef8872da81ea9ba73bc907d4a9a653931e63022a06a0a62527b33",
+      "bytes": 15352
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/approach-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/approach-audit.json",
+      "sha256": "918e7393df7a5296fce4f2d9d457fcc39049b2c0fa5be5c70c0a0dd7374706d7",
+      "bytes": 60159
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/manifest.json",
+      "sha256": "f0469aa08bb9337f7948c66c595226b00baf9ca42c146fcbdea15998f33c7f09",
+      "bytes": 2402
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/metrics.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/metrics.json",
+      "sha256": "e4bd76d35472c8b46901b6b958c8739617f5e51cef9b2327dbeff45947f11b0b",
+      "bytes": 1610
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/physical-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/physical-audit.json",
+      "sha256": "361c848c8da93bdd577302793f9317979f6ff8d6550b74702d8887f27562dc4d",
+      "bytes": 4357995
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/push-evaluations-01.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/push-evaluations-01.json",
+      "sha256": "d319dc77f98695f29a1dd86e90f9c03243fe06c41696818471def9c451b64089",
+      "bytes": 65483
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/push-evaluations-02.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/push-evaluations-02.json",
+      "sha256": "ed5c5d8ed7339f2f73c156089b94faa98055c74465fe7c1d3cc54f2c9e4a6650",
+      "bytes": 53609
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/recording.npz",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/recording.npz",
+      "sha256": "fd064e0bec496777431b8c64ceb5e8568ac214a6a85a33e2c98fff092a8e8e60",
+      "bytes": 18519777
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/result.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/result.json",
+      "sha256": "370e8482118f1c4011fa6674b150f8c0a68b78848796ad6d7835c0b527fe09c8",
+      "bytes": 382379
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/scene.mjb",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/scene.mjb",
+      "sha256": "9901dac3a76acc1675e869d3848c999a2c509d91870ae8b06099e9439e9ef016",
+      "bytes": 64843378
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/setup.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/setup.json",
+      "sha256": "9dcad55b8083f76fdf937a8cf02b1d4a8d183a0d6b46d9ea047a53680e24e443",
+      "bytes": 905
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/stages.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/stages.json",
+      "sha256": "7bfe0eaf9ca4026e671389af791f7af2029d399a9f9cd790e0e0bc7f8432ebdb",
+      "bytes": 551473
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-map-audit.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-map-audit.json",
+      "sha256": "f0fe162979c753350b7da3bc9f4d713a792f3c74703b2943eb52b0d1681316be",
+      "bytes": 153805
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-visibility-frames.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-visibility-frames.json",
+      "sha256": "a9ac5d47da4ee24bac758870486277cc9c547a9dcc054a705e87a3b44684f9fc",
+      "bytes": 104959
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-visibility-summary.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/target-visibility-summary.json",
+      "sha256": "44fe743200fdfd56a51543dc989f0668b92b8d64224be9023625f1f29a98599d",
+      "bytes": 297
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/timeline.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01/timeline.json",
+      "sha256": "e56d289e8c6e636741bcf4aaf8266ae4230c248d1c3945a0582c7ca616665c1c",
+      "bytes": 11653374
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01-gpu-service.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01-gpu-service.jsonl",
+      "sha256": "1c5a950b60f5708434ac041e3af69a32daf1bc49fd1096c0d91d5adbc6de2fbe",
+      "bytes": 4584
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01-gpu-validation.jsonl",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01-gpu-validation.jsonl",
+      "sha256": "376c61930650e7019c82fba33d21e4b1935cb92806894f5b007b287bf28c2537",
+      "bytes": 4552
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01.log",
+      "capsule_path": "frozen-inputs/workspace/experiments/three-symmetric-20261009/need-interface-fix-20261009/target-behind-orange/test-01.log",
+      "sha256": "fd4e21a1cf58e990582e2fb4effd81a7f58476225eee5a77efecd1d6d60c98f5",
+      "bytes": 137038
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-best-frozen-20261011/manifest.json",
+      "sha256": "518e8dd9786d86eef533e360e7fc8446dedebc752157d4cc5356dc01206e6ccb",
+      "bytes": 669477
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011/manifest.sha256",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-best-frozen-20261011/manifest.sha256",
+      "sha256": "0a566e1214ca5191d8ca57186cb463073ccbcff242fb87e3f25ce704f8066211",
+      "bytes": 80
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011/verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-best-frozen-20261011/verification.json",
+      "sha256": "5f7e63990c7034c1f97685f160f491fc71f0bff0172a843550406d5e3ce1a284",
+      "bytes": 16445
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011/seal.sha256",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-best-frozen-20261011/seal.sha256",
+      "sha256": "89a40104066046dca1048b6a9117ffaf6bced912bb0f50b52daf0d7511e96425",
+      "bytes": 406
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011/verify_archive.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-best-frozen-20261011/verify_archive.py",
+      "sha256": "6ef38ada2c00e5f6988b5459ec54f2a5f2fe7d16a154e48ad04a9a65425fd132",
+      "bytes": 4608
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011/manifest.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-candidate-frozen-20261011/manifest.json",
+      "sha256": "61b886464f7e18450ac96dfd2732c0e26b092aceacdcbc0c701c00f5694f8452",
+      "bytes": 2327387
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011/manifest.sha256",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-candidate-frozen-20261011/manifest.sha256",
+      "sha256": "08b331fddfba9f61d48ad67a145d9aba4c8a5ff33ec7eab3595f0223a780b1d8",
+      "bytes": 80
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011/verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-candidate-frozen-20261011/verification.json",
+      "sha256": "321656631160d92cb966bf87e24c8d2219a84a3b663359617c1bfc7ec7bcf38b",
+      "bytes": 36658
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011/seal.sha256",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-candidate-frozen-20261011/seal.sha256",
+      "sha256": "b20b5479dc5ae61291740bbb80ae2d932dbb597a4ddeb78572088a6fab605b0f",
+      "bytes": 406
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011/verify_archive.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/current-candidate-frozen-20261011/verify_archive.py",
+      "sha256": "9177f0b749bec0a729c1641bf86d7d2647c774f5dd2b23b12af4c5d4a949d066",
+      "bytes": 6137
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/cases.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/cases.json",
+      "sha256": "096d027580636f22f40fcaf297699738fb2ac9d7d2f03b72cbccfd313b55ad09",
+      "bytes": 47484
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/prepare.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/prepare.py",
+      "sha256": "fdd981384bd0852742c4c370b1345080d537c9eea24dfe46f8def3ac672268ba",
+      "bytes": 16468
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/run_suite.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/run_suite.py",
+      "sha256": "9ae31103faecd45781bac2d5138081016f0f10eb45304c20f7483ac9dd78887c",
+      "bytes": 18270
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/version-snapshot.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/version-snapshot.json",
+      "sha256": "481e3220886d9c034f942730c7cdbefc62198bd7f1b0a8fd5b8c8bad27400f01",
+      "bytes": 27433
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/passivity-verification.json",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/passivity-verification.json",
+      "sha256": "ff01fdbdc951dd31f4651c43c9191977b85e3e630dbb4808696e37b0bd982299",
+      "bytes": 1907
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/diagnostics/historical-symmetric-pretarget-20261013/audit.json",
+      "capsule_path": "frozen-inputs/workspace/diagnostics/historical-symmetric-pretarget-20261013/audit.json",
+      "sha256": "ef1ed721a1e5db3fcf8e7bffa39da4e8e58e84913920831dc5c45a411c6b9b07",
+      "bytes": 224191
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/prepare_retest.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/prepare_retest.py",
+      "sha256": "fb80c1a236587b93330fb05c2a590facede0f61193504aca2f7c7aafacfd08fa",
+      "bytes": 5512
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/review.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/review.py",
+      "sha256": "8a029048be79fc6e217fc1837afabb7cac18b44009545875f2819b6290e7f6d0",
+      "bytes": 8941
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/finalize.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/finalize.py",
+      "sha256": "df22c6116ad1221c53ad9c88499bfa66068ddc79a4d79dad76d6b1928543097d",
+      "bytes": 6288
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/reason_trace.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/reason_trace.py",
+      "sha256": "b025e13d52eec92c7d7f93050e2cc28484d6f2cfc140786abd3648cd8456fb2b",
+      "bytes": 13531
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/check_passivity.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/diagnostics/check_passivity.py",
+      "sha256": "07d68f23fd271db7da3b64039a2f33d2550087f088d238f5ebc8858892ac9eeb",
+      "bytes": 4375
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py",
+      "sha256": "faa1f80d5560b62a084019e66e7da1aa315dd09bc25e51dba88e7a553c0b7d90",
+      "bytes": 177774
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/scene.xml",
+      "sha256": "7c983851b7c3cc6e7ef6a6ae7ea0d09f81b16aabc3b5cc38e7dd915ba419ddca",
+      "bytes": 729
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py",
+      "sha256": "12e0aa43a41a55a05f69632d7754c8c70d2f92525bd2e458706b96f27ecf7ef1",
+      "bytes": 173603
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/so101_new_calib.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/so101_new_calib.xml",
+      "sha256": "dd8334c7eabba79e10c9e0e62ec0e3b105fe9ea98e7efbd2efc2f6dc44b3f681",
+      "bytes": 30195
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/gpu_grid.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/gpu_grid.py",
+      "sha256": "736c5e56104c84f808172c0f958268ad23a82c7f16cd90600be6495b8672b726",
+      "bytes": 9271
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/observation.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/observation.py",
+      "sha256": "8f27931cc76cda108b02e80f6873944bf327111438a11f53fbc22aba36b2978d",
+      "bytes": 40209
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/belief_motion.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/belief_motion.py",
+      "sha256": "a2d22094cc4a095b0c6a91a93840eb582dc2d0bc57660f4e474f2790140ac87f",
+      "bytes": 26615
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/gpu_backend.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/gpu_backend.py",
+      "sha256": "d91577cb568cad31f85246f44e368264475a66a562e682476d703e9d3d477efd",
+      "bytes": 7453
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/test_platform_scan.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/test_platform_scan.py",
+      "sha256": "09461013534e8bb35ccf9bdda578b3a742b0b8e76516b92df87aadaeebf5cb02",
+      "bytes": 284320
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/upper_arm_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/upper_arm_so101_v1.stl",
+      "sha256": "475056e03a17e71919b82fd88ab9a0b898ab50164f2a7943652a6b2941bb2d4f",
+      "bytes": 1303484
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/waveshare_mounting_plate_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/waveshare_mounting_plate_so101_v2.stl",
+      "sha256": "e197e24005a07d01bbc06a8c42311664eaeda415bf859f68fa247884d0f1a6e9",
+      "bytes": 62784
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/sts3215_03a_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/sts3215_03a_v1.stl",
+      "sha256": "a37c871fb502483ab96c256baf457d36f2e97afc9205313d9c5ab275ef941cd0",
+      "bytes": 954084
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_roll_pitch_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_roll_pitch_so101_v2.stl",
+      "sha256": "6c7ec5525b4d8b9e397a30ab4bb0037156a5d5f38a4adf2c7d943d6c56eda5ae",
+      "bytes": 2699784
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/sts3215_03a_no_horn_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/sts3215_03a_no_horn_v1.stl",
+      "sha256": "75ef3781b752e4065891aea855e34dc161a38a549549cd0970cedd07eae6f887",
+      "bytes": 865884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_roll_follower_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_roll_follower_so101_v1.stl",
+      "sha256": "4b17b410a12d64ec39554abc3e8054d8a97384b2dc4a8d95a5ecb2a93670f5f4",
+      "bytes": 1439884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/motor_holder_so101_wrist_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/motor_holder_so101_wrist_v1.stl",
+      "sha256": "887f92e6013cb64ea3a1ab8675e92da1e0beacfd5e001f972523540545e08011",
+      "bytes": 1052184
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/moving_jaw_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/moving_jaw_so101_v1.stl",
+      "sha256": "785a9dded2f474bc1d869e0d3dae398a3dcd9c0c345640040472210d2861fa9d",
+      "bytes": 1413584
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/base_motor_holder_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/base_motor_holder_so101_v1.stl",
+      "sha256": "8cd2f241037ea377af1191fffe0dd9d9006beea6dcc48543660ed41647072424",
+      "bytes": 1877084
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/rotation_pitch_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/rotation_pitch_so101_v1.stl",
+      "sha256": "9be900cc2a2bf718102841ef82ef8d2873842427648092c8ed2ca1e2ef4ffa34",
+      "bytes": 883684
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/base_so101_v2.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/base_so101_v2.stl",
+      "sha256": "bb12b7026575e1f70ccc7240051f9d943553bf34e5128537de6cd86fae33924d",
+      "bytes": 471584
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/under_arm_so101_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/under_arm_so101_v1.stl",
+      "sha256": "d01d1f2de365651dcad9d6669e94ff87ff7652b5bb2d10752a66a456a86dbc71",
+      "bytes": 1975884
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/motor_holder_so101_base_v1.stl",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/motor_holder_so101_base_v1.stl",
+      "sha256": "31242ae6fb59d8b15c66617b88ad8e9bded62d57c35d11c0c43a70d2f4caa95b",
+      "bytes": 1129384
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_16.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_16.obj",
+      "sha256": "f7f69a301379b13cb1488d7f746ffce3e2d18da606a06e9014ebc5f9b89c8f39",
+      "bytes": 48982
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_08.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_08.obj",
+      "sha256": "67a003fa32679e5c2e56ab9413ac3642dea263425294f74ab2f14785bb92d48a",
+      "bytes": 48033
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_04.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_04.obj",
+      "sha256": "1636349d6d131db2d88eb6ad3fac44e29657f366274fe5016a6deb539cf7de0d",
+      "bytes": 38174
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_03.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_03.obj",
+      "sha256": "5100e5432340874243263d322a55a0b374baff40ae4d29a900ef920eae2bee8b",
+      "bytes": 10297
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_17.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_17.obj",
+      "sha256": "dfe71b0af14b1432dd044f11dc5d2085a1d3aadd61a3969e79839807a6a0535c",
+      "bytes": 30036
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_11.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_11.obj",
+      "sha256": "eca54142246b3d475ca7375e68e06c3e866f48a9108646eaed9ce387d6a8c73e",
+      "bytes": 18987
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_26.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_26.obj",
+      "sha256": "e8096cbec5392ff6b26410dff08e96539dadab935a8e279949b6c51ab2584aab",
+      "bytes": 22356
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_21.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_21.obj",
+      "sha256": "bec52b77792ddf02746b73414bf721a26675e2d7fc6b2a22fc0a3fd20903bcfa",
+      "bytes": 18785
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_12.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_12.obj",
+      "sha256": "ce09f73cd9638853a75608d976966f4966a945412f259dbcaefbbf93b034f998",
+      "bytes": 11082
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_27.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_27.obj",
+      "sha256": "f719b7a3fdc30cff9db73fd7777e4d11522e02a0873ef6e821ddadd167a3b15a",
+      "bytes": 8343
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_10.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_10.obj",
+      "sha256": "457845e5d9c73efe03e648820abc80693ad49ab288740b304739e39e39499423",
+      "bytes": 22419
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_06.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_06.obj",
+      "sha256": "00b23e4378e151f9b6761ccfdea39f0e4aa28116dd19da01fda099247066b8d7",
+      "bytes": 15173
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_09.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_09.obj",
+      "sha256": "e89942da838339fe5743eef5590de45b4815f940f875bb37745290cd57533dcf",
+      "bytes": 47524
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_01.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_01.obj",
+      "sha256": "430976f9120a9c073640b5e605ce3815822715d3f89985307586014076eab22f",
+      "bytes": 24581
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_22.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_22.obj",
+      "sha256": "2dc29873c8566dfe1b7576c8d7da548acf97300ab2da20b48002d4f4e5de07c7",
+      "bytes": 33246
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_13.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_13.obj",
+      "sha256": "cbadd429617d0c1435ee77aa83763fe2236c181be72ed6219d331d32789e19e8",
+      "bytes": 3706
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_30.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_30.obj",
+      "sha256": "a92a42b79b3025d889f91eeba03d4a001c8fcdb3a178a40565f7be2cd9470837",
+      "bytes": 29247
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_29.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_29.obj",
+      "sha256": "54cdc479c108769f86fd0e4dece0457ab663ecd86420ba3f994fe9c80bdfe870",
+      "bytes": 10691
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_28.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_28.obj",
+      "sha256": "1fdbda258cc973824c1dba399cf8cb51d0822f46b814d7eb07b6e4a9915edacc",
+      "bytes": 999
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_20.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_20.obj",
+      "sha256": "342bb2472f060354a8a985dad5713efe60b965af8bcc95b4b79cc6b4152371a9",
+      "bytes": 7204
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_19.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_19.obj",
+      "sha256": "6ed10ddc3fd2c8975e315bed2920a5e48400ebd5cac38c33e761f2f5d2d7bd28",
+      "bytes": 10390
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_24.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_24.obj",
+      "sha256": "87e5ab22f63a844c9da28da7c9a7836b8f2a8e356f3f0d9e655795f7e00f4203",
+      "bytes": 591
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_31.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_31.obj",
+      "sha256": "ced37a87cb17a186175801f7c64ae09c33ac4eeabe4747c0abad5fc3b62a67bc",
+      "bytes": 13747
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_14.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_14.obj",
+      "sha256": "71d6c062978f462f33ec61a1c17fef1868554e548cf476c9fbd129066a7a9ccc",
+      "bytes": 7872
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_25.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_25.obj",
+      "sha256": "499630bb6a416725c7cf073132c9ec91d3bdce8494611fc8cd43c477c69e2633",
+      "bytes": 429
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_07.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_07.obj",
+      "sha256": "7754e575e41ec1fb5a666d533e6f769fe0c8a05e23549646e16e6fdd2e968295",
+      "bytes": 14289
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_00.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_00.obj",
+      "sha256": "7a513381f5c27a7684f219e05aa5667e9172d50b1fc96822a190d18dc4430d43",
+      "bytes": 15218
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_23.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_23.obj",
+      "sha256": "660a659b7aa6ebc6caf6f5e6d92accf2e111243dce409746e4d7726d5109d394",
+      "bytes": 46503
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_18.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_18.obj",
+      "sha256": "484ea76b85b6b68f00b01d36b560529f880301f720e4042fa3e3d442618eb599",
+      "bytes": 830
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_05.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_05.obj",
+      "sha256": "13a8b45b244ede198db226cf82cbf6f3319555f3f4b1f945ab3c955af696784b",
+      "bytes": 24288
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_15.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_15.obj",
+      "sha256": "383e508198fe666af64cd756a39bae2c502feff42d0dc5222212592c80583eed",
+      "bytes": 6833
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_02.obj",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/assets/wrist_convex_compact32/wrist_bracket_compact32_02.obj",
+      "sha256": "92f5cd4bacca30d93952112ea0dbcdf246c24418561570452189fa412542cedc",
+      "bytes": 1497
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/run_gpu.py",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/run_gpu.py",
+      "sha256": "7cd19313cb4d7ace1d384bf86c3ca00ba1f6271f53ed56704b345c0cdea2d729",
+      "bytes": 6279
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/so101.urdf",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/so101.urdf",
+      "sha256": "3de51cf414681f3633093ee8f5a589878ead64e48dc9db3e8daae0475edd43b9",
+      "bytes": 4266
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/so101.xrdf",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/so101.xrdf",
+      "sha256": "b694cb60ab452b46764bc0244c4be8744256ea6c5ec9053fe4b6e21009f0b700",
+      "bytes": 102316
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/blue/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/blue/scene.xml",
+      "sha256": "95e78ee7a985f1e5e7f29eefc14dc9c9eaa1eec8877d7e72fac61073b995a3db",
+      "bytes": 5979
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/green/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/green/scene.xml",
+      "sha256": "fc6ba9f165368934d7d0dbc9dd4be73bdc523a51523623f5926b21a5315f13ea",
+      "bytes": 5978
+    },
+    {
+      "original": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/orange/scene.xml",
+      "capsule_path": "frozen-inputs/workspace/experiments/historical-symmetric-reason-retest-20261013/scenes/symmetric-three-3/orange/scene.xml",
+      "sha256": "41c11e6b717ef4c5f984c4dc091a48575a4ec551969464cec860a40d83048a9b",
+      "bytes": 5960
+    }
+  ],
+  "all_inputs_verified": true,
+  "existing_algorithms_modified": false,
+  "automatic_restore_or_execution": false
+}

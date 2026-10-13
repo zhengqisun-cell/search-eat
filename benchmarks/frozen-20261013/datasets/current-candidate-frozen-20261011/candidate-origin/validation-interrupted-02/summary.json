@@ -1,0 +1,12 @@
+{
+  "planned_runs": 2,
+  "finished_runs": 0,
+  "confirmed_target_positions": 0,
+  "successful_grasps": 0,
+  "safety_passed_runs": 0,
+  "timed_out_runs": 0,
+  "all_two_verified": false,
+  "per_run_wall_limit_seconds": 900,
+  "live_runtime_modified": false,
+  "runs": []
+}

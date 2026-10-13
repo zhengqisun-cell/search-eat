@@ -1,0 +1,52 @@
+{
+  "case_id": "normal-three-15/original-green",
+  "group": "normal-three-15",
+  "run_id": "original-green",
+  "layout": "original",
+  "target_behind": "green",
+  "scene_seed": null,
+  "wall_seconds": 301.42822318000253,
+  "simulation_time": 99.73600000011217,
+  "task_process_wall_seconds": 304.55561399203725,
+  "compute_wall_seconds": 301.4960951269604,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 102,
+    "hold_seconds": 1.0000000000047748,
+    "minimum_target_bottom_height_mm": 54.41868174749327,
+    "maximum_position_change_mm": 0.05606392707754315
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.8956679902563058,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/normal-three-15/original-green/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.02513754467445284,
+    -0.006095535306394062,
+    -0.032067404701685565
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30059899605396073,
+    0.3008080845281203,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.032067404701685565
+}

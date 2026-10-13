@@ -1,0 +1,4222 @@
+{
+  "verified_utc": "2026-10-13T10:07:40Z",
+  "common_unseen_cutoff_seconds": 24.10000000000647,
+  "common_unseen_prefix": [
+    {
+      "target_positions": [
+        "blue",
+        "green"
+      ],
+      "cutoff_simulation_seconds": 24.10000000000647,
+      "samples": [
+        257,
+        257
+      ],
+      "equal_samples": 257,
+      "all_equal": true,
+      "maximum_camera_axis_difference_m": 0.0,
+      "maximum_rotation_entry_difference": 0.0,
+      "comparison_tolerance_is_offline_only": true
+    },
+    {
+      "target_positions": [
+        "blue",
+        "orange"
+      ],
+      "cutoff_simulation_seconds": 24.10000000000647,
+      "samples": [
+        257,
+        257
+      ],
+      "equal_samples": 257,
+      "all_equal": true,
+      "maximum_camera_axis_difference_m": 0.0,
+      "maximum_rotation_entry_difference": 0.0,
+      "comparison_tolerance_is_offline_only": true
+    },
+    {
+      "target_positions": [
+        "green",
+        "orange"
+      ],
+      "cutoff_simulation_seconds": 24.10000000000647,
+      "samples": [
+        257,
+        257
+      ],
+      "equal_samples": 257,
+      "all_equal": true,
+      "maximum_camera_axis_difference_m": 0.0,
+      "maximum_rotation_entry_difference": 0.0,
+      "comparison_tolerance_is_offline_only": true
+    }
+  ],
+  "all_three_unseen_push_count_zero": true,
+  "blind_clearing_policy_exercised": false,
+  "source_rules": {
+    "prescan": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py:628",
+    "view_choice": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py:2963",
+    "need": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py:673",
+    "push_rejection": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/planning.py:1311"
+  },
+  "statuses": {
+    "not_a_grasp_blocker": "该障碍不阻挡本次已求得的抓取路线，跳过此轮深验算",
+    "no_localization_improvement": "预计不能降低当前缺失轴的定位误差",
+    "unknown_sweep_limit_exceeded": "扫过未知面积超过原1500平方毫米上限",
+    "no_grasp_route_improvement": "预计不能改善当前受阻抓取路线",
+    "push_route_blocked": "完整推动路线未通过原守卫",
+    "no_fixed_rotation_line": "没有通过原固定姿态直推检查",
+    "unexamined": "尚未完成验算，不能据此认定物理不可行",
+    "timed_out": "此验算或搜索到时，不能据此认定物理不可行",
+    "qualified": "候选已通过此层推动资格检查",
+    "selected": "返回本轮执行候选"
+  },
+  "runs": {
+    "blue": {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01",
+      "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01-reason-trace.jsonl",
+      "metrics": {
+        "case_id": "symmetric-three-3/blue",
+        "group": "symmetric-three-3",
+        "run_id": "blue",
+        "exit_code": 0,
+        "metrics_complete": true,
+        "task_process_wall_seconds": 908.435215750942,
+        "layout": "blue",
+        "target_behind": "blue",
+        "scene_seed": null,
+        "wall_seconds": 899.8321520690806,
+        "simulation_time": 243.92900000080067,
+        "compute_wall_seconds": 900.0005979009438,
+        "push_count": 3,
+        "completed_push_count": 3,
+        "grasp_success": false,
+        "reported_grasp_success": false,
+        "physical_grasp_acceptance": {
+          "passed": false,
+          "samples": 0
+        },
+        "status": "test_timeout",
+        "reason": "单场计算达到900秒上限",
+        "safety_stops": 0,
+        "safety_acceptance": {
+          "passed": true,
+          "metrics_available": true,
+          "safety_stops": 0,
+          "unexpected_grasp_contacts": [],
+          "maximum_grasp_other_object_motion_mm": 0.0,
+          "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+        },
+        "operation_success": false,
+        "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01-reason-trace.jsonl",
+        "diagnostic_errors": [],
+        "diagnostic_overhead_seconds_upper_bound": 0.2593536861240864,
+        "first_target_seen_simulation_time": 24.10000000000647,
+        "occupancy_coverage": 0.9614417337194396,
+        "timed_out": true,
+        "source_unchanged": true,
+        "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01",
+        "verification_passed": true,
+        "target_belief_present": true,
+        "target_position_confirmed": true,
+        "target_error_xyz_mm": [
+          -0.0004085361465233639,
+          0.0007643582571881247,
+          0.0010990247473197101
+        ],
+        "target_uncertainty_xyz_mm": [
+          0.300897802168923,
+          0.3007682095443887,
+          0.3
+        ],
+        "target_max_axis_error_mm": 0.0010990247473197101
+      },
+      "first_target_time": 24.10000000000647,
+      "unseen_choices": [
+        {
+          "trace_line": 262,
+          "simulation_time": 21.919000000003805,
+          "selected_key": "folded_near_+0.00_-0.15_-0.15",
+          "selected_score": 0.0035400000000000006,
+          "folded_already_selected": false,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.0005639999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004945251703156177,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.0004892801980884052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.0005549925927171558,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000608,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0035320000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_-0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0035400000000000006,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0009640000000000002,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.01012,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        },
+        {
+          "trace_line": 334,
+          "simulation_time": 22.47000000000448,
+          "selected_key": "surface_5_1_1:ik0",
+          "selected_score": 0.009052,
+          "folded_already_selected": true,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.00022399999999999997,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.00017199999999999995,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.00024652517031561766,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.00035728019808840513,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.00037899259271715577,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0002199999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000588,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.00043200000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.009052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_9_1_1:ik2",
+              "candidate_kind": "surface",
+              "score": 0.0076025836294026615,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        }
+      ],
+      "push_plans": [
+        {
+          "trace_line": 837,
+          "simulation_time": 42.450999999991765,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                -0.0010512598870905188,
+                -0.23077095677473916,
+                -0.003998712058514629
+              ],
+              [
+                0.34286601259832383,
+                0.03919277173973937,
+                0.258924679554999
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.00030097620421898,
+              0.0004180760363046953,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "ae3703e2c7a4279e8ab59627"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 3,
+            "direction": "-Y",
+            "distance_m": 0.028,
+            "swept_unknown_area_m2": 0.0009516485281524417,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 4,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.08353706599708893,
+            "required_clear_after_m": 0.05552655153741806,
+            "grasp_clearance_gain_m": 0.0014257507118135837,
+            "grasp_route_pose": 3,
+            "grasp_workspace_before_m": 0.026198618878039676,
+            "grasp_workspace_after_m": 0.024772868166226092,
+            "selected_start_candidate": 1,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.02801051445967087,
+            "estimated_required_clear_after_m": 0.055537065997088936,
+            "grasp_workspace_clear": false,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 3,
+              "direction": "+X",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 23,
+              "qualified": 0,
+              "static_candidates": 14,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-X",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 14,
+              "qualified": 0,
+              "static_candidates": 1,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+Y",
+              "coarse_candidates": 1,
+              "seed_batches": 2,
+              "seed_timeouts": 0,
+              "deep_checks": 14,
+              "qualified": 0,
+              "static_candidates": 1,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-Y",
+              "coarse_candidates": 1,
+              "seed_batches": 2,
+              "seed_timeouts": 0,
+              "deep_checks": 27,
+              "qualified": 4,
+              "static_candidates": 4,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "not_a_grasp_blocker": 1
+            },
+            "2": {
+              "not_a_grasp_blocker": 1
+            },
+            "3": {
+              "unexamined": 96,
+              "no_fixed_rotation_line": 16,
+              "no_grasp_route_improvement": 101,
+              "timed_out": 44,
+              "push_route_blocked": 14,
+              "qualified": 3,
+              "selected": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(2, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(3, '+X')": {
+              "unexamined": 16,
+              "no_fixed_rotation_line": 14,
+              "no_grasp_route_improvement": 48,
+              "timed_out": 9
+            },
+            "(3, '-X')": {
+              "unexamined": 28,
+              "push_route_blocked": 14
+            },
+            "(3, '+Y')": {
+              "unexamined": 28,
+              "no_fixed_rotation_line": 2,
+              "timed_out": 12,
+              "no_grasp_route_improvement": 44
+            },
+            "(3, '-Y')": {
+              "unexamined": 24,
+              "timed_out": 23,
+              "no_grasp_route_improvement": 9,
+              "qualified": 3,
+              "selected": 1
+            }
+          }
+        },
+        {
+          "trace_line": 1508,
+          "simulation_time": 116.20000000019078,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                -0.0015588508748938883,
+                -0.23088055922782574,
+                -0.004018188503140016
+              ],
+              [
+                0.40967195089489494,
+                0.23624523661230656,
+                0.2589155455948596
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.0003003346370062249,
+              0.0003003481719343199,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "b4c7047825a14ab6a6329e5b"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 3,
+            "direction": "-X",
+            "distance_m": 0.028,
+            "swept_unknown_area_m2": 0.0,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 1,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.026413887054497404,
+            "required_clear_after_m": 0.0,
+            "grasp_clearance_gain_m": 0.026413887054497404,
+            "grasp_route_pose": 3,
+            "grasp_workspace_before_m": 0.026413887054497404,
+            "grasp_workspace_after_m": 0.0,
+            "selected_start_candidate": 0,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.02643061190622789,
+            "estimated_required_clear_after_m": 0.0,
+            "grasp_workspace_clear": true,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 3,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-X",
+              "coarse_candidates": 1,
+              "seed_batches": 5,
+              "seed_timeouts": 0,
+              "deep_checks": 6,
+              "qualified": 4,
+              "static_candidates": 5,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+Y",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-Y",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 16,
+              "qualified": 12,
+              "static_candidates": 3,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "not_a_grasp_blocker": 1
+            },
+            "2": {
+              "not_a_grasp_blocker": 1
+            },
+            "3": {
+              "unknown_sweep_limit_exceeded": 2,
+              "no_grasp_route_improvement": 4,
+              "unexamined": 20,
+              "selected": 1,
+              "timed_out": 6,
+              "qualified": 15
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(2, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(3, '+X')": {
+              "unknown_sweep_limit_exceeded": 2,
+              "no_grasp_route_improvement": 4
+            },
+            "(3, '-X')": {
+              "unexamined": 4,
+              "selected": 1,
+              "qualified": 3,
+              "timed_out": 2
+            },
+            "(3, '+Y')": {
+              "unexamined": 1
+            },
+            "(3, '-Y')": {
+              "unexamined": 15,
+              "timed_out": 4,
+              "qualified": 12
+            }
+          }
+        },
+        {
+          "trace_line": 2205,
+          "simulation_time": 183.90000000051404,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                -0.034585724175687255,
+                -0.23189340623730864,
+                -0.0030207180287317083
+              ],
+              [
+                0.3324071126721089,
+                0.06597089668819159,
+                0.27245229842961644
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.00030077160669851616,
+              0.0003007682095443887,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "411a4f1298dc21ef90142b68"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 2,
+            "direction": "+Y",
+            "distance_m": 0.04,
+            "swept_unknown_area_m2": 5.9999999999998504e-05,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 3,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.08142655792318061,
+            "required_clear_after_m": 0.04140834716840999,
+            "grasp_clearance_gain_m": 0.03395819491771446,
+            "grasp_route_pose": 4,
+            "grasp_workspace_before_m": 0.07536654208612445,
+            "grasp_workspace_after_m": 0.04140834716840999,
+            "selected_start_candidate": 2,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.04001821075477062,
+            "estimated_required_clear_after_m": 0.04142655792318061,
+            "grasp_workspace_clear": false,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 2,
+              "direction": "+X",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 16,
+              "qualified": 4,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+Y",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 15,
+              "qualified": 3,
+              "static_candidates": 3,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-Y",
+              "coarse_candidates": 7,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "not_a_grasp_blocker": 1
+            },
+            "2": {
+              "unexamined": 36,
+              "no_grasp_route_improvement": 12,
+              "unknown_sweep_limit_exceeded": 1,
+              "no_fixed_rotation_line": 3,
+              "timed_out": 20,
+              "qualified": 6,
+              "selected": 1,
+              "push_route_blocked": 1
+            },
+            "3": {
+              "not_a_grasp_blocker": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(2, '+X')": {
+              "unexamined": 26,
+              "no_fixed_rotation_line": 3,
+              "timed_out": 8,
+              "qualified": 4,
+              "push_route_blocked": 1
+            },
+            "(2, '-X')": {
+              "no_grasp_route_improvement": 6
+            },
+            "(2, '+Y')": {
+              "unexamined": 10,
+              "timed_out": 12,
+              "selected": 1,
+              "qualified": 2
+            },
+            "(2, '-Y')": {
+              "unknown_sweep_limit_exceeded": 1,
+              "no_grasp_route_improvement": 6
+            },
+            "(3, None)": {
+              "not_a_grasp_blocker": 1
+            }
+          }
+        }
+      ],
+      "movement_rejections": [
+        {
+          "trace_line": 959,
+          "simulation_start": 80.29900000001936,
+          "simulation_end": 84.35100000003871,
+          "target_seen": true,
+          "candidate_key": "surface_9_1_1:ik0",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.31927351996220293,
+              -0.09360730262770578,
+              0.14435077236368188
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 1,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2424330967084175,
+              0.17442158458242557,
+              0.10499661987474844
+            ],
+            "robot_maximum": [
+              0.3114985136107399,
+              0.23581831547469934,
+              0.15993679931292099
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1070,
+          "simulation_start": 88.0130000000562,
+          "simulation_end": 91.65100000007357,
+          "target_seen": true,
+          "candidate_key": "surface_9_1_1:ik0",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.3300304467762586,
+              -0.05112052476242679,
+              0.1443507723636819
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 1,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.25033368204713363,
+              0.1799787963210525,
+              0.09984779408267642
+            ],
+            "robot_maximum": [
+              0.29339962721768065,
+              0.23379944222394364,
+              0.1349125491908766
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1181,
+          "simulation_start": 95.31300000009105,
+          "simulation_end": 98.95100000010842,
+          "target_seen": true,
+          "candidate_key": "surface_9_1_1:ik0",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.3340199090704507,
+              0.016551945838013803,
+              0.144350772363682
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 1,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.24243120230637133,
+              0.17428463681813244,
+              0.10499472547270229
+            ],
+            "robot_maximum": [
+              0.3116171586938215,
+              0.2358202098767455,
+              0.15993869371496713
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1291,
+          "simulation_start": 100.120000000114,
+          "simulation_end": 101.45100000012036,
+          "target_seen": true,
+          "candidate_key": "surface_9_1_1:ik0",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.3026982969450767,
+              0.13335755355147424,
+              0.1443507723636821
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 1,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.24244034418934765,
+              0.17497882286654864,
+              0.10500386735567861
+            ],
+            "robot_maximum": [
+              0.3110142345464876,
+              0.2358110679937692,
+              0.1599295518319909
+            ],
+            "joints": null
+          }
+        }
+      ],
+      "unseen_movement_rejections": [],
+      "route_rejection_summary": [
+        {
+          "status": "blocked",
+          "obstacle_id": 2,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 79,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 3,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 72,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 1,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 227,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "unknown",
+          "obstacle_id": 4,
+          "reason": "完整机械臂路线进入障碍后的未确认空间",
+          "receipt_count": 15,
+          "counts_are_receipts_not_independent_faults": true
+        }
+      ]
+    },
+    "green": {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01",
+      "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01-reason-trace.jsonl",
+      "metrics": {
+        "case_id": "symmetric-three-3/green",
+        "group": "symmetric-three-3",
+        "run_id": "green",
+        "exit_code": 0,
+        "metrics_complete": true,
+        "task_process_wall_seconds": 700.4490273399279,
+        "layout": "green",
+        "target_behind": "green",
+        "scene_seed": null,
+        "wall_seconds": 693.4461822239682,
+        "simulation_time": 217.03400000067225,
+        "compute_wall_seconds": 693.5583917149343,
+        "push_count": 3,
+        "completed_push_count": 3,
+        "grasp_success": true,
+        "reported_grasp_success": true,
+        "physical_grasp_acceptance": {
+          "passed": true,
+          "samples": 102,
+          "hold_seconds": 1.0000000000047748,
+          "minimum_target_bottom_height_mm": 52.66889197350944,
+          "maximum_position_change_mm": 0.24316333174090893
+        },
+        "status": "grasp_executed",
+        "reason": "目标已提起并稳定保持一秒",
+        "safety_stops": 0,
+        "safety_acceptance": {
+          "passed": true,
+          "metrics_available": true,
+          "safety_stops": 0,
+          "unexpected_grasp_contacts": [],
+          "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+          "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+        },
+        "operation_success": true,
+        "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01-reason-trace.jsonl",
+        "diagnostic_errors": [],
+        "diagnostic_overhead_seconds_upper_bound": 0.2811672131065279,
+        "first_target_seen_simulation_time": 27.60000000001075,
+        "occupancy_coverage": 0.9272011434018214,
+        "timed_out": false,
+        "source_unchanged": true,
+        "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01",
+        "verification_passed": true,
+        "target_belief_present": true,
+        "target_position_confirmed": true,
+        "target_error_xyz_mm": [
+          0.11428599764479186,
+          -0.031274152026666835,
+          0.00047166836096568243
+        ],
+        "target_uncertainty_xyz_mm": [
+          0.30086482866482916,
+          0.3010481543854055,
+          0.3
+        ],
+        "target_max_axis_error_mm": 0.11428599764479186
+      },
+      "first_target_time": 27.60000000001075,
+      "unseen_choices": [
+        {
+          "trace_line": 262,
+          "simulation_time": 21.919000000003805,
+          "selected_key": "folded_near_+0.00_-0.15_-0.15",
+          "selected_score": 0.0035400000000000006,
+          "folded_already_selected": false,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.0005639999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004945251703156177,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.0004892801980884052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.0005549925927171558,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000608,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0035320000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_-0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0035400000000000006,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0009640000000000002,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.01012,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        },
+        {
+          "trace_line": 334,
+          "simulation_time": 22.47000000000448,
+          "selected_key": "surface_5_1_1:ik0",
+          "selected_score": 0.009052,
+          "folded_already_selected": true,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.00022399999999999997,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.00017199999999999995,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.00024652517031561766,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.00035728019808840513,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.00037899259271715577,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0002199999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000588,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.00043200000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.009052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_9_1_1:ik2",
+              "candidate_kind": "surface",
+              "score": 0.0076025836294026615,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        },
+        {
+          "trace_line": 385,
+          "simulation_time": 25.9230000000087,
+          "selected_key": "folded_pan_+0.40",
+          "selected_score": 0.0003189925927171558,
+          "folded_already_selected": true,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.0001,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 5.600000000000001e-05,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.00013452517031561765,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.00024928019808840516,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.0003189925927171558,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0001,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0001,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0001,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        }
+      ],
+      "push_plans": [
+        {
+          "trace_line": 709,
+          "simulation_time": 50.628999999972706,
+          "need": {
+            "purpose": "localize_target",
+            "target_id": 4,
+            "region": [
+              [
+                0.25569975914350995,
+                0.15472557452954802,
+                0.024699923055926002
+              ],
+              [
+                0.28177478343800555,
+                0.17929878081625775,
+                0.04532315104074569
+              ]
+            ],
+            "missing_axes": [
+              0,
+              1,
+              2
+            ],
+            "position_error_xyz": [
+              0.00403750393997462,
+              0.0032865989969362124,
+              0.001311601638721762
+            ],
+            "required_error_m": 0.001,
+            "revision": "85b571ca6822cea7cda4dcf0"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 1,
+            "direction": "+Y",
+            "distance_m": 0.016,
+            "swept_unknown_area_m2": 0.0006474484437935467,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "localize_target",
+            "static_candidates": 2,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": -399.39591197238855,
+            "localization_gain_m": 0.0011687478663507085,
+            "selected_start_candidate": 0,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.016011038194784583
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 1,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 16,
+              "qualified": 0,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "+Y",
+              "coarse_candidates": 5,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 12,
+              "qualified": 10,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-Y",
+              "coarse_candidates": 5,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "no_localization_improvement": 13,
+              "unknown_sweep_limit_exceeded": 4,
+              "unexamined": 37,
+              "push_route_blocked": 14,
+              "selected": 1,
+              "qualified": 9,
+              "timed_out": 4
+            },
+            "2": {
+              "no_localization_improvement": 23,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "3": {
+              "no_localization_improvement": 22,
+              "unknown_sweep_limit_exceeded": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, '+X')": {
+              "no_localization_improvement": 3,
+              "unknown_sweep_limit_exceeded": 3
+            },
+            "(1, '-X')": {
+              "no_localization_improvement": 2,
+              "unexamined": 20,
+              "push_route_blocked": 14,
+              "timed_out": 2
+            },
+            "(1, '+Y')": {
+              "no_localization_improvement": 3,
+              "unexamined": 17,
+              "selected": 1,
+              "qualified": 9,
+              "timed_out": 2
+            },
+            "(1, '-Y')": {
+              "no_localization_improvement": 5,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "(2, '+X')": {
+              "no_localization_improvement": 6
+            },
+            "(2, '-X')": {
+              "no_localization_improvement": 5,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "(2, '+Y')": {
+              "no_localization_improvement": 6
+            },
+            "(2, '-Y')": {
+              "no_localization_improvement": 6
+            },
+            "(3, '+X')": {
+              "no_localization_improvement": 6
+            },
+            "(3, '-X')": {
+              "no_localization_improvement": 6
+            },
+            "(3, '+Y')": {
+              "no_localization_improvement": 5,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "(3, '-Y')": {
+              "no_localization_improvement": 5
+            }
+          }
+        },
+        {
+          "trace_line": 1406,
+          "simulation_time": 97.9000000001034,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                -0.0680470292085103,
+                -0.05770844117375278,
+                -0.00270228261528824
+              ],
+              [
+                0.32410830656969825,
+                0.23880694650906986,
+                0.3391653381027768
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.00030048024842414817,
+              0.00030053464143108005,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "694e6850b0e18838f60ac73a"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 1,
+            "direction": "+Y",
+            "distance_m": 0.02,
+            "swept_unknown_area_m2": 0.0008198701404450702,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 1,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.06829427006890726,
+            "required_clear_after_m": 0.048349452595826986,
+            "grasp_clearance_gain_m": 0.0032592831235467856,
+            "grasp_route_pose": 1,
+            "grasp_workspace_before_m": 0.02996831379689968,
+            "grasp_workspace_after_m": 0.026709030673352896,
+            "selected_start_candidate": 0,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.019944817473080273,
+            "estimated_required_clear_after_m": 0.04829427006890727,
+            "grasp_workspace_clear": false,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 1,
+              "direction": "+X",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 12,
+              "qualified": 0,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-X",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 5,
+              "qualified": 0,
+              "static_candidates": 1,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "+Y",
+              "coarse_candidates": 1,
+              "seed_batches": 2,
+              "seed_timeouts": 0,
+              "deep_checks": 9,
+              "qualified": 4,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-Y",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "unexamined": 43,
+              "timed_out": 20,
+              "no_fixed_rotation_line": 2,
+              "no_grasp_route_improvement": 15,
+              "selected": 1,
+              "qualified": 3
+            },
+            "2": {
+              "not_a_grasp_blocker": 1
+            },
+            "3": {
+              "not_a_grasp_blocker": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, '+X')": {
+              "unexamined": 20,
+              "no_fixed_rotation_line": 2,
+              "timed_out": 10,
+              "no_grasp_route_improvement": 15
+            },
+            "(1, '-X')": {
+              "unexamined": 10,
+              "timed_out": 5
+            },
+            "(1, '+Y')": {
+              "unexamined": 12,
+              "timed_out": 5,
+              "selected": 1,
+              "qualified": 3
+            },
+            "(1, '-Y')": {
+              "unexamined": 1
+            },
+            "(2, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(3, None)": {
+              "not_a_grasp_blocker": 1
+            }
+          }
+        },
+        {
+          "trace_line": 2101,
+          "simulation_time": 149.10000000034788,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                -0.0680470213189736,
+                -0.0577084280019351,
+                -0.0027022821219996303
+              ],
+              [
+                0.3241081324365697,
+                0.23874237027770845,
+                0.3391653908279708
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.00030080296208394314,
+              0.0003006762390885959,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "c73ef81ebc76715d03b7b294"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 1,
+            "direction": "-X",
+            "distance_m": 0.032,
+            "swept_unknown_area_m2": 2.9420961770607826e-05,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 1,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.02663119566174213,
+            "required_clear_after_m": 0.0,
+            "grasp_clearance_gain_m": 0.02663119566174213,
+            "grasp_route_pose": 0,
+            "grasp_workspace_before_m": 0.02663119566174213,
+            "grasp_workspace_after_m": 0.0,
+            "selected_start_candidate": 0,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.027163516420005474,
+            "estimated_required_clear_after_m": 0.0,
+            "grasp_workspace_clear": true,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 1,
+              "direction": "+X",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 8,
+              "qualified": 0,
+              "static_candidates": 8,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-X",
+              "coarse_candidates": 1,
+              "seed_batches": 3,
+              "seed_timeouts": 0,
+              "deep_checks": 4,
+              "qualified": 3,
+              "static_candidates": 2,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "+Y",
+              "coarse_candidates": 4,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-Y",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "unexamined": 7,
+              "no_grasp_route_improvement": 32,
+              "qualified": 2,
+              "no_fixed_rotation_line": 8,
+              "selected": 1,
+              "timed_out": 1
+            },
+            "2": {
+              "not_a_grasp_blocker": 1
+            },
+            "3": {
+              "not_a_grasp_blocker": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, '+X')": {
+              "unexamined": 2,
+              "no_fixed_rotation_line": 8,
+              "no_grasp_route_improvement": 28
+            },
+            "(1, '-X')": {
+              "unexamined": 4,
+              "qualified": 2,
+              "selected": 1,
+              "timed_out": 1
+            },
+            "(1, '+Y')": {
+              "no_grasp_route_improvement": 4
+            },
+            "(1, '-Y')": {
+              "unexamined": 1
+            },
+            "(2, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(3, None)": {
+              "not_a_grasp_blocker": 1
+            }
+          }
+        }
+      ],
+      "movement_rejections": [],
+      "unseen_movement_rejections": [],
+      "route_rejection_summary": [
+        {
+          "status": "blocked",
+          "obstacle_id": 2,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 37,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 3,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 184,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 1,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 34,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "unknown",
+          "obstacle_id": 4,
+          "reason": "完整机械臂路线进入障碍后的未确认空间",
+          "receipt_count": 2,
+          "counts_are_receipts_not_independent_faults": true
+        }
+      ]
+    },
+    "orange": {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/orange/test-01",
+      "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/orange/test-01-reason-trace.jsonl",
+      "metrics": {
+        "case_id": "symmetric-three-3/orange",
+        "group": "symmetric-three-3",
+        "run_id": "orange",
+        "exit_code": 0,
+        "metrics_complete": true,
+        "task_process_wall_seconds": 480.33666082215495,
+        "layout": "orange",
+        "target_behind": "orange",
+        "scene_seed": null,
+        "wall_seconds": 473.8154347159434,
+        "simulation_time": 212.13400000064885,
+        "compute_wall_seconds": 473.940001812065,
+        "push_count": 2,
+        "completed_push_count": 2,
+        "grasp_success": true,
+        "reported_grasp_success": true,
+        "physical_grasp_acceptance": {
+          "passed": true,
+          "samples": 102,
+          "hold_seconds": 1.0000000000047748,
+          "minimum_target_bottom_height_mm": 54.34144963257398,
+          "maximum_position_change_mm": 0.19913479227252093
+        },
+        "status": "grasp_executed",
+        "reason": "目标已提起并稳定保持一秒",
+        "safety_stops": 0,
+        "safety_acceptance": {
+          "passed": true,
+          "metrics_available": true,
+          "safety_stops": 0,
+          "unexpected_grasp_contacts": [],
+          "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+          "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+        },
+        "operation_success": true,
+        "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/orange/test-01-reason-trace.jsonl",
+        "diagnostic_errors": [],
+        "diagnostic_overhead_seconds_upper_bound": 0.3849091436713934,
+        "first_target_seen_simulation_time": 24.200000000006593,
+        "occupancy_coverage": 0.9261252110924607,
+        "timed_out": false,
+        "source_unchanged": true,
+        "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/orange/test-01",
+        "verification_passed": true,
+        "target_belief_present": true,
+        "target_position_confirmed": true,
+        "target_error_xyz_mm": [
+          0.03664681703885453,
+          0.03372734806953638,
+          -0.17987954283683882
+        ],
+        "target_uncertainty_xyz_mm": [
+          0.30072931200660075,
+          0.30116149456094204,
+          0.3
+        ],
+        "target_max_axis_error_mm": 0.17987954283683882
+      },
+      "first_target_time": 24.200000000006593,
+      "unseen_choices": [
+        {
+          "trace_line": 262,
+          "simulation_time": 21.919000000003805,
+          "selected_key": "folded_near_+0.00_-0.15_-0.15",
+          "selected_score": 0.0035400000000000006,
+          "folded_already_selected": false,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.0005639999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.0004945251703156177,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.0004892801980884052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.0005549925927171558,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000608,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0035320000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_-0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0035400000000000006,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.0009640000000000002,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.01012,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        },
+        {
+          "trace_line": 334,
+          "simulation_time": 22.47000000000448,
+          "selected_key": "surface_5_1_1:ik0",
+          "selected_score": 0.009052,
+          "folded_already_selected": true,
+          "scores": [
+            {
+              "candidate_key": "folded_pan_+0.00",
+              "candidate_kind": "folded",
+              "score": 0.00022399999999999997,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.20",
+              "candidate_kind": "folded",
+              "score": 0.00017199999999999995,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.20",
+              "candidate_kind": "folded",
+              "score": 0.00024652517031561766,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_-0.40",
+              "candidate_kind": "folded",
+              "score": 0.00035728019808840513,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_pan_+0.40",
+              "candidate_kind": "folded",
+              "score": 0.00037899259271715577,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_-0.10_+0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.0002199999999999999,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.10_-0.10_-0.10",
+              "candidate_kind": "folded",
+              "score": 0.000588,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "folded_near_+0.00_+0.15_-0.15",
+              "candidate_kind": "folded",
+              "score": 0.00043200000000000004,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_5_1_1:ik0",
+              "candidate_kind": "surface",
+              "score": 0.009052,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            },
+            {
+              "candidate_key": "surface_9_1_1:ik2",
+              "candidate_kind": "surface",
+              "score": 0.0076025836294026615,
+              "need": {
+                "purpose": "search_target",
+                "target_id": null,
+                "region": [
+                  [
+                    0.08999870490104837,
+                    -0.26987993286335776,
+                    0.024999330958438905
+                  ],
+                  [
+                    0.3693309050446036,
+                    0.26982296441782944,
+                    0.02499983409644168
+                  ]
+                ],
+                "missing_axes": [],
+                "position_error_xyz": [],
+                "required_error_m": 0.001,
+                "revision": "a593d8daac88d55f14b764c5"
+              }
+            }
+          ]
+        }
+      ],
+      "push_plans": [
+        {
+          "trace_line": 688,
+          "simulation_time": 46.79599999998164,
+          "need": {
+            "purpose": "localize_target",
+            "target_id": 4,
+            "region": [
+              [
+                0.2556991966122866,
+                -0.009305069027380453,
+                0.02469992200843907
+              ],
+              [
+                0.2907314850156366,
+                0.009298997962968849,
+                0.0573699957819333
+              ]
+            ],
+            "missing_axes": [
+              0,
+              2
+            ],
+            "position_error_xyz": [
+              0.008516135994401815,
+              0.0003020293487559986,
+              0.007335024533059033
+            ],
+            "required_error_m": 0.001,
+            "revision": "1659118395cfc3b3513a5c28"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 2,
+            "direction": "-Y",
+            "distance_m": 0.032,
+            "swept_unknown_area_m2": 0.00012270422551349526,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "localize_target",
+            "static_candidates": 3,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": -61.35385342489521,
+            "localization_gain_m": 0.003408063893564293,
+            "selected_start_candidate": 1,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.031616045728417815
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 1,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "+Y",
+              "coarse_candidates": 5,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 1,
+              "direction": "-Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 2,
+              "seed_timeouts": 0,
+              "deep_checks": 8,
+              "qualified": 0,
+              "static_candidates": 1,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+Y",
+              "coarse_candidates": 6,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 12,
+              "qualified": 3,
+              "static_candidates": 3,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-Y",
+              "coarse_candidates": 6,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 12,
+              "qualified": 1,
+              "static_candidates": 3,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "+Y",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 3,
+              "direction": "-Y",
+              "coarse_candidates": 5,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "no_localization_improvement": 19,
+              "unknown_sweep_limit_exceeded": 4
+            },
+            "2": {
+              "no_localization_improvement": 13,
+              "unknown_sweep_limit_exceeded": 5,
+              "unexamined": 48,
+              "qualified": 3,
+              "timed_out": 21,
+              "selected": 1,
+              "push_route_blocked": 7
+            },
+            "3": {
+              "no_localization_improvement": 19,
+              "unknown_sweep_limit_exceeded": 4
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, '+X')": {
+              "no_localization_improvement": 3,
+              "unknown_sweep_limit_exceeded": 3
+            },
+            "(1, '-X')": {
+              "no_localization_improvement": 6
+            },
+            "(1, '+Y')": {
+              "no_localization_improvement": 5
+            },
+            "(1, '-Y')": {
+              "no_localization_improvement": 5,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "(2, '+X')": {
+              "no_localization_improvement": 3,
+              "unknown_sweep_limit_exceeded": 3
+            },
+            "(2, '-X')": {
+              "no_localization_improvement": 2,
+              "unexamined": 19,
+              "unknown_sweep_limit_exceeded": 1,
+              "push_route_blocked": 7,
+              "timed_out": 1
+            },
+            "(2, '+Y')": {
+              "no_localization_improvement": 4,
+              "unexamined": 14,
+              "unknown_sweep_limit_exceeded": 1,
+              "qualified": 3,
+              "timed_out": 9
+            },
+            "(2, '-Y')": {
+              "no_localization_improvement": 4,
+              "unexamined": 15,
+              "timed_out": 11,
+              "selected": 1
+            },
+            "(3, '+X')": {
+              "no_localization_improvement": 4,
+              "unknown_sweep_limit_exceeded": 2
+            },
+            "(3, '-X')": {
+              "no_localization_improvement": 6
+            },
+            "(3, '+Y')": {
+              "no_localization_improvement": 5,
+              "unknown_sweep_limit_exceeded": 1
+            },
+            "(3, '-Y')": {
+              "no_localization_improvement": 4,
+              "unknown_sweep_limit_exceeded": 1
+            }
+          }
+        },
+        {
+          "trace_line": 3035,
+          "simulation_time": 161.70000000040804,
+          "need": {
+            "purpose": "clear_grasp_route",
+            "target_id": 4,
+            "region": [
+              [
+                0.00022376051256836268,
+                -0.21467653503299053,
+                -0.0030398638351633346
+              ],
+              [
+                0.37048771087238347,
+                0.0725886492823887,
+                0.26200825100419134
+              ]
+            ],
+            "missing_axes": [],
+            "position_error_xyz": [
+              0.00030068955562602423,
+              0.0003011383081089614,
+              0.0003
+            ],
+            "required_error_m": 0.001,
+            "revision": "2efc757aceb0373a5c4bafa9"
+          },
+          "search_status": "timed_out",
+          "has_solution": true,
+          "best": {
+            "obstacle_id": 2,
+            "direction": "-X",
+            "distance_m": 0.014,
+            "swept_unknown_area_m2": 5.999999999999932e-05,
+            "status": "selected",
+            "gain_precision": "fine",
+            "objective": "grasp_route",
+            "static_candidates": 5,
+            "predicted_gain_m2": 0.0,
+            "predicted_new_cells": 0,
+            "net_score_cells": null,
+            "required_clear_before_m": 0.013157701935077537,
+            "required_clear_after_m": 0.0,
+            "grasp_clearance_gain_m": 0.013157701935077537,
+            "grasp_route_pose": 1,
+            "grasp_workspace_before_m": 0.013157701935077537,
+            "grasp_workspace_after_m": 0.0,
+            "selected_start_candidate": 4,
+            "task_attempt": 1,
+            "task_budget_seconds": 10.0,
+            "predicted_motion_m": 0.013905049570806877,
+            "estimated_required_clear_after_m": 0.0,
+            "grasp_workspace_clear": true,
+            "grasp_preview_status": "timed_out"
+          },
+          "direction_branches": [
+            {
+              "obstacle_id": 2,
+              "direction": "+X",
+              "coarse_candidates": 6,
+              "seed_batches": 0,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-X",
+              "coarse_candidates": 1,
+              "seed_batches": 2,
+              "seed_timeouts": 0,
+              "deep_checks": 11,
+              "qualified": 9,
+              "static_candidates": 8,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "+Y",
+              "coarse_candidates": 1,
+              "seed_batches": 7,
+              "seed_timeouts": 0,
+              "deep_checks": 0,
+              "qualified": 0,
+              "static_candidates": 0,
+              "pruned_lengths": 0
+            },
+            {
+              "obstacle_id": 2,
+              "direction": "-Y",
+              "coarse_candidates": 1,
+              "seed_batches": 1,
+              "seed_timeouts": 0,
+              "deep_checks": 12,
+              "qualified": 0,
+              "static_candidates": 3,
+              "pruned_lengths": 0
+            }
+          ],
+          "evaluation_statuses_by_obstacle": {
+            "1": {
+              "not_a_grasp_blocker": 1
+            },
+            "2": {
+              "no_grasp_route_improvement": 10,
+              "unexamined": 17,
+              "timed_out": 14,
+              "qualified": 8,
+              "selected": 1
+            },
+            "3": {
+              "not_a_grasp_blocker": 1
+            }
+          },
+          "evaluation_statuses_by_direction": {
+            "(1, None)": {
+              "not_a_grasp_blocker": 1
+            },
+            "(2, '+X')": {
+              "no_grasp_route_improvement": 6
+            },
+            "(2, '-X')": {
+              "unexamined": 8,
+              "qualified": 8,
+              "selected": 1,
+              "timed_out": 2
+            },
+            "(2, '+Y')": {
+              "unexamined": 1
+            },
+            "(2, '-Y')": {
+              "unexamined": 8,
+              "timed_out": 12,
+              "no_grasp_route_improvement": 4
+            },
+            "(3, None)": {
+              "not_a_grasp_blocker": 1
+            }
+          }
+        }
+      ],
+      "movement_rejections": [
+        {
+          "trace_line": 342,
+          "simulation_start": 22.47000000000448,
+          "simulation_end": 24.4510000000069,
+          "target_seen": true,
+          "candidate_key": "surface_5_1_1:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.20108210284533806,
+              -0.030571838370300468,
+              0.2340550828534041
+            ],
+            "reason": "完整机械臂路线进入障碍后的未确认空间",
+            "obstacle_id": 4,
+            "start_conflict": true,
+            "robot_minimum": [
+              0.20965690356182964,
+              -0.023367516484890723,
+              0.20524932679016322
+            ],
+            "robot_maximum": [
+              0.27381054738470734,
+              0.037308840968253716,
+              0.25723026496125034
+            ],
+            "joints": [
+              -0.00694630550167466,
+              -0.0531544143988687,
+              -0.5055211641764337,
+              1.5909196446156944,
+              2.3015519237666116,
+              0.0
+            ]
+          }
+        },
+        {
+          "trace_line": 1080,
+          "simulation_start": 95.52700000009207,
+          "simulation_end": 98.25100000010508,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.2798240665683643,
+              -0.14911155417950134,
+              0.1457974472255389
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26043315988770804,
+              -0.1918908735279106,
+              0.1055596511045042
+            ],
+            "robot_maximum": [
+              0.32789776612493654,
+              -0.12114658110284691,
+              0.15483244815225494
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1167,
+          "simulation_start": 98.25100000010508,
+          "simulation_end": 98.85100000010794,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.3004243211742613,
+              -0.10753475629539933,
+              0.14477043494675002
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26627863724988754,
+              -0.1725531195652541,
+              0.09778653750687938
+            ],
+            "robot_maximum": [
+              0.31659567386491094,
+              -0.12514623830858926,
+              0.1313356757436445
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1241,
+          "simulation_start": 98.85100000010794,
+          "simulation_end": 99.25100000010985,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.2951089920502763,
+              -0.119833464863442,
+              0.144910622315806
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26042027588698413,
+              -0.19190375752863453,
+              0.10547099635020926
+            ],
+            "robot_maximum": [
+              0.3282140429165727,
+              -0.12055066648640761,
+              0.15484533215297885
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1392,
+          "simulation_start": 102.93900000012746,
+          "simulation_end": 104.65100000013564,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.06426296478721705,
+              -0.015024224887177733,
+              0.20983855685191993
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2628690954241672,
+              -0.18625367528788817,
+              0.10535468964848177
+            ],
+            "robot_maximum": [
+              0.3280934160042052,
+              -0.12029481273049951,
+              0.15867615343050226
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1472,
+          "simulation_start": 104.65100000013564,
+          "simulation_end": 108.45100000015378,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.31041546769023043,
+              -0.07897310817610126,
+              0.14477043494674996
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2662814454273031,
+              -0.17255031138783852,
+              0.09778934568429495
+            ],
+            "robot_maximum": [
+              0.3164711521819122,
+              -0.12537494494340928,
+              0.13133286756622892
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1549,
+          "simulation_start": 108.45100000015378,
+          "simulation_end": 109.05100000015665,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.2859373308107409,
+              -0.13817625126822702,
+              0.14528402325734951
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26042955495664205,
+              -0.19189447845897664,
+              0.1055034922240992
+            ],
+            "robot_maximum": [
+              0.32785419968719154,
+              -0.12114849989751345,
+              0.15483605308332096
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1642,
+          "simulation_start": 109.05100000015665,
+          "simulation_end": 110.05100000016142,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.31915760166067303,
+              -0.03792452813669277,
+              0.14477264790059635
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2663314050500089,
+              -0.1725787762375598,
+              0.09779386967426663
+            ],
+            "robot_maximum": [
+              0.31655626006464266,
+              -0.12533933672160708,
+              0.1313426659076779
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1706,
+          "simulation_start": 110.05100000016142,
+          "simulation_end": 110.85100000016524,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.28215054585880095,
+              -0.14495476060585097,
+              0.1454583084159374
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26704823310579345,
+              -0.173193028136176,
+              0.0988911244015467
+            ],
+            "robot_maximum": [
+              0.3174636769598109,
+              -0.12555943993782392,
+              0.13264735049493998
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1794,
+          "simulation_start": 110.85100000016524,
+          "simulation_end": 111.45100000016811,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.2993047845684591,
+              -0.11033816905958507,
+              0.1447726479005963
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2597928825559098,
+              -0.1914454108565242,
+              0.10451328118955931
+            ],
+            "robot_maximum": [
+              0.3275210064802053,
+              -0.120438948583557,
+              0.15328402985570472
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 1862,
+          "simulation_start": 111.45100000016811,
+          "simulation_end": 111.75100000016954,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.2990344804125512,
+              -0.11098383373496146,
+              0.1447801833952539
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26705032368272397,
+              -0.1731909375592455,
+              0.09885886048898987
+            ],
+            "robot_maximum": [
+              0.3172909754469959,
+              -0.12581935515119871,
+              0.13264525991800946
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2019,
+          "simulation_start": 115.58700000018786,
+          "simulation_end": 117.35100000019628,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.06631735538960692,
+              -0.01686674052463871,
+              0.20286874888731687
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2622089170671256,
+              -0.18567751666872248,
+              0.10873840305363755
+            ],
+            "robot_maximum": [
+              0.32720509780792684,
+              -0.11970420129290749,
+              0.1623224517354632
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2098,
+          "simulation_start": 117.35100000019628,
+          "simulation_end": 121.65100000021681,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.32113336100941337,
+              -0.018073932518220516,
+              0.14477264790059635
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2597899155129136,
+              -0.19144837789952046,
+              0.10451031414656298
+            ],
+            "robot_maximum": [
+              0.32767495584703016,
+              -0.12019531516739312,
+              0.15328699689870098
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2159,
+          "simulation_start": 121.65100000021681,
+          "simulation_end": 121.95100000021824,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.32112179231736276,
+              -0.018261654953428477,
+              0.14477365737784545
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26042489748151343,
+              -0.19189913593410524,
+              0.10551249348428542
+            ],
+            "robot_maximum": [
+              0.32823186203496224,
+              -0.12057177274162184,
+              0.15484071055844956
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2303,
+          "simulation_start": 125.47900000023509,
+          "simulation_end": 127.15100000024307,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "blocked",
+            "camera_position": [
+              0.0763917080638311,
+              -0.022150818889744673,
+              0.21911153573250036
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2681557710884742,
+              -0.16615607848568248,
+              0.1056601898346302
+            ],
+            "robot_maximum": [
+              0.31636090372112957,
+              -0.12419106902773082,
+              0.1440615563321373
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2387,
+          "simulation_start": 127.15100000024307,
+          "simulation_end": 131.35100000026313,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik0",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.3179776031640731,
+              -0.04580870406953847,
+              0.14477264790059638
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.2663285704285891,
+              -0.17258161085897955,
+              0.09779103505284692
+            ],
+            "robot_maximum": [
+              0.3166808225858467,
+              -0.12511045256555378,
+              0.1313455005290977
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2451,
+          "simulation_start": 131.35100000026313,
+          "simulation_end": 131.65100000026456,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.3179369613240986,
+              -0.04606067724472482,
+              0.1447742538625887
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26704783112755015,
+              -0.17319343011441932,
+              0.09888819632948753
+            ],
+            "robot_maximum": [
+              0.31747469583811033,
+              -0.12553503078183564,
+              0.13264775247318328
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2603,
+          "simulation_start": 135.33300000028214,
+          "simulation_end": 138.95100000029942,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.28285246120933555,
+              -0.14410227669045655,
+              0.14579744722553892
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.267057513775664,
+              -0.17318374746630547,
+              0.0989481671326093
+            ],
+            "robot_maximum": [
+              0.3171587192576622,
+              -0.12619695948877152,
+              0.13263806982506943
+            ],
+            "joints": null
+          }
+        },
+        {
+          "trace_line": 2780,
+          "simulation_start": 142.63000000031698,
+          "simulation_end": 146.95100000033761,
+          "target_seen": true,
+          "candidate_key": "surface_0_2_2:ik2",
+          "result": {
+            "status": "unknown",
+            "camera_position": [
+              0.25644804555911893,
+              -0.18153383914375845,
+              0.14579744722553883
+            ],
+            "reason": "途中观察更新，完整路线需要重新核对",
+            "obstacle_id": 3,
+            "start_conflict": false,
+            "robot_minimum": [
+              0.26044011639318165,
+              -0.19188391702243704,
+              0.10556660760997781
+            ],
+            "robot_maximum": [
+              0.3274840966709371,
+              -0.12179729034311647,
+              0.15482549164678142
+            ],
+            "joints": null
+          }
+        }
+      ],
+      "unseen_movement_rejections": [],
+      "route_rejection_summary": [
+        {
+          "status": "blocked",
+          "obstacle_id": 2,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 44,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 3,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 238,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "blocked",
+          "obstacle_id": 1,
+          "reason": "完整机械臂路线与已见障碍范围相交",
+          "receipt_count": 291,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "unknown",
+          "obstacle_id": 4,
+          "reason": "完整机械臂路线进入障碍后的未确认空间",
+          "receipt_count": 13,
+          "counts_are_receipts_not_independent_faults": true
+        },
+        {
+          "status": "unknown",
+          "obstacle_id": 3,
+          "reason": "完整机械臂路线进入障碍后的未确认空间",
+          "receipt_count": 103,
+          "counts_are_receipts_not_independent_faults": true
+        }
+      ]
+    }
+  },
+  "blue_timeout": {
+    "phase": "third_push_post_rescan",
+    "simulation_time": 243.92900000080067,
+    "completed_pushes": 3,
+    "grasp_not_executed": true,
+    "raw_stack": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01/runtime-error.txt",
+    "original_log": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/blue/test-01.log",
+    "original_log_line": 84,
+    "stale_pre_third_push_grasp_evaluations_are_not_terminal_blocking_proof": true
+  },
+  "historical_green_blocked_not_reproduced": true,
+  "old_empty_reasons_remain_unknown": true,
+  "diagnostic_overhead_upper_bound_seconds": {
+    "blue": 0.2593536861240864,
+    "green": 0.2811672131065279,
+    "orange": 0.3849091436713934
+  },
+  "diagnostic_overhead_double_counts_nested_emissions": true
+}

@@ -1,0 +1,27 @@
+GPU_SERVICE {"ready": true, "initialization_seconds": 0.24282375595066696, "pid": 3153837}
+libEGL warning: pci id for fd 3: 10de:2c05, driver (null)
+
+pci id for fd 4: 10de:2c05, driver (null)
+pci id for fd 7: 10de:2c05, driver (null)
+libEGL warning: egl: failed to create dri2 screen
+libEGL warning: pci id for fd 3: 10de:2c05, driver (null)
+
+pci id for fd 4: 10de:2c05, driver (null)
+pci id for fd 7: 10de:2c05, driver (null)
+libEGL warning: egl: failed to create dri2 screen
+libEGL warning: pci id for fd 3: 10de:2c05, driver (null)
+
+{"event": "scan", "simulation_time": 0.0}
+{"stage": "prescan", "simulation_time": 0.0, "coverage": 0.0, "target_confirmed": false, "safety_stops": 0}
+{"stage": "prescan", "simulation_time": 5.000000000000004, "coverage": 0.0, "target_confirmed": false, "safety_stops": 0}
+{"stage": "prescan", "simulation_time": 10.099999999999842, "coverage": 0.0, "target_confirmed": false, "safety_stops": 0}
+{"stage": "prescan", "simulation_time": 15.199999999997015, "coverage": 0.0, "target_confirmed": false, "safety_stops": 0}
+{"stage": "prescan", "simulation_time": 20.200000000001705, "coverage": 0.0, "target_confirmed": false, "safety_stops": 0}
+{"stage": "surface", "simulation_time": 25.200000000007815, "coverage": 0.9064918360160319, "target_confirmed": false, "safety_stops": 0}
+{"stage": "surface", "simulation_time": 30.200000000013926, "coverage": 0.906916783467652, "target_confirmed": false, "safety_stops": 0}
+{"stage": "surface", "simulation_time": 35.30000000000843, "coverage": 0.906916783467652, "target_confirmed": false, "safety_stops": 0}
+{"stage": "surface", "simulation_time": 40.399999999996545, "coverage": 0.906916783467652, "target_confirmed": false, "safety_stops": 0}
+{"event": "assess", "simulation_time": 42.09999999999258}
+{"event": "push_planning", "simulation_time": 42.09999999999258}
+/usr/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 6 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

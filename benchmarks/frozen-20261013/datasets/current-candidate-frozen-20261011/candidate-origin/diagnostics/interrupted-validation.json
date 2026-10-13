@@ -1,0 +1,47 @@
+{
+  "reason": "complete nominal-displacement handoff before paired validation",
+  "partial_validation_only": true,
+  "algorithm_result_overwritten": false,
+  "identities": [
+    {
+      "pid": 3153829,
+      "ppid": 2432,
+      "pgid": 3153829,
+      "command": [
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+        "-u",
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py"
+      ]
+    },
+    {
+      "pid": 3153834,
+      "ppid": 3153829,
+      "pgid": 3153834,
+      "command": [
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+        "-u",
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py",
+        "--one",
+        "two-high-20/random-03-orange"
+      ]
+    }
+  ],
+  "owned_descendants": [
+    3153829,
+    3153834,
+    3153836,
+    3153837,
+    3153925,
+    3153928,
+    3153929,
+    3153930,
+    3153931,
+    3153932,
+    3153933,
+    3153934,
+    3153935,
+    3153936,
+    3153937
+  ],
+  "captured_utc": "2026-10-10T23:01:36Z"
+}

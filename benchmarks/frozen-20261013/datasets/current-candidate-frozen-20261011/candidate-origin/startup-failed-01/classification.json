@@ -1,0 +1,6 @@
+{
+  "actual_tasks_started": 0,
+  "algorithm_results_counted": 0,
+  "reason": "Missing PYTHONPATH for isolated Warp; run_gpu failed before GPU service or simulation",
+  "preserved": true
+}

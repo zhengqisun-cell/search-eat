@@ -1,0 +1,178 @@
+{
+  "all_checks_passed": true,
+  "verified_utc": "2026-10-13T09:59:27Z",
+  "frozen_input_count": 339,
+  "changed_inputs": [],
+  "changed_source_or_config": [],
+  "source_and_config_files": 57,
+  "trajectory_checks": [
+    {
+      "case_id": "symmetric-three-3/blue",
+      "all_checks_passed": true,
+      "archive_verification": {
+        "all_checks_passed": true,
+        "checks": {
+          "environment_identical": true,
+          "frozen_inputs_unchanged": true,
+          "full_episode_from_zero": true,
+          "full_episode_to_task_end": true,
+          "camera_and_occupancy_map_saved": true,
+          "target_map_saved": true,
+          "target_map_invariants": true,
+          "task_finished_marker": true
+        },
+        "raw_archive": {
+          "first_time": 0.0,
+          "last_time": 243.92900000080067,
+          "samples": 3660,
+          "camera_saved": true,
+          "occupancy_map_saved": true
+        },
+        "push_start_count": 3
+      },
+      "trajectory": {
+        "monotonic": true,
+        "finite": true,
+        "state_time_count_equal": true,
+        "frozen_initial_identical": true,
+        "recording_crc_valid": true,
+        "rgb_saved": true
+      },
+      "diagnostic": {
+        "all_rows_same_owner_pid": true,
+        "diagnostics_closed": true,
+        "no_diagnostic_errors": true,
+        "no_additional_checks": true,
+        "no_truth_in_diagnostics": true
+      },
+      "rgb_shape": [
+        2492,
+        480,
+        640,
+        3
+      ],
+      "initial_state_sha256": "86373de165d9277bd0e8840b1df56918327e031f171aec72ca8cb379220ad77c"
+    },
+    {
+      "case_id": "symmetric-three-3/green",
+      "all_checks_passed": true,
+      "archive_verification": {
+        "all_checks_passed": true,
+        "checks": {
+          "environment_identical": true,
+          "frozen_inputs_unchanged": true,
+          "full_episode_from_zero": true,
+          "full_episode_to_task_end": true,
+          "camera_and_occupancy_map_saved": true,
+          "target_map_saved": true,
+          "target_map_invariants": true,
+          "task_finished_marker": true
+        },
+        "raw_archive": {
+          "first_time": 0.0,
+          "last_time": 217.03400000067225,
+          "samples": 3257,
+          "camera_saved": true,
+          "occupancy_map_saved": true
+        },
+        "push_start_count": 3
+      },
+      "trajectory": {
+        "monotonic": true,
+        "finite": true,
+        "state_time_count_equal": true,
+        "frozen_initial_identical": true,
+        "recording_crc_valid": true,
+        "rgb_saved": true
+      },
+      "diagnostic": {
+        "all_rows_same_owner_pid": true,
+        "diagnostics_closed": true,
+        "no_diagnostic_errors": true,
+        "no_additional_checks": true,
+        "no_truth_in_diagnostics": true
+      },
+      "rgb_shape": [
+        2239,
+        480,
+        640,
+        3
+      ],
+      "initial_state_sha256": "cbe1db38d5f5dff3c7e0f925e12449593125c9cb6992505647122a49eae597e1"
+    },
+    {
+      "case_id": "symmetric-three-3/orange",
+      "all_checks_passed": true,
+      "archive_verification": {
+        "all_checks_passed": true,
+        "checks": {
+          "environment_identical": true,
+          "frozen_inputs_unchanged": true,
+          "full_episode_from_zero": true,
+          "full_episode_to_task_end": true,
+          "camera_and_occupancy_map_saved": true,
+          "target_map_saved": true,
+          "target_map_invariants": true,
+          "task_finished_marker": true
+        },
+        "raw_archive": {
+          "first_time": 0.0,
+          "last_time": 212.13400000064885,
+          "samples": 3183,
+          "camera_saved": true,
+          "occupancy_map_saved": true
+        },
+        "push_start_count": 2
+      },
+      "trajectory": {
+        "monotonic": true,
+        "finite": true,
+        "state_time_count_equal": true,
+        "frozen_initial_identical": true,
+        "recording_crc_valid": true,
+        "rgb_saved": true
+      },
+      "diagnostic": {
+        "all_rows_same_owner_pid": true,
+        "diagnostics_closed": true,
+        "no_diagnostic_errors": true,
+        "no_additional_checks": true,
+        "no_truth_in_diagnostics": true
+      },
+      "rgb_shape": [
+        2196,
+        480,
+        640,
+        3
+      ],
+      "initial_state_sha256": "2c6dd9b23ce7c58766cc918716bbe8271949d04909ca727980a5f14e39454b23"
+    }
+  ],
+  "frozen_archives": [
+    {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011",
+      "all_checks_passed": true,
+      "errors": [],
+      "files": 1311,
+      "bytes": 3966323709,
+      "prior_full_verification_utc": "2026-10-11T20:09:29Z",
+      "prior_verified_contents_hash_identical": true,
+      "written_to_archive": false
+    },
+    {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011",
+      "all_checks_passed": true,
+      "errors": [],
+      "files": 2369,
+      "bytes": 8623872004,
+      "prior_full_verification_utc": "2026-10-11T21:44:52Z",
+      "prior_verified_contents_hash_identical": true,
+      "written_to_archive": false
+    }
+  ],
+  "broken_process_pool_original_lines": [],
+  "repeated_lines_are_not_independent_faults": true,
+  "simulation_runs_started": 0,
+  "algorithm_files_written": 0,
+  "only_new_reports_written": true
+}

@@ -1,0 +1,12 @@
+{
+  "captured_utc": "2026-10-11T20:07:46Z",
+  "python_executable": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+  "package_versions": {
+    "numpy": "1.26.4",
+    "mujoco": "3.10.0",
+    "Pillow": "10.2.0"
+  },
+  "separately_installed_gpu_packages": "Warp和cuMotion由独立依赖路径载入，保留历史日志和cuMotion发行包",
+  "provenance": "采集时依赖版本，不替代历史运行时版本证明；原日志记录cuMotion 1.1.0 CUDA 13",
+  "git_status": "工作目录没有Git仓库；版本以逐文件历史SHA256为准"
+}

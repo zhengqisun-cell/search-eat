@@ -1,0 +1,13 @@
+{
+  "pid": 3153721,
+  "pgid": 3153721,
+  "command": [
+    "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+    "-u",
+    "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py"
+  ],
+  "cwd": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat",
+  "started_utc": "2026-10-10T22:59:35Z",
+  "total_runs": 2,
+  "sequential": true
+}

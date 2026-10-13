@@ -1,0 +1,130 @@
+--- /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/regression7-minimal-fix-20261010/workspace/gpu/runtime/planning.py
++++ /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/planning.py
+@@ -203,7 +203,9 @@
+         if planner._push_forecast is not None:
+             final = planner._push_forecast[1].final.get(selected.identifier)
+             if final is not None:
+-                center = (selected.motion_pose[0] if selected.motion_pose is not None else
++                initial = getattr(planner._push_forecast[1], 'initial', None)
++                center = (initial[selected.identifier].center if initial is not None else
++                          selected.motion_pose[0] if selected.motion_pose is not None else
+                           sum(belief_bounds(selected)) / 2.)
+                 result['predicted_motion_m'] = float((final.center - center) @ pose.direction)
+                 if result['predicted_motion_m'] <= 1e-6:
+@@ -761,14 +763,26 @@
+                                 q.copy(), observation.camera_position.copy(), observation.camera_rotation.copy()))
+         self.target_views = self.target_views[-8:]
+ 
+-    def predict_localization_push_gain(self, selected, direction, distance, views, observation, need):
++    def predict_localization_push_gain(self, selected, direction, distance, views, observation, need, *, prediction=None):
+         before = self._localization_gain(views, observation, need)
+         forecast = copy(self)
+         shift = distance * np.asarray(direction)
+-        forecast.obstacles = [replace(item, **{name: getattr(item, name) + shift for name in
+-                              ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
+-                              unclipped_bounds=None) if item.identifier == selected.identifier else replace(item)
+-                              for item in self.obstacles]
++        forecast.obstacles = []
++        for item in self.obstacles:
++            state = None if prediction is None else prediction.get(item.identifier)
++            if state is not None:
++                low, high = belief_bounds(state)
++                # 预测只改变遮挡；minimum/maximum仍是旧的实测证据，不能补齐目标跨度。
++                moved = replace(item, possible_minimum=low.copy(), possible_maximum=high.copy(),
++                                motion_pose=(state.center.copy(), state.rotation.copy(), state.half_size.copy()),
++                                unclipped_bounds=None)
++            elif item.identifier == selected.identifier and prediction is None:
++                moved = replace(item, **{name: getattr(item, name) + shift for name in
++                                ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
++                                unclipped_bounds=None)
++            else:
++                moved = replace(item)
++            forecast.obstacles.append(moved)
+         forecast._truncate_obstacles()
+         return max(0., forecast._localization_gain(views, observation, need) - before)
+ 
+@@ -1195,7 +1209,8 @@
+     def _push_prediction_context(self):
+         """预测依据的信念；准备和启动检查使用同一份定义。"""
+         return (tuple(np.asarray(self.vertices).ravel()),
+-                   tuple(tuple(np.r_[item.identifier, item.possible_minimum, item.possible_maximum,
++                   tuple(tuple(np.r_[item.identifier, item.minimum, item.maximum,
++                                     item.possible_minimum, item.possible_maximum,
+                                      *belief_bounds(item),
+                                      item.height_known, [] if item.motion_pose is None else
+                                      np.concatenate([value.ravel() for value in item.motion_pose])])
+@@ -1403,6 +1418,18 @@
+             if answer['status'] == 'qualified' and time.monotonic() >= search_deadline:
+                 answer['status'] = entry['status'] = 'timed_out'
+                 report['timed_out_jobs'] += 1
++            if localize and answer['status'] == 'qualified':
++                # 名义平移仅作粗筛；有效位移、转动和原有误差包络决定最终定位收益。
++                entry['estimated_localization_gain_m'] = entry['localization_gain_m']
++                prediction = answer.get('forecast')
++                gain = _supported_call(self.predict_localization_push_gain, branch['item'],
++                    branch['direction'], answer.get('predicted_motion_m', job['distance']),
++                    views, observation, need, prediction=None if prediction is None else prediction[1].final)
++                entry.update(localization_gain_m=gain,
++                             net_score_cells=float(self.push_score(gain * self.target.side,
++                                                                  entry['swept_unknown_area_m2'])))
++                if gain <= 1e-9:
++                    answer['status'] = entry['status'] = 'no_localization_improvement'
+             if grasp_clear and answer['status'] == 'qualified':
+                 # 粗筛可用名义平移；实际择优必须使用已经算出的有效障碍位移。
+                 entry['estimated_required_clear_after_m'] = entry['required_clear_after_m']
+--- /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/regression7-minimal-fix-20261010/workspace/gpu/runtime/belief_motion.py
++++ /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/belief_motion.py
+@@ -39,6 +39,7 @@
+     maximums: dict
+     final: dict
+     object_contacts: frozenset = frozenset()
++    initial: dict | None = None  # 名义实体初态；可能范围的中点不是接触模型中心。
+ 
+     def bounds(self, first, last):
+         left = max(0, int(np.searchsorted(self.fractions, first, side="right")) - 1)
+@@ -175,6 +176,15 @@
+                 b[2] = max(b[2], .75)  # 只作静态高柱体，不能冒充已知物高。
+             center, rotation, half = (a + b) / 2., np.eye(3), (b - a) / 2.
+             previous = getattr(item, "motion_pose", None)
++            if known and previous is None and item.identifier != target_id:
++                measured_a = np.asarray(item.minimum, dtype=float)
++                measured_b = np.asarray(item.maximum, dtype=float)
++                # 阴影外包是可能占用，不是已知实体尺寸。较完整的实测水平外包
++                # 只用于名义接触模型；未见部分仍完整留在下面的上下界误差中。
++                # 薄侧面不足以建立水平盒子，继续使用原保守外包。
++                if np.all(measured_b[:2] - measured_a[:2] > 2. * position_error):
++                    center[:2] = (measured_a[:2] + measured_b[:2]) / 2.
++                    half[:2] = (measured_b[:2] - measured_a[:2]) / 2.
+             if item.identifier == target_id:
+                 previous = target.center, target.rotation, np.full(3, target.side / 2.)
+             if previous is not None and known:
+@@ -264,11 +274,18 @@
+             moved += np.linalg.norm(half[:2]) * abs(np.arctan2(relative[1, 0], relative[0, 0]))
+             scale = min(1., moved / .002)
+             error = np.full(3, self.position_error * scale)
+-            error[:2] += np.linalg.norm(half[:2]) * self.angle_error * scale
++            source_low, source_high = self.initial_error[identifier]
++            radius = np.linalg.norm(half[:2] + np.maximum(source_low[:2], source_high[:2]))
++            error[:2] += radius * self.angle_error * scale
+             error[2] = 0.
++            # 未见形状随实体转动，既保留原世界轴误差，也包住转动后的余量。
++            turn = rotation @ self.initial_rotation[identifier].T
++            positive, negative = np.maximum(turn, 0.), np.maximum(-turn, 0.)
++            source_low, source_high = (np.maximum(source_low, positive @ source_low + negative @ source_high),
++                                       np.maximum(source_high, positive @ source_high + negative @ source_low))
+             # 已有上下界误差分别保留；固定竖直余量也只计一次。
+             lower_error, upper_error = (np.maximum(value, [0., 0., .0001]) + error
+-                                        for value in self.initial_error[identifier])
++                                        for value in (source_low, source_high))
+             a, b = center - extent, center + extent
+             swept_a, swept_b = self.swept[identifier]
+             measurement_valid = bool(reference is not None and
+@@ -347,7 +364,7 @@
+             minimums[identifier] = np.array([value[0] for value in bounds])
+             maximums[identifier] = np.array([value[1] for value in bounds])
+         check_planning_deadline(deadline)
+-        return MotionForecast(np.asarray(fractions), minimums, maximums, self.state(), object_contacts)
++        return MotionForecast(np.asarray(fractions), minimums, maximums, self.state(), object_contacts, states[0])
+ 
+     def advance(self, joints, timestamp, *, velocity=None, control=None):
+         q, now = np.asarray(joints, dtype=float), float(timestamp)

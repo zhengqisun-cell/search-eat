@@ -1,0 +1,96 @@
+{
+  "case": "three",
+  "label": "two-high-20 | random-07-blue",
+  "source_sha256": {
+    "observation.py": "7e27a5cd9a4140ac6b9f220eba7585861e07883f54c1aa003c6533d3f2ab714c",
+    "planning.py": "f94fdc97bd28251c3cc82a5ee11ae87b1b349f4b4183a2c393b74a23a7c3d2dc",
+    "simulation.py": "5d97b9e6339f55d71c72a6e753c37cecbc9e4f4a2dcadb8a8abca30a5d2fbb25",
+    "belief_motion.py": "25bb3118e10c3d3c2bab3622cdd1cb9148ca537e8ae4df9ed0a73f08978f0022",
+    "test_platform_scan.py": "88b3aa672913bcf98b32a3c2d25f16f3b85d116bbdfa9737a3f75669efb37c03"
+  },
+  "interface": [
+    "pose",
+    "end",
+    "target"
+  ],
+  "target_side_m": 0.018,
+  "target_rgb": [
+    0.95,
+    0.05,
+    0.05
+  ],
+  "target_position_is_test_setup_only": true,
+  "platform_top_m": 0.025,
+  "platform_rgb": [
+    0.6,
+    0.55,
+    0.43
+  ],
+  "push_weights": [
+    1.0,
+    2.5
+  ],
+  "maximum_push_unknown_area_m2": 0.0015,
+  "live_video_rendering": false,
+  "raw_point_clouds_archived": false,
+  "privileged_inputs": [
+    "visible_surface_intrinsic_rgb"
+  ],
+  "geometry_source": "camera_depth_and_extrinsics",
+  "entity_identity_source": "planner_association",
+  "grasp_force_limit_persistent_while_held": true,
+  "grasp_acceptance_rule": {
+    "minimum_target_bottom_height_m": 0.01,
+    "hold_seconds": 1.0,
+    "maximum_position_change_m": 0.002
+  },
+  "motion_prediction": {
+    "environment_source": "camera_beliefs",
+    "feedback": [
+      "joints",
+      "joint_velocity",
+      "joint_control",
+      "timestamp"
+    ],
+    "mass_prior_kg": 0.1,
+    "sliding_friction_prior": 0.8,
+    "position_error_m": 0.002,
+    "angle_error_degrees": 2.0,
+    "prediction_confirms_free_grid": false
+  },
+  "case_id": "two-high-20/random-07-blue",
+  "scene_seed": 2026100717,
+  "layout": "random-07",
+  "target_behind": "blue",
+  "obstacle_count": 2,
+  "obstacle_dimensions_mm": [
+    [
+      46.0,
+      80.0,
+      140.0
+    ],
+    [
+      46.0,
+      80.0,
+      140.0
+    ]
+  ],
+  "obstacle_xy_m": [
+    [
+      0.1381973727114512,
+      0.08158003290090829
+    ],
+    [
+      0.15705926918891455,
+      -0.19429406146470848
+    ]
+  ],
+  "target_xy_m": [
+    0.1731973727114512,
+    0.08158003290090829
+  ],
+  "scene": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/scenes/two-high-20/random-07-blue/scene.xml",
+  "environment_sha256": "d1d31d3a0a5aa6de1dd623c80e5f23523b79ad7461b502c784dee746a34a41b8",
+  "maximum_task_cpu_cores": 12,
+  "only_scene_change": "none; reconstructed and verified frozen historical environment"
+}

@@ -1,0 +1,52 @@
+{
+  "case_id": "three-high-3/blue",
+  "group": "three-high-3",
+  "run_id": "blue",
+  "layout": "blue",
+  "target_behind": "blue",
+  "scene_seed": null,
+  "wall_seconds": 700.321663544979,
+  "simulation_time": 246.6970000008139,
+  "task_process_wall_seconds": 708.4064657159615,
+  "compute_wall_seconds": 700.3919611349702,
+  "push_count": 4,
+  "completed_push_count": 4,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 102,
+    "hold_seconds": 1.0000000000047748,
+    "minimum_target_bottom_height_mm": 53.329029162488915,
+    "maximum_position_change_mm": 0.03232544633829034
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 2.7755575615628914e-14,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.801950850869296,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/three-high-3/blue/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.015010954048322311,
+    -0.00016710458165813957,
+    -0.00221483063635175
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.3007347353641138,
+    0.3005366829924028,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.015010954048322311
+}

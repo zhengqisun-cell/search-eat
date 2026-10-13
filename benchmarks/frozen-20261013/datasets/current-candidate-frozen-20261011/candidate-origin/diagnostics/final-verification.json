@@ -1,0 +1,136 @@
+{
+  "planned_runs": 2,
+  "audited_runs": 2,
+  "checks": [
+    {
+      "case_id": "two-high-20/random-03-orange",
+      "complete_metrics": true,
+      "full_recorded_checks_passed": true,
+      "monotonic_physics_times": true,
+      "finite_physics_states": true,
+      "full_physics_episode": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        1013,
+        480,
+        640,
+        3
+      ],
+      "target_map_invariants": true,
+      "initial_states_match": {
+        "best": true,
+        "before": true,
+        "previous_fix": true
+      },
+      "safety_acceptance": {
+        "passed": true,
+        "metrics_available": true,
+        "safety_stops": 0,
+        "unexpected_grasp_contacts": [],
+        "maximum_grasp_other_object_motion_mm": 0.0,
+        "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+      },
+      "passed": true
+    },
+    {
+      "case_id": "two-high-20/random-07-blue",
+      "complete_metrics": true,
+      "full_recorded_checks_passed": true,
+      "monotonic_physics_times": true,
+      "finite_physics_states": true,
+      "full_physics_episode": true,
+      "occupancy_saved": true,
+      "rgb_shape": [
+        2143,
+        480,
+        640,
+        3
+      ],
+      "target_map_invariants": true,
+      "initial_states_match": {
+        "best": true,
+        "before": true,
+        "previous_fix": true
+      },
+      "safety_acceptance": {
+        "passed": true,
+        "metrics_available": true,
+        "safety_stops": 0,
+        "unexpected_grasp_contacts": [],
+        "maximum_grasp_other_object_motion_mm": 1.3877787807814457e-14,
+        "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+      },
+      "passed": true
+    }
+  ],
+  "changed_current_frozen_inputs": [],
+  "changed_previous_122_inputs": [],
+  "all_checks_passed": true,
+  "verified_utc": "2026-10-10T23:44:07Z",
+  "live_runtime_modified": false,
+  "full_task_retries": 0,
+  "excluded_validation_attempts": {
+    "startup-failed-01": {
+      "actual_tasks_started": 0,
+      "algorithm_results_counted": 0,
+      "reason": "Missing PYTHONPATH for isolated Warp; run_gpu failed before GPU service or simulation",
+      "preserved": true
+    },
+    "validation-interrupted-02": {
+      "actual_tasks_started": 1,
+      "complete_algorithm_results": 0,
+      "partial_validation": true,
+      "reason": "Zero-action boundary found predicted target extent replacing measured localization evidence",
+      "zero_action_spurious_gain_m": 0.0028,
+      "identities": [
+        {
+          "pid": 3155560,
+          "command": [
+            "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+            "-u",
+            "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py"
+          ]
+        },
+        {
+          "pid": 3155561,
+          "command": [
+            "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+            "-u",
+            "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py",
+            "--one",
+            "two-high-20/random-03-orange"
+          ]
+        }
+      ],
+      "owned_descendants": [
+        3155560,
+        3155561,
+        3155564,
+        3155565,
+        3155656,
+        3155659,
+        3155660,
+        3155661,
+        3155662,
+        3155663,
+        3155664,
+        3155665,
+        3155666,
+        3155667,
+        3155668
+      ],
+      "not_counted_as_full_task_outcome": true,
+      "captured_utc": "2026-10-10T23:09:13Z"
+    },
+    "validation-interrupted-01": {
+      "actual_tasks_started": 1,
+      "complete_algorithm_results": 0,
+      "partial_validation": true,
+      "reason": "Supplement nominal-center displacement handoff before complete paired retest",
+      "push_event_logged": false,
+      "original_frozen_candidate_preserved": true,
+      "not_counted_as_full_task_outcome": true
+    }
+  },
+  "truth_is_evaluation_only": true
+}

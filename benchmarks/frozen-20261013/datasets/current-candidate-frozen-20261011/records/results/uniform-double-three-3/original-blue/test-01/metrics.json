@@ -1,0 +1,52 @@
+{
+  "case_id": "uniform-double-three-3/original-blue",
+  "group": "uniform-double-three-3",
+  "run_id": "original-blue",
+  "layout": "original",
+  "target_behind": "blue",
+  "scene_seed": null,
+  "wall_seconds": 1624.42067910498,
+  "simulation_time": 312.44899999952344,
+  "task_process_wall_seconds": 1634.3541165190982,
+  "compute_wall_seconds": 1624.5750245670788,
+  "push_count": 5,
+  "completed_push_count": 5,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 93,
+    "hold_seconds": 1.0009999999763295,
+    "minimum_target_bottom_height_mm": 53.331792381598525,
+    "maximum_position_change_mm": 0.00888418309428559
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 1.3877787807814457e-14,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.7929295461845787,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/uniform-double-three-3/original-blue/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.003678747701185703,
+    0.020337955250096518,
+    0.021738008699020983
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30062948980276455,
+    0.30118627734412184,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.021738008699020983
+}

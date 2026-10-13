@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.00047372030431702683,
+    0.0016970923807646532,
+    0.0012558245382973676
+  ],
+  "target_error_3d_mm": 0.0021637071767134875,
+  "target_max_axis_error_mm": 0.0016970923807646532,
+  "target_uncertainty_xyz_mm": [
+    0.30052497727948996,
+    0.3001570951492415,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.2671291605503528,
+    -0.1744042712547582,
+    0.03399937572128241
+  ],
+  "target_belief_center_m": [
+    0.2671286868300485,
+    -0.17440257416237742,
+    0.034000631545820705
+  ],
+  "layout": "random-08",
+  "target_behind": "orange",
+  "scene_seed": 2026100718,
+  "wall_seconds": 234.479310308001,
+  "simulation_time": 106.30000000014351,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "incomplete",
+  "reason": "没有安全且有正观察收益的补观测推动方案；本轮已尝试2次规划",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9084924508038225,
+  "source_unchanged": true
+}

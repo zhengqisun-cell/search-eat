@@ -1,0 +1,81 @@
+--- experiments/regression7-minimal-fix-20261010/workspace/gpu/runtime/planning.py
++++ experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/planning.py
+@@ -761,14 +761,26 @@
+                                 q.copy(), observation.camera_position.copy(), observation.camera_rotation.copy()))
+         self.target_views = self.target_views[-8:]
+ 
+-    def predict_localization_push_gain(self, selected, direction, distance, views, observation, need):
++    def predict_localization_push_gain(self, selected, direction, distance, views, observation, need, *, prediction=None):
+         before = self._localization_gain(views, observation, need)
+         forecast = copy(self)
+         shift = distance * np.asarray(direction)
+-        forecast.obstacles = [replace(item, **{name: getattr(item, name) + shift for name in
+-                              ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
+-                              unclipped_bounds=None) if item.identifier == selected.identifier else replace(item)
+-                              for item in self.obstacles]
++        forecast.obstacles = []
++        for item in self.obstacles:
++            state = None if prediction is None else prediction.get(item.identifier)
++            if state is not None:
++                low, high = belief_bounds(state)
++                moved = replace(item, minimum=state.minimum.copy(), maximum=state.maximum.copy(),
++                                possible_minimum=low.copy(), possible_maximum=high.copy(),
++                                motion_pose=(state.center.copy(), state.rotation.copy(), state.half_size.copy()),
++                                unclipped_bounds=None)
++            elif item.identifier == selected.identifier and prediction is None:
++                moved = replace(item, **{name: getattr(item, name) + shift for name in
++                                ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
++                                unclipped_bounds=None)
++            else:
++                moved = replace(item)
++            forecast.obstacles.append(moved)
+         forecast._truncate_obstacles()
+         return max(0., forecast._localization_gain(views, observation, need) - before)
+ 
+@@ -1195,7 +1207,8 @@
+     def _push_prediction_context(self):
+         """预测依据的信念；准备和启动检查使用同一份定义。"""
+         return (tuple(np.asarray(self.vertices).ravel()),
+-                   tuple(tuple(np.r_[item.identifier, item.possible_minimum, item.possible_maximum,
++                   tuple(tuple(np.r_[item.identifier, item.minimum, item.maximum,
++                                     item.possible_minimum, item.possible_maximum,
+                                      *belief_bounds(item),
+                                      item.height_known, [] if item.motion_pose is None else
+                                      np.concatenate([value.ravel() for value in item.motion_pose])])
+@@ -1403,6 +1416,18 @@
+             if answer['status'] == 'qualified' and time.monotonic() >= search_deadline:
+                 answer['status'] = entry['status'] = 'timed_out'
+                 report['timed_out_jobs'] += 1
++            if localize and answer['status'] == 'qualified':
++                # 名义平移仅作粗筛；有效位移、转动和原有误差包络决定最终定位收益。
++                entry['estimated_localization_gain_m'] = entry['localization_gain_m']
++                prediction = answer.get('forecast')
++                gain = _supported_call(self.predict_localization_push_gain, branch['item'],
++                    branch['direction'], answer.get('predicted_motion_m', job['distance']),
++                    views, observation, need, prediction=None if prediction is None else prediction[1].final)
++                entry.update(localization_gain_m=gain,
++                             net_score_cells=float(self.push_score(gain * self.target.side,
++                                                                  entry['swept_unknown_area_m2'])))
++                if gain <= 1e-9:
++                    answer['status'] = entry['status'] = 'no_localization_improvement'
+             if grasp_clear and answer['status'] == 'qualified':
+                 # 粗筛可用名义平移；实际择优必须使用已经算出的有效障碍位移。
+                 entry['estimated_required_clear_after_m'] = entry['required_clear_after_m']
+--- experiments/regression7-minimal-fix-20261010/workspace/gpu/runtime/belief_motion.py
++++ experiments/remaining2-targeted-fix-20261010/workspace/gpu/runtime/belief_motion.py
+@@ -175,6 +175,15 @@
+                 b[2] = max(b[2], .75)  # 只作静态高柱体，不能冒充已知物高。
+             center, rotation, half = (a + b) / 2., np.eye(3), (b - a) / 2.
+             previous = getattr(item, "motion_pose", None)
++            if known and previous is None and item.identifier != target_id:
++                measured_a = np.asarray(item.minimum, dtype=float)
++                measured_b = np.asarray(item.maximum, dtype=float)
++                # 阴影外包是可能占用，不是已知实体尺寸。较完整的实测水平外包
++                # 只用于名义接触模型；未见部分仍完整留在下面的上下界误差中。
++                # 薄侧面不足以建立水平盒子，继续使用原保守外包。
++                if np.all(measured_b[:2] - measured_a[:2] > 2. * position_error):
++                    center[:2] = (measured_a[:2] + measured_b[:2]) / 2.
++                    half[:2] = (measured_b[:2] - measured_a[:2]) / 2.
+             if item.identifier == target_id:
+                 previous = target.center, target.rotation, np.full(3, target.side / 2.)
+             if previous is not None and known:

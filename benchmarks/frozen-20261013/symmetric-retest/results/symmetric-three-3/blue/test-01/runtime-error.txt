@@ -1,0 +1,34 @@
+Traceback (most recent call last):
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/planning-fixes-20261004/approach-control-20261005/run_control_trial.py", line 209, in task
+    return original_task(*values, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/arm-motion-switch-20261005/run_mode_trial.py", line 86, in mode_task
+    return original_task(*values, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/run_suite.py", line 168, in task
+    return original_task(*values, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py", line 2606, in run_task
+    post = finish_push_and_rescan(planner, observer, robot, pose, end, selected)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py", line 2685, in finish_push_and_rescan
+    scan = continue_scan(planner, observer, simulation, verbose=verbose)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/grasp-stage-20261003/run_trial.py", line 60, in continuing
+    model = mujoco.MjSpec.from_file(str(CODE / 'scene.xml'))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py", line 2813, in continue_scan
+    motion = simulation.observe(process_frame, route_check)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/diagnostics/reason_trace.py", line 106, in receipt
+    result = original(obj, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py", line 2030, in observe
+    signal = self._sample(on_frame, MotionResult("observing", self.camera_position))
+                                                              ^^^^^^^^^^^^^^^^^^^^
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/workspace/gpu/runtime/simulation.py", line 330, in camera_position
+    @property
+    
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/run_suite.py", line 179, in timeout
+    raise TestWallTimeout('单场计算达到900秒上限')
+TestWallTimeout: 单场计算达到900秒上限

@@ -1,0 +1,1615 @@
+{
+  "all_checks_passed": true,
+  "errors": [],
+  "verified_utc": "2026-10-11T21:44:52Z",
+  "files": 2369,
+  "bytes": 8623872004,
+  "audited_runs": 81,
+  "frozen_inputs": 212,
+  "source_and_config_files": 57,
+  "counts": {
+    "localization": 63,
+    "grasp": 44,
+    "safety": 80,
+    "joint": 43,
+    "safe_grasp": 44,
+    "timeout": 9
+  },
+  "checks": [
+    {
+      "case_id": "other-full-scenes/scene-01",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        410,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true,
+        "stability_1": true,
+        "stability_2": true,
+        "stability_3": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-05",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        544,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/original-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1473,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/original-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1033,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/original-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1453,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-1-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2319,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-1-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1033,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_7": true,
+        "stability_1": true,
+        "stability_2": true,
+        "stability_3": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-1-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1181,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_7": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-2-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1158,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-2-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1111,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_7": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-2-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1157,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-3-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2084,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_7": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-3-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1113,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-3-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1026,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-4-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1261,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-4-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        971,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "normal-three-15/random-4-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2414,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-01-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1322,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-01-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1660,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-02-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        3166,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-02-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2708,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-03-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1912,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-03-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1666,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-04-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1333,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-04-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1303,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-05-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2726,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-05-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        992,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-06-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2442,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-06-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2311,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-07-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1792,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-07-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        511,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-08-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1599,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-08-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1598,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-09-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1861,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true,
+        "stability_1": true,
+        "stability_2": true,
+        "stability_3": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-09-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2802,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-10-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1136,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-normal-20/random-10-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1229,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-01-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2463,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-01-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        864,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-02-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2353,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-02-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        504,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-03-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1878,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-03-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2814,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_2": true,
+        "current_candidate_7": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-04-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2447,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_7": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-04-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        3542,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-05-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        186,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-05-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        186,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-06-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        186,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-06-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        186,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-07-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2978,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "historical_best": true,
+        "pre_fix_81": true,
+        "previous_candidate_7": true,
+        "current_candidate_2": true,
+        "current_candidate_7": true,
+        "stability_1": true,
+        "stability_2": true,
+        "stability_3": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-07-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1180,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-08-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2041,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-08-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1603,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-09-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2778,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-09-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2380,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_best": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-10-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1757,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "two-high-20/random-10-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2280,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "symmetric-three-3/blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        609,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "symmetric-three-3/green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1203,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true,
+        "stability_1": true,
+        "stability_2": true,
+        "stability_3": true
+      }
+    },
+    {
+      "case_id": "symmetric-three-3/orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1090,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "three-high-3/blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2515,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "three-high-3/green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        3425,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "three-high-3/orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        891,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "uniform-double-three-3/original-blue",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        3174,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "uniform-double-three-3/original-green",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1207,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "uniform-double-three-3/original-orange",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        905,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-06",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2329,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-07",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1968,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-09",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2902,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-10",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2471,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-11",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2107,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-12",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        2290,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-13",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1010,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-16",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        440,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-17",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        1054,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-02",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        235,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-03",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        410,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-04",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        235,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-08",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        235,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-14",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        235,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    },
+    {
+      "case_id": "other-full-scenes/scene-15",
+      "passed": true,
+      "monotonic_physics": true,
+      "finite_physics": true,
+      "full_episode": true,
+      "occupancy_saved": true,
+      "recording_zip_crc": true,
+      "rgb_shape": [
+        235,
+        480,
+        640,
+        3
+      ],
+      "frozen_initial_pairing": {
+        "historical_reference": true,
+        "pre_fix_81": true
+      }
+    }
+  ],
+  "original_files_rechecked": false,
+  "no_simulations_started": true,
+  "no_algorithm_files_changed": true
+}

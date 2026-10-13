@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "inherited_tests": 97,
+  "targeted_tests": 11,
+  "gpu_service": {
+    "ready": true,
+    "source": "isolated repaired candidate",
+    "initialization_seconds": 0.32651924598030746,
+    "robot_config": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/workspace/gpu/so101.xrdf"
+  },
+  "modified_algorithms": [
+    "planning.py",
+    "belief_motion.py"
+  ],
+  "unchanged_execution_safety_and_acceptance": true,
+  "previous_122_frozen_inputs_unchanged": true,
+  "frozen_input_count": 119,
+  "truth_is_evaluation_only": true,
+  "scope": "targeted model and localization repairs, two full frozen scenes",
+  "limitations": [
+    "实测水平外包仅是名义模型，未见部分保持为占用误差，不宣称完整形状已被确认。",
+    "单次异步复测不能作为随机稳健性统计。"
+  ],
+  "created_utc": "2026-10-10T22:59:31Z",
+  "nominal_displacement_uses_initial_nominal_center": true,
+  "unseen_footprint_margin_rotated_conservatively": true
+}

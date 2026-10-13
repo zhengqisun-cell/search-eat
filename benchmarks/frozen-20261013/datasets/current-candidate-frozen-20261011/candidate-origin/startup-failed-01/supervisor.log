@@ -1,0 +1,8 @@
+START_CASE two-high-20/random-03-orange
+FINISH_CASE {"case_id": "two-high-20/random-03-orange", "group": "two-high-20", "run_id": "random-03-orange", "exit_code": 1, "metrics_complete": false, "task_process_wall_seconds": 0.31548594404011965, "status": "test_process_error", "grasp_success": false, "reason": "缺少指标；保留原始日志，停止队列检查"}
+Traceback (most recent call last):
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py", line 380, in <module>
+    suite()
+  File "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py", line 364, in suite
+    raise RuntimeError(f'测试启动、归档或验证异常：{row["case_id"]}')
+RuntimeError: 测试启动、归档或验证异常：two-high-20/random-03-orange

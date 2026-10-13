@@ -1,0 +1,46 @@
+{
+  "actual_tasks_started": 1,
+  "complete_algorithm_results": 0,
+  "partial_validation": true,
+  "reason": "Zero-action boundary found predicted target extent replacing measured localization evidence",
+  "zero_action_spurious_gain_m": 0.0028,
+  "identities": [
+    {
+      "pid": 3155560,
+      "command": [
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+        "-u",
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py"
+      ]
+    },
+    {
+      "pid": 3155561,
+      "command": [
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/.venv/bin/python",
+        "-u",
+        "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/remaining2-targeted-fix-20261010/run_suite.py",
+        "--one",
+        "two-high-20/random-03-orange"
+      ]
+    }
+  ],
+  "owned_descendants": [
+    3155560,
+    3155561,
+    3155564,
+    3155565,
+    3155656,
+    3155659,
+    3155660,
+    3155661,
+    3155662,
+    3155663,
+    3155664,
+    3155665,
+    3155666,
+    3155667,
+    3155668
+  ],
+  "not_counted_as_full_task_outcome": true,
+  "captured_utc": "2026-10-10T23:09:13Z"
+}

@@ -1,0 +1,57 @@
+{
+  "case_id": "symmetric-three-3/green",
+  "group": "symmetric-three-3",
+  "run_id": "green",
+  "layout": "green",
+  "target_behind": "green",
+  "scene_seed": null,
+  "wall_seconds": 693.4461822239682,
+  "simulation_time": 217.03400000067225,
+  "task_process_wall_seconds": 700.4490273399279,
+  "compute_wall_seconds": 693.5583917149343,
+  "push_count": 3,
+  "completed_push_count": 3,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 102,
+    "hold_seconds": 1.0000000000047748,
+    "minimum_target_bottom_height_mm": 52.66889197350944,
+    "maximum_position_change_mm": 0.24316333174090893
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "operation_success": true,
+  "reason_trace": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01-reason-trace.jsonl",
+  "diagnostic_errors": [],
+  "diagnostic_overhead_seconds_upper_bound": 0.2811672131065279,
+  "first_target_seen_simulation_time": 27.60000000001075,
+  "occupancy_coverage": 0.9272011434018214,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-symmetric-reason-retest-20261013/results/symmetric-three-3/green/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.11428599764479186,
+    -0.031274152026666835,
+    0.00047166836096568243
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.30086482866482916,
+    0.3010481543854055,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.11428599764479186
+}

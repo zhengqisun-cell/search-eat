@@ -1,0 +1,52 @@
+{
+  "case_id": "normal-three-15/random-2-orange",
+  "group": "normal-three-15",
+  "run_id": "random-2-orange",
+  "layout": "random-2",
+  "target_behind": "orange",
+  "scene_seed": 2026100702,
+  "wall_seconds": 291.634057152085,
+  "simulation_time": 111.09900000016643,
+  "task_process_wall_seconds": 295.12620149203576,
+  "compute_wall_seconds": 291.7140416040784,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": true,
+  "reported_grasp_success": true,
+  "physical_grasp_acceptance": {
+    "passed": true,
+    "samples": 102,
+    "hold_seconds": 1.0000000000047748,
+    "minimum_target_bottom_height_mm": 54.679985352031245,
+    "maximum_position_change_mm": 0.47897189327151746
+  },
+  "status": "grasp_executed",
+  "reason": "目标已提起并稳定保持一秒",
+  "safety_stops": 0,
+  "safety_acceptance": {
+    "passed": true,
+    "metrics_available": true,
+    "safety_stops": 0,
+    "unexpected_grasp_contacts": [],
+    "maximum_grasp_other_object_motion_mm": 6.938893903907228e-15,
+    "rule": "existing collision guards; zero safety stops; allowed pad/target grasp contacts; other-object motion reported separately without adding a threshold"
+  },
+  "occupancy_coverage": 0.9699089616736748,
+  "timed_out": false,
+  "source_unchanged": true,
+  "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-all-scenes-20261011/results/normal-three-15/random-2-orange/test-01",
+  "verification_passed": true,
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    -0.0033823012733358304,
+    -0.12914965504984277,
+    -0.4801451273998142
+  ],
+  "target_uncertainty_xyz_mm": [
+    0.3006694900360846,
+    0.300885128984442,
+    0.3
+  ],
+  "target_max_axis_error_mm": 0.4801451273998142
+}

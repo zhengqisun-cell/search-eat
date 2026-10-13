@@ -1,0 +1,40 @@
+{
+  "target_belief_present": true,
+  "target_position_confirmed": true,
+  "target_error_xyz_mm": [
+    0.00013885236532784617,
+    0.0004946832803942591,
+    0.0007311000880458329
+  ],
+  "target_error_3d_mm": 0.0008935876375596227,
+  "target_max_axis_error_mm": 0.0007311000880458329,
+  "target_uncertainty_xyz_mm": [
+    0.30058475183215866,
+    0.300634249671139,
+    0.3
+  ],
+  "target_truth_center_m": [
+    0.15795580309487892,
+    -0.1992514511483678,
+    0.03399937572128241
+  ],
+  "target_belief_center_m": [
+    0.15795594194724424,
+    -0.1992509564650874,
+    0.03400010682137045
+  ],
+  "layout": "random-01",
+  "target_behind": "orange",
+  "scene_seed": 2026100711,
+  "wall_seconds": 220.96687403903343,
+  "simulation_time": 83.40000000003417,
+  "push_count": 1,
+  "completed_push_count": 1,
+  "grasp_success": false,
+  "grasp_physical_acceptance": false,
+  "status": "incomplete",
+  "reason": "目标已确认，但没有安全且能改善受阻抓取路线的清障方案；本轮已尝试2次规划",
+  "safety_stops": 0,
+  "occupancy_coverage": 0.9196269278305615,
+  "source_unchanged": true
+}
