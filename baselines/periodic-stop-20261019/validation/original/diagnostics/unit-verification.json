@@ -1,0 +1,9 @@
+{
+  "all_checks_passed": true,
+  "original_tests_collected": 245,
+  "original_tests_passed": 205,
+  "original_tests_skipped": 40,
+  "targeted_tests_passed": 20,
+  "global_unit_physics_step_count": null,
+  "full_scene_runs_started_before_launch": 0
+}

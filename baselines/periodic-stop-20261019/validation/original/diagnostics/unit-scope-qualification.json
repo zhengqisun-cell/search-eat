@@ -1,0 +1,6 @@
+{
+  "global_unit_mj_step_count": null,
+  "original_component_suite_globally_instrumented": false,
+  "prelaunch_full_scene_episodes": 0,
+  "note": "The compile-only initial-state checks have data.time=0; original unit component physics steps were not globally counted."
+}

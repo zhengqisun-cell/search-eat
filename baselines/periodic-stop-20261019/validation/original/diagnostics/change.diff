@@ -1,0 +1,265 @@
+--- /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/runtime/planning.py
++++ /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/target-size-stop-periodic-20261019/workspace/gpu/runtime/planning.py
+@@ -704,6 +704,116 @@
+         return dict(met=bool(np.all(errors <= need.required_error_m)), position_error_xyz=errors.tolist(),
+                     improvement_m=float(np.maximum(np.asarray(need.position_error_xyz) - need.required_error_m, 0.).sum()
+                                         - np.maximum(errors - need.required_error_m, 0.).sum()))
++
++    def assess_target_search_stop(self):
++        """只读形状排除：未知格保守扩张后，以可内含圆半径上界判定。
++
++        18mm立方体任意朝向的投影都包含半径9mm的圆。只有每个
++        保守未知连通片连这一必要条件都不满足时，才返回 excluded。
++        这是一项基于已有观察证据的搜索停止收据，不是碰撞许可。
++        """
++        from scipy.ndimage import binary_dilation, distance_transform_edt
++        from observation import TARGET_RGB
++
++        answer = dict(status='inconclusive', reason='', target_side_m=.018,
++                      evidence='accumulated_observed_target_exclusion',
++                      requires_current_safe_pose=True)
++        def blocked(reason):
++            answer['reason'] = reason
++            return answer
++        if self.target is not None or getattr(self, 'target_held', False) or self.target_candidates:
++            return blocked('target_belief_or_candidate_present')
++        if self._motion_world is not None:
++            return blocked('physical_motion_prediction_active')
++        if self.phase not in ('surface', 'next'):
++            return blocked('closed_surface_scan_not_established')
++        if self.grid is None or self.plane is None or len(self.vertices) < 3 or self._target_cells is None:
++            return blocked('closed_map_or_target_evidence_unavailable')
++        red = np.asarray(TARGET_RGB, dtype=float)
++        red = (red - red.min()) / (red.max() - red.min())
++        for item in self.obstacles:
++            if item.uncertain:
++                return blocked('unresolved_obstacle_belief')
++            color = np.asarray(item.color, dtype=float)
++            if color.shape != (3,) or not np.all(np.isfinite(color)):
++                return blocked('invalid_entity_color_evidence')
++            if np.linalg.norm(color - red) < self.config.color_tolerance:
++                return blocked('target_color_fragment_present')
++        grid = self.grid
++        cells = np.asarray(self._target_cells)
++        lookup, axes = np.asarray(grid._lookup), np.asarray(grid.axes)
++        corners, areas = np.asarray(grid.corners), np.asarray(grid.areas)
++        origin = np.asarray(grid.origin)
++        resolution = float(grid.resolution)
++        if (cells.ndim != 1 or not len(cells) or not np.issubdtype(cells.dtype, np.integer)
++                or np.any((cells < -1) | (cells > 1))):
++            return blocked('invalid_target_grid_states')
++        if np.any(cells == 1):
++            return blocked('positive_target_cell_present')
++        if (lookup.ndim != 2 or not np.issubdtype(lookup.dtype, np.integer)
++                or tuple(lookup.shape) != tuple(grid.shape) or np.any(lookup < -1)
++                or not np.array_equal(np.sort(lookup[lookup >= 0]), np.arange(len(cells)))
++                or axes.shape != (2, 3) or origin.shape != (3,)
++                or corners.ndim != 3 or corners.shape[0] != len(cells) or corners.shape[-1] != 3
++                or corners.shape[1] < 3 or areas.shape != cells.shape
++                or not np.isfinite(resolution) or resolution <= 0
++                or not all(np.all(np.isfinite(a)) for a in (axes, origin, corners, areas))
++                or np.any(areas <= 0) or np.any(areas > resolution ** 2 + 1e-12)
++                or not np.allclose(axes @ axes.T, np.eye(2), atol=1e-9, rtol=0)):
++            return blocked('invalid_or_nonrectangular_grid_geometry')
++        rows, columns = np.nonzero(lookup >= 0)
++        ids = lookup[rows, columns]
++        projected = (corners[ids] - origin) @ axes.T
++        low = np.column_stack((columns, rows)) * resolution
++        if (np.any(projected < low[:, None] - 1e-9)
++                or np.any(projected > low[:, None] + resolution + 1e-9)):
++            return blocked('cell_geometry_outside_conservative_lattice')
++        mask = np.zeros(lookup.shape, dtype=bool)
++        mask[rows, columns] = cells[ids] < 0
++        margin = float(self.config.plane_tolerance)
++        if not np.isfinite(margin) or margin <= 0:
++            return blocked('invalid_observation_margin')
++        halo = int(np.ceil(margin / resolution))
++        expanded = np.pad(mask, halo + 1)
++        if mask.any():
++            expanded = binary_dilation(expanded, structure=np.ones((3, 3), bool), iterations=halo)
++        # Every 18mm cube projection contains a radius-9mm disk, for every yaw.
++        # EDT is measured between pixel centers. Adding half a pixel diagonal
++        # bounds any continuous point inside its whole (possibly clipped) cell.
++        # The mask and its 2mm halo overapproximate the physical unknown region.
++        upper = ((float(distance_transform_edt(expanded).max()) + np.sqrt(2) / 2) * resolution
++                 if mask.any() else 0.)
++        excluded = bool(upper < answer['target_side_m'] / 2 - 1e-12)
++        answer.update(status='excluded' if excluded else 'possible',
++            reason='unknown_regions_cannot_fit_target' if excluded else 'unknown_region_may_fit_target',
++            raw_unknown_cells=int(mask.sum()), conservative_unknown_cells=int(expanded.sum()),
++            unknown_margin_m=margin, dilation_cells=halo,
++            inscribed_radius_upper_bound_m=float(upper), required_inscribed_radius_m=answer['target_side_m'] / 2,
++            shape_test='continuous_inradius_upper_bound_after_conservative_dilation',
++            search_map_sha256=hashlib.sha256(cells.tobytes()).hexdigest(),
++            cell_resolution_m=resolution)
++        return answer
++
++    def check_target_search_stop(self, timestamp, *, force=False):
++        """每模拟秒检查一次形状；只申请原扫描退出，不提交任务成功。"""
++        stamp = float(timestamp)
++        if not np.isfinite(stamp):
++            return None
++        previous = getattr(self, '_search_stop_checked_at', -np.inf)
++        if not force and stamp < previous + 1. - 1e-8:
++            return None
++        self._search_stop_checked_at = stamp
++        proof = self.assess_target_search_stop()
++        proof['simulation_time'] = stamp
++        if not hasattr(self, 'search_stop_assessments'):
++            self.search_stop_assessments = []
++        self.search_stop_assessments.append(proof)
++        if self.phase == 'surface':
++            if proof['status'] == 'excluded':
++                self._surface_exit_token = 'target_search_exhausted'
++            elif self._surface_exit_token == 'target_search_exhausted':
++                self._surface_exit_token = ''
++        return proof
+ 
+     def _localization_gain(self, views, observation, need):
+         """前向可见的目标面能补哪些缺证轴；只作排序，不确认未知格或几何。"""
+@@ -2658,6 +2768,7 @@
+         if not reason:
+             return
+         descriptions = {
++            "target_search_exhausted": "累计目标搜索图的剩余未知形状容纳不下18毫米目标，申请安全结束搜索",
+             "coverage_99_reached": "台面已知覆盖率达到 99%，栅格观察结束",
+             "surface_idle_timeout": (f"连续 {self.config.surface_no_gain_seconds:g} 秒无新增实测栅格，"
+                                      "剩余未知区域留给下一阶段"),
+--- /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/gpu-push-candidates-20261006/runtime/simulation.py
++++ /home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/target-size-stop-periodic-20261019/workspace/gpu/runtime/simulation.py
+@@ -2361,6 +2361,7 @@
+            for value, minimum in ((max_pushes, 0), (max_planning_attempts, 1))):
+         raise ValueError("每障碍推动额度需为非负整数，每轮规划额度需为正整数")
+     planner = PlatformScan(config, push_weights=push_weights)
++    planner._periodic_search_stop_enabled = True  # Searching task only; a standalone platform scan is unchanged.
+     observer = Observation(config)
+     robot = Simulation(scene, capture_interval=config.capture_interval, obstacle_margin=config.obstacle_margin,
+                             arm_motion=arm_motion)
+@@ -2374,16 +2375,71 @@
+     def event(stage, **payload):
+         if on_event is not None:
+             on_event(stage, payload)
++    def search_check(timestamp, *, force=False):
++        method = getattr(planner, 'check_target_search_stop', None)
++        return method(timestamp, force=force) if callable(method) else None
++    def consistent_plane(seen):
++        return (planner.plane is not None and seen.plane is not None
++                and abs((seen.plane.origin - planner.plane.origin) @ planner.plane.normal) <= config.join_tolerance
++                and seen.plane.normal @ planner.plane.normal >= np.cos(np.deg2rad(5)))
++    def finish_search_stop():
++        # Geometry may request an interruption during scanning/approach. Only
++        # this fresh, contact-free, original-guard receipt commits task exit.
++        if robot.safety_stops:
++            return False
++        proof = search_check(float(robot.data.time), force=True)
++        if proof is None or proof['status'] != 'excluded':
++            return False
++        fresh = {}
++        def refresh(frame, motion):
++            seen = observer.update(frame, planner.plane, planner.grid, planner.obstacles)
++            fresh['observation'] = seen
++            if consistent_plane(seen):
++                planner.apply_grid(seen)
++                planner.remember_target_view(seen, motion.joints)
++                fresh['valid'] = True
++        robot._sample(refresh, MotionResult('observing', robot.camera_position), force=True)
++        if not fresh.get('valid'):
++            return False
++        proof = search_check(float(robot.data.time), force=True)
++        if proof is None or proof['status'] != 'excluded':
++            return False
++        age = float(robot.data.time) - float(fresh['observation'].timestamp)
++        proof['observation_age_seconds'] = age
++        if not -1e-8 <= age <= config.capture_interval + 1e-8:
++            proof.update(status='inconclusive', reason='current_observation_not_fresh')
++            return False
++        receipt = robot.assess_route(robot.joints, observation_route, start=robot.joints)
++        proof['current_pose_safety_status'] = receipt.status
++        proof['current_pose_safety_reason'] = receipt.reason
++        if receipt.status != 'clear' or robot.safety_stops:
++            proof.update(status='inconclusive', reason='current_pose_not_certified_clear')
++            return False
++        report.update(status='target_search_exhausted',
++            reason='累计目标搜索图的未知区域经保守扩张后仍容纳不下18毫米目标，已按原守卫安全停稳',
++            search_stop=proof)
++        event('target_search_exhausted', assessment=proof)
++        return True
+     def fuse_frame(frame, motion):
+         nonlocal belief_revision
+         seen = observer.update(frame, planner.plane, planner.grid, planner.obstacles)
+         planner.apply_grid(seen)
+         planner.remember_target_view(seen, motion.joints)
+         belief_revision += 1
++        if consistent_plane(seen):
++            proof = search_check(frame.timestamp)
++            if proof is not None and proof['status'] == 'excluded':
++                receipt = robot.assess_route(robot.joints, observation_route, start=robot.joints)
++                proof['request_pose_safety_status'] = receipt.status
++                if receipt.status == 'clear':
++                    return 'complete'  # Existing controller holds for 251 steps, with all original guards.
++        return None
+     def observation_route(low, high, **kw):
+         return observer.check_route(low, high, route_obstacles(planner.obstacles, planner.target), **kw)
+     def observe(frame, motion):
+-        fuse_frame(frame, motion)
++        signal = fuse_frame(frame, motion)
++        if signal:
++            return signal
+         if robot.active_goal is not None:
+             evidence = robot.assess_remaining_route(observation_route)
+             if evidence.status != "clear":
+@@ -2464,11 +2520,15 @@
+                                     "simulation_time": scan.simulation_time, "obstacles": scan.obstacles},
+                       scan_safety_stops=scan.safety_stops)
+         event("assess", scan=report["initial_scan"])
++        if scan.status == "complete" and finish_search_stop():
++            return report
+         if scan.status != "complete":
+             report.update(status="observation_failed", reason=scan.reason)
+             return report
+         add_history(scan)
+         while True:
++            if finish_search_stop():
++                return report
+             command = planner.plan_grasp(robot)
+             if command is None and planner.target_candidates and planner.current_need.purpose not in ('clear_grasp_route', 'plan_grasp'):
+                 observation, command, assessed_at = supplement()
+@@ -2558,6 +2618,8 @@
+             arrival = robot.move_push_start(pose, clearance=lambda q, **kw:
+                                              robot._start_pose_clearance(q, planner.vertices, route_obstacles(planner.obstacles, planner.target), **kw),
+                                              on_frame=fuse_frame)
++            if finish_search_stop():
++                return report
+             if arrival.status == "observation_paused":
+                 context = (tuple(np.round(np.r_[pose.position, pose.rotation.ravel(), end, selected.identifier], 4)),
+                            tuple(np.round(robot.joints, 4)),
+@@ -2578,6 +2640,8 @@
+                 return report
+             # 接近中的新观测已改变预测依据；目标出现不打断当前推动。
+             robot._sample(fuse_frame, arrival, force=True)
++            if finish_search_stop():
++                return report
+             current = next((item for item in planner.obstacles if item.identifier == selected.identifier), None)
+             if current is None:
+                 report.update(status="push_failed", reason="选中障碍已无法对应最新信念")
+@@ -2614,6 +2678,7 @@
+             event("assess", coverage=planner.coverage)
+     finally:
+         robot._motion_observer = None
++        report['search_stop_assessments'] = getattr(planner, 'search_stop_assessments', [])
+         report.update(coverage=planner.coverage, simulation_time=float(robot.data.time), safety_stops=robot.safety_stops,
+                       target_grid=_target_grid_snapshot(planner),
+                       target=None if planner.target is None else planner.target.to_dict(),
+@@ -2721,6 +2786,12 @@
+             observer.fill_target_grid(planner.grid, observed.obstacles, cells)
+         if planner.grid is not None:
+             planner.apply_target_grid(observer.target_cells)
++        # A shape exit is requested on fresh accepted map updates, every simulated
++        # second. The existing select_view/current-route path still certifies exit.
++        checker = getattr(planner, 'check_target_search_stop', None)
++        if (getattr(planner, '_periodic_search_stop_enabled', False)
++                and decision.status not in ("incomplete", "retreat") and callable(checker)):
++            checker(frame.timestamp)
+         if (planner.phase == "surface" and planner.surface_exit_reason
+                 and decision.status not in ("incomplete", "retreat")):
+             current = simulation.assess_route(simulation.joints,

@@ -1,0 +1,97 @@
+{
+  "all_checks_passed": true,
+  "checks": [
+    {
+      "status": "clear",
+      "used_folded": false,
+      "raising": false,
+      "passed": true,
+      "identical_result_and_state": true,
+      "decision_status": "move",
+      "key": "folded",
+      "reason": "移动到已检查的台面扫描视角",
+      "goal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "calls": [
+        "folded",
+        "surface_a",
+        "surface_b"
+      ],
+      "folded_selected": true,
+      "active_key": "folded"
+    },
+    {
+      "status": "clear",
+      "used_folded": true,
+      "raising": false,
+      "passed": true,
+      "identical_result_and_state": true,
+      "decision_status": "move",
+      "key": "surface_a",
+      "reason": "移动到已检查的台面扫描视角",
+      "goal": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "calls": [
+        "surface_a",
+        "surface_b"
+      ],
+      "folded_selected": false,
+      "active_key": "surface_a"
+    },
+    {
+      "status": "blocked",
+      "used_folded": false,
+      "raising": false,
+      "passed": true,
+      "identical_result_and_state": true,
+      "decision_status": "incomplete",
+      "key": null,
+      "reason": "original rejection",
+      "goal": null,
+      "calls": [],
+      "folded_selected": false,
+      "active_key": null
+    },
+    {
+      "status": "clear",
+      "used_folded": false,
+      "raising": true,
+      "passed": true,
+      "identical_result_and_state": true,
+      "exception_identity_preserved": true,
+      "calls": [
+        "folded"
+      ]
+    },
+    {
+      "return_identity_and_argument_identity": true,
+      "passed": true
+    },
+    {
+      "non_owner_call_has_no_diagnostics": true,
+      "passed": true
+    },
+    {
+      "shape_receipt_preserves_return_and_single_original_call": true,
+      "passed": true
+    },
+    {
+      "non_owner_shape_call_has_no_diagnostics": true,
+      "passed": true
+    }
+  ],
+  "physical_simulations_started": 0,
+  "additional_score_guard_or_ik_calls": 0
+}

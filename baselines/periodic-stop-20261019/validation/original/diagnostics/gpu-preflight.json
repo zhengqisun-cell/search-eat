@@ -1,0 +1,7 @@
+{
+  "ready": true,
+  "backend": "cuMotion 1.1.0 CUDA 13",
+  "initialization_seconds": 0.2561462569865398,
+  "environment_geometry_received": false,
+  "simulation_steps": 0
+}

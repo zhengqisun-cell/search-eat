@@ -1,0 +1,100 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="so101_gpu_candidates">
+  <link name="world" />
+  <link name="base" />
+  <joint name="base_fixed" type="fixed">
+    <parent link="world" />
+    <child link="base" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+  <link name="shoulder" />
+  <link name="shoulder_hinge" />
+  <joint name="shoulder_pan" type="revolute">
+    <parent link="base" />
+    <child link="shoulder_hinge" />
+    <origin xyz="0.038835300000000003 -8.9765700000000002e-09 0.062399999999999997" rpy="3.1415926535897927 -6.6613381477509392e-16 -3.1415926535897909" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.9198621771937616" upper="1.9198621771937634" effort="3" velocity="2" />
+  </joint>
+  <joint name="shoulder_body_offset" type="fixed">
+    <parent link="shoulder_hinge" />
+    <child link="shoulder" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="upper_arm" />
+  <link name="upper_arm_hinge" />
+  <joint name="shoulder_lift" type="revolute">
+    <parent link="shoulder" />
+    <child link="upper_arm_hinge" />
+    <origin xyz="-0.030399200000000001 -0.0182778 -0.054199999999999998" rpy="-1.5707963267948966 -1.5707963267948966 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.7453292519943224" upper="1.7453292519943366" effort="3" velocity="2" />
+  </joint>
+  <joint name="upper_arm_body_offset" type="fixed">
+    <parent link="upper_arm_hinge" />
+    <child link="upper_arm" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="lower_arm" />
+  <link name="lower_arm_hinge" />
+  <joint name="elbow_flex" type="revolute">
+    <parent link="upper_arm" />
+    <child link="lower_arm_hinge" />
+    <origin xyz="-0.11257 -0.028000000000000001 1.7376299999999999e-16" rpy="-1.1102230246251565e-16 2.2204460492503131e-16 1.5707963267948966" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.69" upper="1.69" effort="3" velocity="2" />
+  </joint>
+  <joint name="lower_arm_body_offset" type="fixed">
+    <parent link="lower_arm_hinge" />
+    <child link="lower_arm" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="wrist" />
+  <link name="wrist_hinge" />
+  <joint name="wrist_flex" type="revolute">
+    <parent link="lower_arm" />
+    <child link="wrist_hinge" />
+    <origin xyz="-0.13489999999999999 0.0051999999999999998 3.6235500000000001e-17" rpy="2.55351295663786e-15 4.4408920985006262e-16 -1.5707963267948966" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.6580628494556928" upper="1.6580627293335335" effort="3" velocity="2" />
+  </joint>
+  <joint name="wrist_body_offset" type="fixed">
+    <parent link="wrist_hinge" />
+    <child link="wrist" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="gripper" />
+  <link name="gripper_hinge" />
+  <joint name="wrist_roll" type="revolute">
+    <parent link="wrist" />
+    <child link="gripper_hinge" />
+    <origin xyz="5.5511199999999995e-17 -0.061100000000000002 0.018100000000000002" rpy="1.5707963267948966 0.048679514853462003 3.1415926535897931" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.7438472969992493" upper="2.841206309382605" effort="3" velocity="2" />
+  </joint>
+  <joint name="gripper_body_offset" type="fixed">
+    <parent link="gripper_hinge" />
+    <child link="gripper" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="moving_jaw_so101_v1" />
+  <link name="moving_jaw_so101_v1_hinge" />
+  <joint name="gripper" type="revolute">
+    <parent link="gripper" />
+    <child link="moving_jaw_so101_v1_hinge" />
+    <origin xyz="0.020199999999999999 0.018800000000000001 -0.023400000000000001" rpy="1.5707963267948966 -5.2428274610605285e-08 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.17453297762778586" upper="1.7453291995659765" effort="3" velocity="2" />
+  </joint>
+  <joint name="moving_jaw_so101_v1_body_offset" type="fixed">
+    <parent link="moving_jaw_so101_v1_hinge" />
+    <child link="moving_jaw_so101_v1" />
+    <origin xyz="-0 -0 -0" rpy="0 0 0" />
+  </joint>
+  <link name="fixed_finger_push" />
+  <joint name="fixed_finger_push_frame" type="fixed">
+    <parent link="gripper" />
+    <child link="fixed_finger_push" />
+    <origin xyz="-0.018499999999999999 -0.00020000000000000001 -0.078200000000000006" rpy="0 0 0" />
+  </joint>
+</robot>

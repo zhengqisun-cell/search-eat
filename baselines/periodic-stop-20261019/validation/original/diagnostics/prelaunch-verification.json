@@ -1,0 +1,84 @@
+{
+  "all_checks_passed": true,
+  "verified_utc": "2026-10-19T23:02:17Z",
+  "cases": [
+    {
+      "case_id": "no-target/repeat-01",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": false,
+      "simulation_steps": 0,
+      "initial_state_sha256": "6427de4c29ce6896a518a75c047f89a4f536347e703ff3fa3adbca93919615f9"
+    },
+    {
+      "case_id": "no-target/repeat-02",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": false,
+      "simulation_steps": 0,
+      "initial_state_sha256": "6427de4c29ce6896a518a75c047f89a4f536347e703ff3fa3adbca93919615f9"
+    },
+    {
+      "case_id": "no-target/repeat-03",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": false,
+      "simulation_steps": 0,
+      "initial_state_sha256": "6427de4c29ce6896a518a75c047f89a4f536347e703ff3fa3adbca93919615f9"
+    },
+    {
+      "case_id": "target-control/blue",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": true,
+      "simulation_steps": 0,
+      "initial_state_sha256": "86373de165d9277bd0e8840b1df56918327e031f171aec72ca8cb379220ad77c"
+    },
+    {
+      "case_id": "target-control/green",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": true,
+      "simulation_steps": 0,
+      "initial_state_sha256": "cbe1db38d5f5dff3c7e0f925e12449593125c9cb6992505647122a49eae597e1"
+    },
+    {
+      "case_id": "target-control/orange",
+      "initial_state_identical": true,
+      "all_environment_parameters_identical": true,
+      "expected_target_present": true,
+      "simulation_steps": 0,
+      "initial_state_sha256": "2c6dd9b23ce7c58766cc918716bbe8271949d04909ca727980a5f14e39454b23"
+    }
+  ],
+  "baseline_files": 57,
+  "unchanged_files": 55,
+  "changed_files": [
+    "runtime/planning.py",
+    "runtime/simulation.py"
+  ],
+  "frozen_archives": [
+    {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/historical-best-frozen-20261011",
+      "all_checks_passed": true,
+      "errors": [],
+      "files": 1311,
+      "bytes": 3966323709,
+      "prior_full_verification_utc": "2026-10-11T20:09:29Z",
+      "prior_verified_contents_hash_identical": true,
+      "written_to_archive": false
+    },
+    {
+      "archive": "/home/zhengqi-sun/Documents/Codex/2026-09-29/new-chat/experiments/current-candidate-frozen-20261011",
+      "all_checks_passed": true,
+      "errors": [],
+      "files": 2369,
+      "bytes": 8623872004,
+      "prior_full_verification_utc": "2026-10-11T21:44:52Z",
+      "prior_verified_contents_hash_identical": true,
+      "written_to_archive": false
+    }
+  ],
+  "frozen_input_count": 605,
+  "actual_physical_runs_started": 0
+}
