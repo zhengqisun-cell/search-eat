@@ -1,0 +1,205 @@
+[
+ {
+  "perturbation": {},
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 6.505534400733239,
+  "same_entity_hold": 0.7740000000000006,
+  "other_target_contacts": {
+   "platform": 3.5734
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": 0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 579.3063769468154,
+  "same_entity_hold": 0.4170000000000003,
+  "other_target_contacts": {
+   "platform": 8.1706
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": -0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 280.44783096196704,
+  "same_entity_hold": 0.5280000000000004,
+  "other_target_contacts": {
+   "platform": 103.7745
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": 0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 21.291874983585874,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 23.5902
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": -0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 7.744636012863728,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 4.3793
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.0002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 7.945296726059341,
+  "same_entity_hold": 0.43200000000000033,
+  "other_target_contacts": {
+   "platform": 9.196
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.0002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 6.749905132122818,
+  "same_entity_hold": 0.46700000000000036,
+  "other_target_contacts": {
+   "platform": 11.7342
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.015862549509497,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 4.505
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 6.48284903995044,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 4.5859
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.001
+  },
+  "status": "collision",
+  "reason": "夹持保持期间发生非计划接触",
+  "max_force": 41.1067229152588,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 49.434,
+   "moving_finger_col": 0.0142
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 6.6909593700466,
+  "same_entity_hold": 0.7490000000000006,
+  "other_target_contacts": {
+   "platform": 10.9889
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 5.646630325986765,
+  "same_entity_hold": 0.4170000000000003,
+  "other_target_contacts": {
+   "platform": 8.5244
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 7.380596009780472,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 6.4013
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": 2.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 5.994189484548763,
+  "same_entity_hold": 0.8830000000000007,
+  "other_target_contacts": {
+   "platform": 2.4122
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": -2.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 7.507603932446955,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 3.9383
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": 5.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 6.110175141804119,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 4.0424
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": -5.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 4.842110928667292,
+  "same_entity_hold": 0.16600000000000012,
+  "other_target_contacts": {
+   "platform": 1.7543
+  }
+ }
+]

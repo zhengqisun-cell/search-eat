@@ -1,0 +1,909 @@
+{
+ "no-target/repeat-01": {
+  "orig": {
+   "status": "target_search_exhausted",
+   "cpu": 315,
+   "sim": 153.6,
+   "scan_end": 64.6,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 69.6,
+     "obs": 3,
+     "dir": "+Y",
+     "mm": 18,
+     "moved_mm": 17.7,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 116.0,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 153.6
+  },
+  "r1": {
+   "status": "target_search_exhausted",
+   "cpu": 596,
+   "sim": 272.5,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target",
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 88.4,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 8,
+     "moved_mm": 8.0,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 123.7,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.5,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 171.6,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.8,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 220.1,
+     "obs": 3,
+     "dir": "+X",
+     "mm": 48,
+     "moved_mm": 45.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 272.5
+  },
+  "r2": {
+   "status": "target_search_exhausted",
+   "cpu": 284,
+   "sim": 147.0,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 90.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 147.0
+  },
+  "r2b": {
+   "status": "target_search_exhausted",
+   "cpu": 354,
+   "sim": 186.2,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 86.9,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 8,
+     "moved_mm": 8.0,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 186.2
+  }
+ },
+ "no-target/repeat-02": {
+  "orig": {
+   "status": "target_search_exhausted",
+   "cpu": 311,
+   "sim": 155.5,
+   "scan_end": 64.6,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 69.6,
+     "obs": 3,
+     "dir": "+Y",
+     "mm": 20,
+     "moved_mm": 19.7,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 117.9,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 155.5
+  },
+  "r1": {
+   "status": "target_search_exhausted",
+   "cpu": 291,
+   "sim": 147.0,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 90.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 147.0
+  },
+  "r2": {
+   "status": "target_search_exhausted",
+   "cpu": 288,
+   "sim": 147.0,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 90.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 147.0
+  },
+  "r2b": {
+   "status": "target_search_exhausted",
+   "cpu": 287,
+   "sim": 147.0,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 90.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 147.0
+  }
+ },
+ "no-target/repeat-03": {
+  "orig": {
+   "status": "target_search_exhausted",
+   "cpu": 321,
+   "sim": 157.4,
+   "scan_end": 64.6,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 69.6,
+     "obs": 3,
+     "dir": "+Y",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 119.8,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 157.4
+  },
+  "r1": {
+   "status": "target_search_exhausted",
+   "cpu": 390,
+   "sim": 182.7,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 88.4,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 8,
+     "moved_mm": 8.0,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 123.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 22,
+     "moved_mm": 21.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 182.7
+  },
+  "r2": {
+   "status": "target_search_exhausted",
+   "cpu": 286,
+   "sim": 147.9,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 90.8,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 20,
+     "moved_mm": 19.7,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 147.9
+  },
+  "r2b": {
+   "status": "target_search_exhausted",
+   "cpu": 413,
+   "sim": 201.2,
+   "scan_end": 84.5,
+   "first_seen": null,
+   "target_obs": 0,
+   "planning_needs": [
+    "search_target",
+    "search_target",
+    "search_target"
+   ],
+   "pushes": [
+    {
+     "t": 88.1,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 8,
+     "moved_mm": 7.9,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 123.2,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 20,
+     "moved_mm": 19.5,
+     "goal": "observation",
+     "status": "reached"
+    },
+    {
+     "t": 169.2,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 20,
+     "moved_mm": 19.8,
+     "goal": "observation",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": 201.2
+  }
+ },
+ "target-control/blue": {
+  "orig": {
+   "status": "grasp_failed",
+   "cpu": 572,
+   "sim": 185.9,
+   "scan_end": 41.9,
+   "first_seen": 24.1,
+   "target_obs": 1,
+   "planning_needs": [
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 43.9,
+     "obs": 3,
+     "dir": "-Y",
+     "mm": 28,
+     "moved_mm": 28.7,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 118.0,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 38,
+     "moved_mm": 34.8,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "+X",
+    "approach": 178.0,
+    "hold": null,
+    "evals": 7
+   },
+   "search_stop_t": null
+  },
+  "r1": {
+   "status": "grasp_executed",
+   "cpu": 887,
+   "sim": 213.2,
+   "scan_end": 41.9,
+   "first_seen": 24.1,
+   "target_obs": 1,
+   "planning_needs": [
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 44.4,
+     "obs": 3,
+     "dir": "-Y",
+     "mm": 58,
+     "moved_mm": 58.4,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 145.6,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 34,
+     "moved_mm": 18.0,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "-X",
+    "approach": 201.7,
+    "hold": 212.2,
+    "evals": 7
+   },
+   "search_stop_t": null
+  },
+  "r2": {
+   "status": "grasp_executed",
+   "cpu": 614,
+   "sim": 177.9,
+   "scan_end": 41.9,
+   "first_seen": 24.1,
+   "target_obs": 1,
+   "planning_needs": [
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 43.7,
+     "obs": 3,
+     "dir": "-Y",
+     "mm": 34,
+     "moved_mm": 33.3,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 116.8,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 30,
+     "moved_mm": 27.2,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "-Y",
+    "approach": 168.6,
+    "hold": 176.9,
+    "evals": 7
+   },
+   "search_stop_t": null
+  },
+  "r2b": {
+   "status": "grasp_executed",
+   "cpu": 665,
+   "sim": 203.1,
+   "scan_end": 41.9,
+   "first_seen": 24.1,
+   "target_obs": 1,
+   "planning_needs": [
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 43.7,
+     "obs": 3,
+     "dir": "-Y",
+     "mm": 40,
+     "moved_mm": 39.0,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 137.1,
+     "obs": 3,
+     "dir": "-X",
+     "mm": 34,
+     "moved_mm": 29.1,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "-Y",
+    "approach": 193.3,
+    "hold": 202.1,
+    "evals": 7
+   },
+   "search_stop_t": null
+  }
+ },
+ "target-control/green": {
+  "orig": {
+   "status": "test_timeout",
+   "cpu": 900,
+   "sim": 271.3,
+   "scan_end": 55.8,
+   "first_seen": 40.7,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route",
+    "clear_grasp_route",
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 66.6,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 8,
+     "moved_mm": 8.0,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 107.9,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 30,
+     "moved_mm": 28.1,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 168.3,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 20,
+     "moved_mm": 17.5,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 216.7,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 2,
+     "moved_mm": 1.3,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 247.0,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 2,
+     "moved_mm": 1.6,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": null
+  },
+  "r1": {
+   "status": "grasp_executed",
+   "cpu": 696,
+   "sim": 220.0,
+   "scan_end": 51.4,
+   "first_seen": 34.7,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 61.2,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 8,
+     "moved_mm": 7.9,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 99.7,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 24,
+     "moved_mm": 14.9,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 151.5,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 40,
+     "moved_mm": 17.4,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "-X",
+    "approach": 211.4,
+    "hold": 219.0,
+    "evals": 6
+   },
+   "search_stop_t": null
+  },
+  "r2": {
+   "status": "grasp_executed",
+   "cpu": 739,
+   "sim": 225.9,
+   "scan_end": 51.4,
+   "first_seen": 34.7,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 61.2,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 8,
+     "moved_mm": 7.9,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 101.9,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 34,
+     "moved_mm": 33.8,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 164.6,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 32,
+     "moved_mm": 26.8,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "+Y",
+    "approach": 217.3,
+    "hold": 224.9,
+    "evals": 6
+   },
+   "search_stop_t": null
+  },
+  "r2b": {
+   "status": "grasp_executed",
+   "cpu": 799,
+   "sim": 209.1,
+   "scan_end": 51.4,
+   "first_seen": 34.7,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route",
+    "clear_grasp_route",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 61.2,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 8,
+     "moved_mm": 7.9,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 102.2,
+     "obs": 1,
+     "dir": "+Y",
+     "mm": 34,
+     "moved_mm": 33.8,
+     "goal": "grasp_route",
+     "status": "reached"
+    },
+    {
+     "t": 165.2,
+     "obs": 1,
+     "dir": "-X",
+     "mm": 14,
+     "moved_mm": 13.7,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "+Y",
+    "approach": 200.4,
+    "hold": 208.1,
+    "evals": 6
+   },
+   "search_stop_t": null
+  }
+ },
+ "target-control/orange": {
+  "orig": {
+   "status": "grasp_executed",
+   "cpu": 426,
+   "sim": 181.0,
+   "scan_end": 41.0,
+   "first_seen": 24.2,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 49.0,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 122.7,
+     "obs": 2,
+     "dir": "-X",
+     "mm": 28,
+     "moved_mm": 28.0,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "+Y",
+    "approach": 173.2,
+    "hold": 180.0,
+    "evals": 5
+   },
+   "search_stop_t": null
+  },
+  "r1": {
+   "status": "grasp_planning_failed",
+   "cpu": 219,
+   "sim": 105.8,
+   "scan_end": 41.0,
+   "first_seen": 24.2,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "plan_grasp"
+   ],
+   "pushes": [
+    {
+     "t": 49.4,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "localize_target",
+     "status": "reached"
+    }
+   ],
+   "grasp": null,
+   "search_stop_t": null
+  },
+  "r2": {
+   "status": "grasp_executed",
+   "cpu": 422,
+   "sim": 173.9,
+   "scan_end": 41.0,
+   "first_seen": 24.2,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 49.4,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 32,
+     "moved_mm": 31.6,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 109.0,
+     "obs": 2,
+     "dir": "-X",
+     "mm": 28,
+     "moved_mm": 28.0,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "-Y",
+    "approach": 163.6,
+    "hold": 172.9,
+    "evals": 5
+   },
+   "search_stop_t": null
+  },
+  "r2b": {
+   "status": "grasp_executed",
+   "cpu": 440,
+   "sim": 184.1,
+   "scan_end": 41.0,
+   "first_seen": 24.2,
+   "target_obs": 8,
+   "planning_needs": [
+    "localize_target",
+    "clear_grasp_route"
+   ],
+   "pushes": [
+    {
+     "t": 49.0,
+     "obs": 2,
+     "dir": "-Y",
+     "mm": 32,
+     "moved_mm": 32.0,
+     "goal": "localize_target",
+     "status": "reached"
+    },
+    {
+     "t": 122.4,
+     "obs": 2,
+     "dir": "-X",
+     "mm": 28,
+     "moved_mm": 28.0,
+     "goal": "grasp_route",
+     "status": "reached"
+    }
+   ],
+   "grasp": {
+    "close_axis": "+Y",
+    "approach": 176.2,
+    "hold": 183.1,
+    "evals": 5
+   },
+   "search_stop_t": null
+  }
+ }
+}

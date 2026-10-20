@@ -1,0 +1,6 @@
+no-target/repeat-01: 第 1268 帧开始不同, t≈84.53s, 阶段 r2=push_approach r2b=push_approach, 前一帧完全一致 (84.47s)
+no-target/repeat-02: 物理轨迹前 2206 帧完全相同 (到 146.95s); 长度 2206 vs 2206
+no-target/repeat-03: 第 1268 帧开始不同, t≈84.53s, 阶段 r2=push_approach r2b=push_approach, 前一帧完全一致 (84.47s)
+target-control/blue: 第 657 帧开始不同, t≈43.80s, 阶段 r2=push r2b=push, 前一帧完全一致 (43.73s)
+target-control/green: 第 1445 帧开始不同, t≈96.33s, 阶段 r2=push_approach r2b=push_approach, 前一帧完全一致 (96.27s)
+target-control/orange: 第 702 帧开始不同, t≈46.80s, 阶段 r2=push_approach r2b=push_approach, 前一帧完全一致 (46.73s)

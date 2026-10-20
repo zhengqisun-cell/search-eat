@@ -1,0 +1,208 @@
+[
+ {
+  "perturbation": {},
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.377402665611336,
+  "same_entity_hold": 0.09500000000000007,
+  "other_target_contacts": {
+   "platform": 3.7651
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": 0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 32.06820864318871,
+  "same_entity_hold": 0.037000000000000026,
+  "other_target_contacts": {
+   "platform": 15.4105
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": -0.0005
+  },
+  "status": "collision",
+  "reason": "机械臂接触：moving_finger_col/target_col",
+  "max_force": 664.1048148238391,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 1453.2482,
+   "moving_finger_col": 0.9718
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": 0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 4.062157343616381,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 1.6968
+  }
+ },
+ {
+  "perturbation": {
+   "target_dx": -0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 4.991012568318803,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 4.8274
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.0002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.4255230374807635,
+  "same_entity_hold": 0.5130000000000003,
+  "other_target_contacts": {
+   "platform": 4.6142
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.0002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 7.607767099326987,
+  "same_entity_hold": 0.011000000000000003,
+  "other_target_contacts": {
+   "platform": 7.6953
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.0005
+  },
+  "status": "collision",
+  "reason": "机械臂接触：moving_finger_col/target_col",
+  "max_force": 202.57732192534414,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 187.6853,
+   "moving_finger_col": 0.0
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.0005
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 5.991668536201402,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 10.4312
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.4129848237552793,
+  "same_entity_hold": 0.058000000000000045,
+  "other_target_contacts": {
+   "platform": 1.4309
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.001
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.6166535388968657,
+  "same_entity_hold": 0.8650000000000007,
+  "other_target_contacts": {
+   "platform": 3.2766
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": 0.002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.4236151041908456,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 9.2944
+  }
+ },
+ {
+  "perturbation": {
+   "target_dy": -0.002
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.0119056684984025,
+  "same_entity_hold": 0.6830000000000005,
+  "other_target_contacts": {
+   "platform": 1.6335
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": 2.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 8.578398371546765,
+  "same_entity_hold": 0.09200000000000007,
+  "other_target_contacts": {
+   "platform": 13.181
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": -2.0
+  },
+  "status": "reached",
+  "reason": "抬升及一秒保持动作已完成",
+  "max_force": 3.466189628279831,
+  "same_entity_hold": 1.0000000000000007,
+  "other_target_contacts": {
+   "platform": 4.2741
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": 5.0
+  },
+  "status": "collision",
+  "reason": "机械臂接触：moving_finger_col/target_col",
+  "max_force": 3.936686713598658,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 1.8774,
+   "moving_finger_col": 0.0048
+  }
+ },
+ {
+  "perturbation": {
+   "target_yaw_deg": -5.0
+  },
+  "status": "collision",
+  "reason": "机械臂接触：moving_finger_col/target_col",
+  "max_force": 3.518806883154936,
+  "same_entity_hold": 0.0,
+  "other_target_contacts": {
+   "platform": 8.4128,
+   "moving_finger_col": 0.0048
+  }
+ }
+]

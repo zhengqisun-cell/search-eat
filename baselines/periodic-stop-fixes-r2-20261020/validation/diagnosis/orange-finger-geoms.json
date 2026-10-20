@@ -1,0 +1,151 @@
+{
+ "simulation_time": 105.80000000014113,
+ "squeeze_0.5mm": [
+  {
+   "pose_index": 0,
+   "width_mm": 18.00000177582715,
+   "close_end_jaw": 0.004283937918910344,
+   "reference_jaw": 0.011417649414912296,
+   "lift_jaw": 0.004283937918910344,
+   "attachment_local_error_mm": [
+    0.3003851791192335,
+    0.5000002663738301,
+    0.30000085069136284
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": -0.07926286005074659,
+   "geoms_within_2mm": {
+    "moving_pad_col": -1.0,
+    "fixed_pad_col": -0.5,
+    "moving_finger_col": -0.0793,
+    "fixed_finger_col": 1.45
+   }
+  },
+  {
+   "pose_index": 1,
+   "width_mm": 18.00000177582644,
+   "close_end_jaw": 0.004283937918900188,
+   "reference_jaw": 0.011417649414902156,
+   "lift_jaw": 0.004283937918900188,
+   "attachment_local_error_mm": [
+    0.3003851791192335,
+    0.5000002663738328,
+    0.30000085069139754
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": -0.07925598885449636,
+   "geoms_within_2mm": {
+    "moving_pad_col": -1.0,
+    "fixed_pad_col": -0.5,
+    "moving_finger_col": -0.0793,
+    "fixed_finger_col": 0.0
+   }
+  },
+  {
+   "pose_index": 2,
+   "width_mm": 18.000007879677238,
+   "close_end_jaw": 0.004284025081176826,
+   "reference_jaw": 0.01141773644017467,
+   "lift_jaw": 0.004284025081176826,
+   "attachment_local_error_mm": [
+    0.500001255818127,
+    0.30104268129986855,
+    0.30000121714829664
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": -0.07927313757434498,
+   "geoms_within_2mm": {
+    "moving_pad_col": -1.0,
+    "fixed_pad_col": -0.5,
+    "moving_finger_col": -0.0793,
+    "fixed_finger_col": 0.0
+   }
+  }
+ ],
+ "squeeze_0.1mm": [
+  {
+   "pose_index": 0,
+   "width_mm": 18.00000177582715,
+   "close_end_jaw": 0.009991899379597045,
+   "reference_jaw": 0.011417649414912296,
+   "lift_jaw": 0.009991899379597045,
+   "attachment_local_error_mm": [
+    0.30038517911886187,
+    0.10000026637382989,
+    0.3000006731088082
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": 0.002,
+   "geoms_within_2mm": {
+    "moving_pad_col": -0.2,
+    "fixed_pad_col": -0.1,
+    "fixed_finger_col": 0.0,
+    "moving_finger_col": 0.0
+   }
+  },
+  {
+   "pose_index": 1,
+   "width_mm": 18.00000177582644,
+   "close_end_jaw": 0.009991899379586897,
+   "reference_jaw": 0.011417649414902156,
+   "lift_jaw": 0.009991899379586897,
+   "attachment_local_error_mm": [
+    0.30038517911886187,
+    0.10000026637383183,
+    0.3000006731088429
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": 0.002,
+   "geoms_within_2mm": {
+    "moving_pad_col": -0.2,
+    "fixed_pad_col": -0.1,
+    "fixed_finger_col": 0.0,
+    "moving_finger_col": 0.0
+   }
+  },
+  {
+   "pose_index": 2,
+   "width_mm": 18.000007879677238,
+   "close_end_jaw": 0.009991986472218925,
+   "reference_jaw": 0.01141773644017467,
+   "lift_jaw": 0.009991986472218925,
+   "attachment_local_error_mm": [
+    0.10000125581810351,
+    0.30104268129986866,
+    0.3000003799363847
+   ],
+   "target_error_xyz_mm": [
+    0.30038455121049473,
+    0.3010425481126869,
+    0.3
+   ],
+   "total_check_min_mm": 0.002,
+   "geoms_within_2mm": {
+    "moving_pad_col": -0.2,
+    "fixed_pad_col": -0.1,
+    "fixed_finger_col": 0.0,
+    "moving_finger_col": 0.0
+   }
+  }
+ ]
+}

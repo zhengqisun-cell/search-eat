@@ -1,0 +1,34 @@
+{
+  "written_utc": "2026-10-20T15:14:00Z",
+  "written_before": "any r2 suite result (one standalone r2 orange check passed beforehand in periodic-stop-fixes-20261020-r2-orange-check)",
+  "compared_against": "target-size-stop-periodic-20261019 (same cases, scenes, budget, venv; only planning.py, simulation.py, test_platform_scan.py replaced by baselines/periodic-stop-fixes-20261020/runtime); r2 additionally allows finger-box vs held-target overlap up to GRASP_SQUEEZE in the carried-lift clearance (simulation.py, one hunk)",
+  "judged_on_final_outcome_only": true,
+  "compute_time_is_not_a_criterion": "user decision 2026-10-20: slower is acceptable; the original 900s compute limit still applies and a timeout counts as failure",
+  "per_case": {
+    "no-target/*": "status == target_search_exhausted, correct_absence_stop, no target false positive",
+    "target-control/blue": "grasp_success (external physical acceptance)",
+    "target-control/green": "grasp_success (external physical acceptance) within 900s",
+    "target-control/orange": "grasp_success (external physical acceptance)"
+  },
+  "grasp_success_rule": "original suite physical_grasp: target bottom >= 10mm above table, hold >= 1s, position change <= 2mm; controller-reported 'reached' alone is not success",
+  "all_cases": [
+    "safety_stops == 0",
+    "unexpected_grasp_contacts empty",
+    "verification_passed",
+    "target cases: strict 1mm localization, no false_absence_stop"
+  ],
+  "ideal": "6/6 cases meet their per-case and all-case requirements",
+  "acceptable_keep_patch": "no-target 3/3 correct stop, orange still succeeds, safety 6/6, verification 6/6, and at least one of blue/green turns from failure to success",
+  "reject_patch_if_any": [
+    "new safety stop or unexpected grasp contact",
+    "false absence stop on a target case",
+    "a no-target case fails to stop correctly (including timeout)",
+    "orange regresses from success to failure"
+  ],
+  "record_only": [
+    "grasp_report.maximum_contact_force (original orange 2.2N; README mentions up to 60N during pad anchoring)",
+    "push count, compute and simulation seconds",
+    "failure mode distinguished: grasp_failed vs test_timeout"
+  ],
+  "single_round_caveat": "runs are not deterministic (original 3 identical no-target repeats differed in sim time); a single success of blue/green is evidence of improvement, 'fixed' requires a second round to agree"
+}

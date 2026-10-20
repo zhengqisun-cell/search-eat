@@ -1,0 +1,14 @@
+--- periodic-stop-fixes-20261020/runtime/simulation.py	2026-10-20 09:53:11.126119199 -0400
++++ periodic-stop-fixes-r2-20261020/runtime/simulation.py	2026-10-20 13:04:15.840108493 -0400
+@@ -514,6 +514,11 @@
+                                 if not swept else
+                                 distance_between(self.distance_model, self.distance_data, indices[i], proxy,
+                                                  sweep[i] + 2e-6))
++            if carried and identifier == grasping:
++                # 持物盒按合爪过盈放大且合爪终点按最大过盈计；手指盒对持物只允许不超过 GRASP_SQUEEZE 的重叠。
++                fingers = np.isin(indices, [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, name)
++                                            for name in ("fixed_finger_col", "moving_finger_col")])
++                distances[fingers] += GRASP_SQUEEZE
+             clearance = min(clearance, float((distances - sweep).min()))
+         if swept:
+             if not hasattr(self, "_route_self_pairs"):
