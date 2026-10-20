@@ -1,5 +1,7 @@
 当前基线源码更新： [带周期形状停止的版本（2026-10-19）](baselines/periodic-stop-20261019/README.md)。验证状态和已知失败见该目录；旧冻结基准仍单独保留。
 
+修复快照（2026-10-20，待原环境验证）：[`baselines/periodic-stop-fixes-20261020`](baselines/periodic-stop-fixes-20261020/README.md)。
+
 # search&eat — Embodied Search & Manipulation Robots (MuJoCo)
 
 A series of MuJoCo experiments where a robot **understands its environment and finds /

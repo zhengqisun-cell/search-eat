@@ -1,0 +1,243 @@
+diff -ruN a/runtime/planning.py b/runtime/planning.py
+--- a/runtime/planning.py	2026-10-19 22:15:33.119544452 -0400
++++ b/runtime/planning.py	2026-10-19 22:15:33.135000069 -0400
+@@ -228,7 +228,9 @@
+             robot._planning_deadline = min(stage_deadline, time.monotonic() + 1.)
+             try:
+                 result['grasp'] = planner._forecast_grasp(robot, selected, pose.direction,
+-                    result.get('predicted_motion_m', distance))
++                    result.get('predicted_motion_m', distance),
++                    final=None if planner._push_forecast is None else
++                    planner._push_forecast[1].final.get(selected.identifier))
+             except PlanningExpired:
+                 result['grasp'] = dict(grasp_preview_status='timed_out')
+             finally:
+@@ -1181,7 +1183,28 @@
+             context['grasp_workspace'] = workspace
+         return workspace
+ 
+-    def _push_grasp_gain(self, robot, selected, direction, distance):
++    @staticmethod
++    def _pushed_belief(selected, direction, distance, final=None):
++        """推动后的信念盒。无预演时按名义平移；有预演时按其终位姿刚体移动当前盒，
++        计入侧向漂移和转角带来的包络增大（不计缩小，不叠加预演误差余量）。"""
++        if final is None:
++            shift, growth = distance * np.asarray(direction, dtype=float), np.zeros(3)
++        else:
++            if selected.motion_pose is not None:
++                center, rotation = selected.motion_pose[0], selected.motion_pose[1]
++            else:
++                center, rotation = sum(belief_bounds(selected)) / 2., np.eye(3)
++            half = np.asarray(final.half_size, dtype=float)
++            shift = np.asarray(final.center, dtype=float) - center
++            growth = np.maximum(abs(np.asarray(final.rotation)) @ half - abs(np.asarray(rotation)) @ half, 0.)
++            shift[2] = growth[2] = 0.  # 平台上的水平推动；竖直方向只保留原信念。
++        return replace(selected, **{name: getattr(selected, name) + shift + sign * growth
++                                    for name, sign in (('minimum', -1.), ('maximum', 1.),
++                                                       ('possible_minimum', -1.), ('possible_maximum', 1.))},
++                       unclipped_bounds=None if selected.unclipped_bounds is None else
++                       (selected.unclipped_bounds[0] + shift - growth, selected.unclipped_bounds[1] + shift + growth))
++
++    def _push_grasp_gain(self, robot, selected, direction, distance, final=None):
+         """共同工作空间的净改善；沿候选推向的退出量另供长度搜索，不作收益。"""
+         workspace = self._grasp_push_workspace()
+         if workspace is None:
+@@ -1190,11 +1213,7 @@
+         before = remaining.get(selected.identifier, 0.)
+         if before <= 1e-9:
+             return None
+-        shift = distance * direction
+-        moved = replace(selected, **{name: getattr(selected, name) + shift for name in
+-                        ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
+-                        unclipped_bounds=None if selected.unclipped_bounds is None else
+-                        tuple(value + shift for value in selected.unclipped_bounds))
++        moved = self._pushed_belief(selected, direction, distance, final)
+         directions = np.array(((1., 0., 0.), (-1., 0., 0.), (0., 1., 0.), (0., -1., 0.)))
+         after = min(self._grasp_required_shift(route['boxes'], moved, vector) for vector in directions)
+         gain = before - after
+@@ -1205,13 +1224,9 @@
+                     grasp_clearance_gain_m=gain, grasp_route_pose=route['index'],
+                     grasp_workspace_before_m=total, grasp_workspace_after_m=max(0., total - gain))
+ 
+-    def _forecast_grasp(self, robot, selected, direction, distance):
++    def _forecast_grasp(self, robot, selected, direction, distance, final=None):
+         forecast = copy(self)
+-        shift = distance * direction
+-        moved = replace(selected, **{name: getattr(selected, name) + shift for name in
+-                        ('minimum', 'maximum', 'possible_minimum', 'possible_maximum')},
+-                        unclipped_bounds=None if selected.unclipped_bounds is None else
+-                        tuple(value + shift for value in selected.unclipped_bounds))
++        moved = self._pushed_belief(selected, direction, distance, final)
+         forecast.obstacles = [moved if item.identifier == selected.identifier else item for item in self.obstacles]
+         absent = object()
+         previous = {name: getattr(robot, name, absent) for name in
+@@ -1516,8 +1531,10 @@
+             if grasp_clear and answer['status'] == 'qualified':
+                 # 粗筛可用名义平移；实际择优必须使用已经算出的有效障碍位移。
+                 entry['estimated_required_clear_after_m'] = entry['required_clear_after_m']
++                forecast = answer.get('forecast')
+                 detail = self._push_grasp_gain(robot, branch['item'], branch['direction'],
+-                    answer.get('predicted_motion_m', job['distance']))
++                    answer.get('predicted_motion_m', job['distance']),
++                    final=None if forecast is None else forecast[1].final.get(branch['item'].identifier))
+                 if detail is None:
+                     answer['status'] = entry['status'] = 'no_grasp_route_improvement'
+                 else:
+diff -ruN a/runtime/simulation.py b/runtime/simulation.py
+--- a/runtime/simulation.py	2026-10-19 22:15:33.120283239 -0400
++++ b/runtime/simulation.py	2026-10-19 22:15:33.135081191 -0400
+@@ -23,6 +23,8 @@
+ FOLDED_NEAR_OFFSETS = ((-0.1, 0.1, -0.1), (0.1, -0.1, -0.1),
+                        (0.0, -0.15, -0.15), (0.0, 0.15, -0.15))
+ IDEAL_CONTACT_ARMATURE = 1e4
++# 夹垫允许的受力压缩及合爪终点的过盈量：力反馈在两侧达到接触阈值时即停合，此值只是可用余量。
++GRASP_SQUEEZE = .0005
+ _POLYTOPE_TRIPLES = {n: np.array(list(combinations(range(n), 3))) for n in (8, 10)}
+ 
+ 
+@@ -85,6 +87,28 @@
+     return np.column_stack((values.min(axis=0), values.max(axis=0)))
+ 
+ 
++def _box_separation_lower_bound(model, data, first, second):
++    """两个盒子在15条分离轴上的最大投影间隙；任何轴的间隙都不超过真实欧氏距离，相交时为非正。"""
++    first_rotation = data.geom_xmat[first].reshape(3, 3)
++    second_rotation = data.geom_xmat[second].reshape(3, 3)
++    axes = np.vstack((first_rotation.T, second_rotation.T,
++                      np.cross(first_rotation.T[:, None, :], second_rotation.T[None, :, :]).reshape(-1, 3)))
++    lengths = np.linalg.norm(axes, axis=1)
++    axes = axes[lengths > 1e-12] / lengths[lengths > 1e-12, None]
++    gaps = (abs(axes @ (data.geom_xpos[first] - data.geom_xpos[second]))
++            - abs(axes @ first_rotation) @ model.geom_size[first]
++            - abs(axes @ second_rotation) @ model.geom_size[second])
++    return float(gaps.max())
++
++
++def _static_box_distance(model, data, geom, proxy):
++    """静态姿态距离；盒-盒伪零时用分离轴间隙下界替换，非盒或真实接触保持原查询。"""
++    value = float(mujoco.mj_geomDistance(model, data, geom, proxy, 1., None))
++    if value == 0. and model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_BOX:
++        value = max(value, _box_separation_lower_bound(model, data, geom, proxy))
++    return value
++
++
+ def configure_arm_motion(model, *, arm_motion="dynamic"):
+     """新模型只配置一次；高惯量近似使接触求解中的六关节也遵循规定运动。"""
+     if arm_motion == "dynamic":
+@@ -486,8 +510,7 @@
+             sweep = travel + held_geometry[4] if carried else travel
+             for i in np.flatnonzero(distances <= sweep):
+                 check_planning_deadline(getattr(self, "_planning_deadline", None))
+-                distances[i] = (float(mujoco.mj_geomDistance(self.distance_model, self.distance_data,
+-                                                           int(indices[i]), proxy, 1., None))
++                distances[i] = (_static_box_distance(self.distance_model, self.distance_data, int(indices[i]), proxy)
+                                 if not swept else
+                                 distance_between(self.distance_model, self.distance_data, indices[i], proxy,
+                                                  sweep[i] + 2e-6))
+@@ -987,8 +1010,8 @@
+             selected = int(np.argmax(axes @ delta - extent))
+             normal = axes[selected]
+             normals.append(-normal)
+-            # 夹垫允许受力压缩0.1mm；手指、台面及其他实体的检查不变。
+-            limits.append(-float(normal @ self.scratch.geom_xpos[geom]) - extent[selected] + .0001)
++            # 夹垫允许受力压缩 GRASP_SQUEEZE；手指、台面及其他实体的检查不变。
++            limits.append(-float(normal @ self.scratch.geom_xpos[geom]) - extent[selected] + GRASP_SQUEEZE)
+         bounds = list(zip(target.center - target.error_xyz, target.center + target.error_xyz))
+         interval = _small_polytope_extrema(normals, limits, bounds, np.eye(3),
+                                          deadline=getattr(self, "_planning_deadline", None))
+@@ -1091,11 +1114,39 @@
+             path.append(q)
+         return np.array(path)
+ 
+-    def _grasp_close_path(self, start, pose, jaw_angle):
+-        """合爪时同步移动手臂，保持实际夹垫中点与下降终点一致。"""
++    def _fixed_face_offset(self, q, angle):
++        """指定开合角下，固定夹垫内面相对两夹垫中点沿固定爪法向的距离（夹爪自身几何）。"""
++        value = np.array(q, dtype=float, copy=True)
++        value[5] = angle
++        point, _ = self.grasp_reference(value)
++        fixed = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "fixed_pad_col")
++        axis = self.scratch.geom_xmat[fixed].reshape(3, 3)[:, 0].copy()
++        face = self.scratch.geom_xpos[fixed] + self.model.geom_size[fixed, 0] * axis
++        return float((face - point) @ axis), axis
++
++    def _grasp_close_path(self, start, pose, jaw_angle, anchor=None):
++        """合爪时同步移动手臂。anchor 为空时保持夹垫中点不变；
++        anchor=(目标夹垫截面区间, 推入量, 开始贴靠的间隙) 时，先把固定夹垫移到目标近侧面再推入并保持，
++        动爪只在接近名义闭合角时才接触目标，避免动爪指身先于夹垫接触。"""
+         path = [start.copy()]
++        if anchor is not None:
++            interval, push, contact_gap = anchor
++            start_offset, axis = self._fixed_face_offset(start, start[5])
++            sign = 1. if axis @ pose.rotation[:, 0] >= 0. else -1.
++            # 区间沿抓取位姿 x 轴；换算到固定爪法向上的目标近侧面，再推入 push。
++            face_goal = (interval[0] if sign > 0. else -interval[1]) + push
++            gaps, angles = self._grasp_gap_curve
++            start_gap = float(np.interp(start[5], angles, gaps))
+         for angle in np.linspace(start[5], jaw_angle, max(2, int(np.ceil(abs(start[5] - jaw_angle) / .005)) + 1))[1:]:
+-            q = self._grasp_ik(pose.position, pose.rotation, path[-1],
++            position = pose.position
++            if anchor is not None:
++                gap = float(np.interp(angle, angles, gaps))
++                # 间隙从开爪值减到 contact_gap 期间，固定内面线性移向 face_goal；之后保持不动。
++                fraction = 1. if gap <= contact_gap else (start_gap - gap) / max(start_gap - contact_gap, 1e-12)
++                face = start_offset + min(1., max(0., fraction)) * (face_goal - start_offset)
++                offset, _ = self._fixed_face_offset(path[-1], angle)
++                position = pose.position + sign * (face - offset) * pose.rotation[:, 0]
++            q = self._grasp_ik(position, pose.rotation, path[-1],
+                                reference_angle=angle, jaw_angle=angle, rotation_tolerance=.04)
+             if q is None:
+                 return None
+@@ -1189,8 +1240,11 @@
+             return MotionResult("unreachable", self.camera_position, "抓取上方接入线无法求解")
+         descent = up[::-1].copy()
+         approach = self._push_start_path(descent[0], lambda q, **kw: clearance(q, **kw), seconds=3.)
+-        # 按夹垫间距的0.1mm接触余量换算闭合角，不能用固定角度替代距离。
+-        close = self._grasp_close_path(opened, pose, self._grasp_angle(width - .0001))
++        # 按夹垫间距的 GRASP_SQUEEZE 过盈余量换算闭合角，不能用固定角度替代距离。
++        # 固定夹垫先贴靠并推入不超过沿闭爪轴的定位误差（与 grasp_contact_bounds 的可行中心范围一致），
++        # 剩余间隙到 2mm 前完成贴靠；动爪在近名义角接触，指身不会先于夹垫碰到目标。
++        close = self._grasp_close_path(opened, pose, self._grasp_angle(width - GRASP_SQUEEZE),
++                                       anchor=(interval, uncertainty, width + .002))
+         if close is None:
+             return MotionResult("unreachable", self.camera_position, "保持实际夹垫中点的合爪路线无法求解")
+         goal = close[-1].copy()
+@@ -1274,7 +1328,8 @@
+         def grip_control():
+             nonlocal command, fine_closing
+             left, right = forces()
+-            fine_closing = fine_closing or max(left, right) > .02 or command <= fine_start
++            # 单侧接触只说明目标偏离夹垫中点，慢合会在截止前耗尽时间；双侧接触或接近名义接触角才转慢合。
++            fine_closing = fine_closing or min(left, right) > .02 or command <= fine_start
+             if max(left, right) > 3.:
+                 command += .05 * dt
+             elif min(left, right) < .15:
+@@ -1763,8 +1818,13 @@
+             self.distance_data.geom_xmat[proxy] = np.eye(3).ravel()
+             travel = self.route_radius[item] * (self.route_joint_mask[item] @ np.abs(b - a)) * 0.5
+             limit = self.obstacle_margin + travel
++            geom = int(self.route_geoms[item])
+             distance = mujoco.mj_geomDistance(self.distance_model, self.distance_data,
+-                                             int(self.route_geoms[item]), proxy, limit + 1e-6, None)
++                                             geom, proxy, limit + 1e-6, None)
++            if distance == 0. and self.distance_model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_BOX:
++                # 盒-盒查询在µm级扰动下会偶发伪零；分离轴间隙是真实距离的下界，只在其为正时替换。
++                distance = max(distance, _box_separation_lower_bound(self.distance_model, self.distance_data,
++                                                                      geom, proxy))
+             check_planning_deadline(getattr(self, "_planning_deadline", None))
+             if distance > limit:
+                 return True
+diff -ruN a/runtime/test_platform_scan.py b/runtime/test_platform_scan.py
+--- a/runtime/test_platform_scan.py	2026-10-19 22:15:33.121181943 -0400
++++ b/runtime/test_platform_scan.py	2026-10-19 22:15:33.134576955 -0400
+@@ -4075,7 +4075,9 @@
+             goal = np.array([0., -.575, -.21, 1.6, 0., .5])
+             self.assertEqual(simulation.assess_route(goal, check, start=goal).status, 'unknown')
+             self.assertIsNone(simulation.preview_view(goal, 'over_column', 'boundary', check))
+-            goal[0] = np.deg2rad(30.)
++            # 30°时直连路线与可能范围实际相距约21mm（>18mm余量），原先的 unknown 来自盒-盒距离伪零；
++            # 20°的直连路线按精确距离确实进入未知柱体，保留"必须走侧方路线"的场景。
++            goal[0] = np.deg2rad(20.)
+             self.assertEqual(simulation.assess_route(goal, check).status, 'unknown')
+             self.assertIsNotNone(simulation.preview_view(goal, 'side_route', 'boundary', check))
+             frames = 0
